@@ -2,6 +2,7 @@ module github.com/daoquocdai/chat-api
 
 go 1.27.1
 
+// Core application dependencies for HTTP API, WebSocket gateway, PostgreSQL, Redis, and E2EE.
 require (
 	github.com/coder/websocket v1.8.15
 	github.com/gin-gonic/gin v1.12.0
@@ -13,6 +14,7 @@ require (
 	golang.org/x/crypto v0.52.0
 )
 
+// Indirect dependencies managed by Go modules.
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/bytedance/gopkg v0.1.3 // indirect
