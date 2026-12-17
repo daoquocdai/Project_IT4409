@@ -12,6 +12,9 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// Config holds the runtime configuration shared by the HTTP API server and the
+// WebSocket gateway. Values loaded from YAML can be overridden by environment
+// variables in container deployments.
 type Config struct {
 	HTTPAddress   string        `yaml:"http_address"`
 	WSAddress     string        `yaml:"ws_address"`
@@ -27,7 +30,8 @@ type Config struct {
 }
 
 // LoadGateway reads the shared config without requiring a PostgreSQL URL or API port.
-// Both processes therefore use the same JWT secret and Redis stream.
+// Both processes therefore use the same JWT secret and Redis stream, and ws_address
+// must differ from http_address.
 func LoadGateway(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -51,11 +55,13 @@ func LoadGateway(path string) (Config, error) {
 	return cfg, nil
 }
 
+// AuthConfig defines JWT signing parameters used to issue and verify session tokens.
 type AuthConfig struct {
 	JWTSecret string        `yaml:"jwt_secret"`
 	JWTTTL    time.Duration `yaml:"jwt_ttl"`
 }
 
+// RedisConfig configures the Redis connection and stream used for realtime event delivery.
 type RedisConfig struct {
 	URL            string        `yaml:"url"`
 	Address        string        `yaml:"address"`
@@ -65,6 +71,8 @@ type RedisConfig struct {
 	PublishTimeout time.Duration `yaml:"publish_timeout"`
 }
 
+// Load reads and validates the full API server configuration from a YAML file,
+// applying environment variable overrides and WebSocket defaults before validation.
 func Load(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -95,8 +103,8 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
-// applyEnvironment lets containers override the hostnames and secrets from the
-// development YAML without generating or modifying a config file at runtime.
+// applyEnvironment lets containers override the hostnames, attachment directory,
+// and secrets from the development YAML without modifying the config file at runtime.
 func applyEnvironment(cfg *Config) {
 	if value := strings.TrimSpace(os.Getenv("MINI_HERMES_REDIS_URL")); value != "" {
 		cfg.Redis.URL = value
@@ -158,6 +166,7 @@ func splitList(value string) []string {
 	return values
 }
 
+// validateShared checks settings required by both the API server and the WebSocket gateway.
 func validateShared(cfg Config) error {
 	if (len(cfg.TURNURLs) > 0) != (cfg.TURNSecret != "") {
 		return errors.New("TURN URLs and secret must both be configured")
@@ -195,6 +204,8 @@ func validateShared(cfg Config) error {
 	return nil
 }
 
+// applyWSDefaults fills in standard development defaults for attachment storage
+// and WebSocket gateway settings when omitted from the YAML file.
 func applyWSDefaults(cfg *Config) {
 	if strings.TrimSpace(cfg.AttachmentDir) == "" {
 		cfg.AttachmentDir = "data/attachments"
