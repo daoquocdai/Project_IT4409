@@ -1,3 +1,6 @@
+-- User account queries used by sqlc to generate internal/database/sqlc/users.sql.go.
+-- Covers account creation, KDF/credential lookup for authentication, and user directory queries.
+
 -- name: CreateUserAccount :one
 INSERT INTO users (username, auth_credential_hash, kdf, public_bundle, account_vault)
 VALUES (sqlc.arg(username), sqlc.arg(auth_credential_hash), sqlc.arg(kdf),

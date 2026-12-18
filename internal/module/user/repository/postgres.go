@@ -14,15 +14,19 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// PostgresRepository persists and queries user accounts in PostgreSQL using sqlc-generated queries.
 type PostgresRepository struct {
 	pool    *pgxpool.Pool
 	queries *sqlc.Queries
 }
 
+// New constructs a PostgresRepository backed by the given connection pool.
 func New(pool *pgxpool.Pool) *PostgresRepository {
 	return &PostgresRepository{pool: pool, queries: sqlc.New(pool)}
 }
 
+// CreateAccount inserts a new user record together with its initial E2EE one-time prekeys
+// in a single database transaction, mapping unique username conflicts to model.ErrUsernameTaken.
 func (r *PostgresRepository) CreateAccount(ctx context.Context, registration model.AccountRegistration) (model.User, error) {
 	kdf, err := json.Marshal(registration.KDF)
 	if err != nil {
@@ -76,6 +80,7 @@ func (r *PostgresRepository) CreateAccount(ctx context.Context, registration mod
 	return saved, nil
 }
 
+// GetAuthParamsByUsername loads the stored KDF profile needed to derive login credentials.
 func (r *PostgresRepository) GetAuthParamsByUsername(ctx context.Context, username string) (model.AuthParams, error) {
 	stored, err := r.queries.GetAuthParamsByUsername(ctx, username)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -91,6 +96,7 @@ func (r *PostgresRepository) GetAuthParamsByUsername(ctx context.Context, userna
 	return params, nil
 }
 
+// GetCredentialsByUsername fetches the user profile and stored auth credential hash for login verification.
 func (r *PostgresRepository) GetCredentialsByUsername(
 	ctx context.Context,
 	username string,
@@ -110,6 +116,7 @@ func (r *PostgresRepository) GetCredentialsByUsername(
 	}, nil
 }
 
+// GetByExternalID validates a public UUID string and loads the matching user record.
 func (r *PostgresRepository) GetByExternalID(ctx context.Context, externalID string) (model.User, error) {
 	var id pgtype.UUID
 
@@ -129,6 +136,7 @@ func (r *PostgresRepository) GetByExternalID(ctx context.Context, externalID str
 	return toModel(user.ID, user.ExternalID, user.Username, user.CreatedAt), nil
 }
 
+// List returns all registered users ordered deterministically by username and internal ID.
 func (r *PostgresRepository) List(ctx context.Context) ([]model.User, error) {
 	users, err := r.queries.ListUsers(ctx)
 	if err != nil {
@@ -143,6 +151,7 @@ func (r *PostgresRepository) List(ctx context.Context) ([]model.User, error) {
 	return result, nil
 }
 
+// toModel converts database column values into the domain User representation.
 func toModel(
 	id int64,
 	externalID pgtype.UUID,
