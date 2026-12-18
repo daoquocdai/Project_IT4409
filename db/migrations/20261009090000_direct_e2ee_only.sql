@@ -1,6 +1,7 @@
 -- +goose Up
 -- Direct threads always use E2EE; groups always use plaintext.
 -- The thread kind determines the format, so a separate mode is redundant.
+-- The rollback reconstructs the mode from kind for existing threads.
 ALTER TABLE threads DROP COLUMN encryption_mode;
 
 -- +goose Down

@@ -22,12 +22,14 @@ CREATE TABLE e2ee_epochs (
     CHECK (sender_id <> recipient_id),
     UNIQUE (thread_id, id)
 );
+-- Each participant can store one encrypted backup per epoch.
 CREATE TABLE e2ee_epoch_backups (
     epoch_id UUID NOT NULL REFERENCES e2ee_epochs(id) ON DELETE CASCADE,
     user_id BIGINT NOT NULL REFERENCES users(id),
     key_backup JSONB NOT NULL CHECK (jsonb_typeof(key_backup) = 'object'),
     PRIMARY KEY (epoch_id, user_id)
 );
+-- The composite reference prevents selecting an epoch from another thread.
 ALTER TABLE threads
     ADD COLUMN current_epoch_id UUID,
     ADD FOREIGN KEY (id, current_epoch_id) REFERENCES e2ee_epochs(thread_id, id);

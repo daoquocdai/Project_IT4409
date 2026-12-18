@@ -1,3 +1,6 @@
+-- Claim locks the recipient row before consuming a prekey in the same transaction.
+-- An empty pool leaves the signed prekey available in the public bundle.
+
 -- name: LockE2EEUser :one
 SELECT id, external_id, public_bundle FROM users WHERE id = $1 FOR UPDATE;
 

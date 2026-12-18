@@ -1,3 +1,6 @@
+-- Check membership before listing epochs. The user_id in the backup join
+-- selects the caller's own backup and does not grant access to the thread.
+
 -- name: GetEpochThreadForParticipant :one
 SELECT t.id, t.kind, t.current_epoch_id
 FROM threads AS t JOIN participants AS p ON p.thread_id = t.id
