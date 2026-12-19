@@ -2,6 +2,7 @@ package call
 
 import "time"
 
+
 type Call struct {
 	ID, ThreadID, CallerID, CalleeID, CallerName string
 	MediaType, Status, EndReason                 string

@@ -238,7 +238,7 @@ function updateSendButton() {
   voiceRecordButton.hidden = hasTextOrFile || recording || hasVoice;
   voiceRecordButton.disabled = !allowed || busy || !encrypted;
   voiceRecordButton.title = encrypted ? "Ghi âm tin nhắn thoại" : "Tin nhắn thoại E2EE hiện chỉ hỗ trợ chat cá nhân";
-  contentInput.disabled = !allowed || busy || recording || hasVoice;
+  contentInput.disabled = !allowed || recording || hasVoice;
   emojiToggle.disabled = contentInput.disabled;
   attachmentButton.disabled = !allowed || busy || recording || hasVoice;
   attachmentButton.title = cache?.summary?.kind === "group"
@@ -1743,7 +1743,12 @@ async function sendE2EEFromForm() {
   } finally {
     cache.e2eeSending = false;
     if (state.e2ee === client) renderE2EEPanel();
-    if (state.currentCache === cache) updateSendButton();
+    if (currentConversationMatches(snapshot)) {
+      updateSendButton();
+      if (!contentInput.disabled && (document.activeElement === document.body || document.activeElement === sendButton)) {
+        contentInput.focus({ preventScroll: true });
+      }
+    } else if (state.currentCache === cache) updateSendButton();
   }
 }
 
@@ -1873,6 +1878,7 @@ async function flushReadMarker(snapshot = conversationSnapshot()) {
 async function openThread(threadID) {
   const cache = state.threads.get(threadID);
   if (!cache?.summary) return;
+  const previousFocus = document.activeElement;
   if (state.currentCache) state.currentCache.draftContent = contentInput.value;
   if (state.threadID !== threadID) {
     clearSelectedAttachment();
@@ -1887,6 +1893,7 @@ async function openThread(threadID) {
   if (composeDialog.open) composeDialog.close();
   renderPeerList();
   renderThreadHeading();
+  if (!contentInput.disabled) contentInput.focus({ preventScroll: true });
   showError("");
   if (cache.messagesLoaded) renderMessages("initial");
   else {
@@ -1897,7 +1904,9 @@ async function openThread(threadID) {
   if (state.currentCache === cache) {
     void window.MiniHermesGroupCalls?.observeThread(cache.summary, state.currentUserID);
     void flushReadMarker();
-    if (canUseThread(cache)) contentInput.focus();
+    if (!contentInput.disabled && (document.activeElement === previousFocus || document.activeElement === document.body)) {
+      contentInput.focus({ preventScroll: true });
+    }
   }
 }
 
@@ -2299,6 +2308,7 @@ loginForm.addEventListener("submit", async (event) => {
 
 messageForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (!contentInput.disabled) contentInput.focus({ preventScroll: true });
   if (state.currentCache?.summary?.kind === "direct") {
     await sendE2EEFromForm();
     return;
@@ -2366,6 +2376,10 @@ messageForm.addEventListener("submit", async (event) => {
     pending.inFlight = false;
     if (cacheSnapshotMatches(snapshot) && state.currentCache === cache) {
       updateSendButton();
+      if (currentConversationMatches(snapshot) && !contentInput.disabled &&
+          (document.activeElement === document.body || document.activeElement === sendButton)) {
+        contentInput.focus({ preventScroll: true });
+      }
     }
   }
 });

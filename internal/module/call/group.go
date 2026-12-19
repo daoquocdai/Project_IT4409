@@ -2,6 +2,7 @@ package call
 
 import "time"
 
+
 type GroupParticipant struct {
 	SessionID string `json:"session_id"`
 	UserID    string `json:"user_id"`
