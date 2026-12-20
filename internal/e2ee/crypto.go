@@ -69,6 +69,7 @@ func SignPrekey(identityPrivate, signedPublic [32]byte) ([64]byte, error) {
 	return ecc.CalculateSignature(ecc.NewDjbECPrivateKey(identityPrivate), encodePublic(signedPublic)), nil
 }
 
+// VerifyBundle checks the public keys and signed prekey before a peer starts an epoch.
 func VerifyBundle(bundle Bundle) error {
 	if _, err := canonicalUUID(bundle.UserID); err != nil {
 		return ErrInvalidBundle

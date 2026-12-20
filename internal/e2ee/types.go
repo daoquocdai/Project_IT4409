@@ -19,6 +19,7 @@ type SignedPrekey struct {
 	Signature string `json:"signature"`
 }
 
+// UploadRequest contains the public half of the registration bundle. Keep private keys in AccountVault.
 type UploadRequest struct {
 	IdentityPublicKey string         `json:"identity_public_key"`
 	SignedPrekey      SignedPrekey   `json:"signed_prekey"`

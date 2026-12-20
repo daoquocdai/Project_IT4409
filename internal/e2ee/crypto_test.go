@@ -428,3 +428,17 @@ func TestPlaintextAndContextValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestEncryptedRecordSizeBoundary(t *testing.T) {
+	record := EncryptedRecord{
+		Version:    1,
+		Nonce:      base64.StdEncoding.EncodeToString(make([]byte, 12)),
+		Ciphertext: base64.StdEncoding.EncodeToString(make([]byte, 18)),
+	}
+	if err := ValidateEncryptedRecord(record, 18); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateEncryptedRecord(record, 17); err == nil {
+		t.Fatal("accepted ciphertext larger than the record limit")
+	}
+}

@@ -11,6 +11,7 @@ import (
 
 const MaxVaultCiphertextBytes = 16 * 1024
 
+// ValidateEncryptedRecord checks wire format and size only. Opening the record authenticates its contents.
 func ValidateEncryptedRecord(record EncryptedRecord, maxCiphertextBytes int) error {
 	if record.Version != 1 || maxCiphertextBytes < 17 {
 		return ErrInvalidVault

@@ -47,6 +47,7 @@ func NormalizeAccountUsername(username string) (string, error) {
 	return username, nil
 }
 
+// DeriveCredentials separates login material from the local vault key for the normalized username.
 func DeriveCredentials(username, password string, profile KDFProfile) (PasswordKeys, error) {
 	username, err := NormalizeAccountUsername(username)
 	if err != nil {
