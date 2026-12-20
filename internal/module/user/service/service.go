@@ -10,6 +10,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// Repository defines persistence operations required by the user service.
 type Repository interface {
 	CompleteLogin(ctx context.Context, id string) error
 	CreateAccount(ctx context.Context, registration model.AccountRegistration) (model.User, error)
@@ -19,15 +20,18 @@ type Repository interface {
 	List(ctx context.Context) ([]model.User, error)
 }
 
+// TokenCreator signs session access tokens for authenticated users.
 type TokenCreator interface {
 	Create(userID string) (string, error)
 }
 
+// Service coordinates account registration, credential verification, and user lookups.
 type Service struct {
 	repository Repository
 	tokens     TokenCreator
 }
 
+// New constructs a user Service with the given repository and token creator.
 func New(repository Repository, tokens TokenCreator) *Service {
 	return &Service{
 		repository: repository,
@@ -35,6 +39,7 @@ func New(repository Repository, tokens TokenCreator) *Service {
 	}
 }
 
+// GetByExternalID looks up a user by public UUID after rejecting empty identifiers.
 func (s *Service) GetByExternalID(ctx context.Context, externalID string) (model.User, error) {
 	if externalID == "" {
 		return model.User{}, model.ErrInvalidUserID
@@ -43,10 +48,13 @@ func (s *Service) GetByExternalID(ctx context.Context, externalID string) (model
 	return s.repository.GetByExternalID(ctx, externalID)
 }
 
+// List returns all registered users from the repository.
 func (s *Service) List(ctx context.Context) ([]model.User, error) {
 	return s.repository.List(ctx)
 }
 
+// Register normalizes the username, validates the derived auth credential and E2EE
+// recovery bundle before hashing with bcrypt and persisting the new account.
 func (s *Service) Register(ctx context.Context, username, authCredential string, kdf e2ee.KDFProfile, publicBundle e2ee.UploadRequest, accountVault e2ee.EncryptedRecord) (model.User, error) {
 	username, err := model.NormalizeUsername(username)
 	if err != nil {
@@ -71,6 +79,7 @@ func (s *Service) Register(ctx context.Context, username, authCredential string,
 	})
 }
 
+// AuthParams normalizes the username and returns the stored KDF parameters for login.
 func (s *Service) AuthParams(ctx context.Context, username string) (model.AuthParams, error) {
 	username, err := model.NormalizeUsername(username)
 	if err != nil {
@@ -79,6 +88,8 @@ func (s *Service) AuthParams(ctx context.Context, username string) (model.AuthPa
 	return s.repository.GetAuthParamsByUsername(ctx, username)
 }
 
+// Login validates the derived auth credential against the stored bcrypt hash and
+// returns a signed JWT access token on success.
 func (s *Service) Login(ctx context.Context, username, authCredential string) (model.LoginResult, error) {
 	username, err := model.NormalizeUsername(username)
 	if err != nil || !validAuthCredential(authCredential) {
@@ -112,6 +123,7 @@ func (s *Service) Login(ctx context.Context, username, authCredential string) (m
 	return model.LoginResult{AccessToken: accessToken, UserID: credentials.User.ExternalID}, nil
 }
 
+// validAuthCredential verifies that value is a canonical standard Base64 encoding of 32 bytes.
 func validAuthCredential(value string) bool {
 	if len(value) != base64.StdEncoding.EncodedLen(32) {
 		return false
