@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// noAuthCalls panics if any malformed HTTP auth request leaks past JSON validation into the service.
 type noAuthCalls struct{}
 
 func (noAuthCalls) Register(context.Context, string, string, e2ee.KDFProfile, e2ee.UploadRequest, e2ee.EncryptedRecord) (model.User, error) {
@@ -28,6 +29,8 @@ func (noAuthCalls) List(context.Context) ([]model.User, error) {
 	panic("unexpected users call")
 }
 
+// TestAuthHandlersRejectRawPasswordAndAmbiguousCredentials verifies /auth/register and /auth/login
+// return 400 Bad Request for legacy raw-password payloads or duplicate fields without echoing secrets.
 func TestAuthHandlersRejectRawPasswordAndAmbiguousCredentials(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
