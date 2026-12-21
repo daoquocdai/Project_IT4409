@@ -69,6 +69,7 @@ type EpochHeader struct {
 	Ciphertext           string `json:"ciphertext"`
 }
 
+// EpochMessageContext uses the direction of this message, which can differ from the original epoch initiator.
 type EpochMessageContext struct {
 	ThreadID    string `json:"thread_id"`
 	EpochID     string `json:"epoch_id"`

@@ -76,6 +76,7 @@ func (h *Handler) Epochs(c *gin.Context) {
 	c.JSON(http.StatusOK, page)
 }
 
+// CreateEpoch can return the committed epoch when concurrent clients propose different sessions.
 func (h *Handler) CreateEpoch(c *gin.Context) {
 	actor, ok := authenticatedActor(c)
 	if !ok {

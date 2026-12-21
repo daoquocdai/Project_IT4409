@@ -17,6 +17,7 @@ type AccountResponse struct {
 	AccountVault e2ee.EncryptedRecord `json:"account_vault"`
 }
 
+// EpochResponse carries the requesting participant’s backup. KeyBackup can be nil on first use.
 type EpochResponse struct {
 	EpochID     string                `json:"epoch_id"`
 	ThreadID    string                `json:"thread_id"`

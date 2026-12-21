@@ -129,6 +129,7 @@ func (s *Service) CreateEpoch(ctx context.Context, actorExternalID, threadExtern
 	return epoch, created, nil
 }
 
+// Backup associates the encrypted record with the authenticated actor and the requested epoch.
 func (s *Service) Backup(ctx context.Context, actorExternalID, threadExternalID, epochExternalID string, backup e2ee.EncryptedRecord) (e2ee.EncryptedRecord, error) {
 	if !canonicalUUID(actorExternalID) {
 		return e2ee.EncryptedRecord{}, usermodel.ErrInvalidUserID

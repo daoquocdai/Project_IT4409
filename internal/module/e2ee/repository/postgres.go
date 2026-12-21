@@ -37,6 +37,7 @@ func (r *PostgresRepository) Account(ctx context.Context, userID int64) (dto.Acc
 	return result, err
 }
 
+// Claim checks both active peers before locking the recipient and consuming at most one prekey.
 func (r *PostgresRepository) Claim(ctx context.Context, actorID, recipientID int64, threadExternalID string) (e2ee.Bundle, error) {
 	id, err := parseUUID(threadExternalID)
 	if err != nil {

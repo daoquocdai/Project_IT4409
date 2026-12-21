@@ -264,6 +264,7 @@ func EncryptEpochBackup(vaultKey [32]byte, ownerID string, header EpochHeader, s
 	return sealRecord(key, sessionKey[:], aad)
 }
 
+// OpenEpochBackup restores a session key for one owner and a specific epoch header.
 func OpenEpochBackup(vaultKey [32]byte, ownerID string, header EpochHeader, record EncryptedRecord) ([32]byte, error) {
 	aad, err := backupAAD(ownerID, header)
 	if err != nil {

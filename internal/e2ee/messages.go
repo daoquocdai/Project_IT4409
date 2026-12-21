@@ -100,6 +100,7 @@ func SealMessage(ctx EpochMessageContext, sessionKey [32]byte, plaintext []byte)
 		Nonce: record.Nonce, Ciphertext: record.Ciphertext}, nil
 }
 
+// OpenMessage uses the supplied message context so history can be read independently of delivery order.
 func OpenMessage(ctx EpochMessageContext, sessionKey [32]byte, envelope MessageEnvelope) ([]byte, error) {
 	if err := ValidateMessageEnvelope(envelope); err != nil {
 		return nil, err
