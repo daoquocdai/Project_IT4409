@@ -2,10 +2,12 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/daoquocdai/chat-api/internal/database/sqlc"
+	"github.com/daoquocdai/chat-api/internal/e2ee"
 	"github.com/daoquocdai/chat-api/internal/module/thread/model"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -44,23 +46,21 @@ func (r *PostgresRepository) CreateOrGetDirect(
 			return fmt.Errorf("lock direct thread users: expected 2 users, got %d", len(lockedUsers))
 		}
 
-		var thread sqlc.CreateDirectThreadRow
-		existing, err := queries.GetDirectThreadByParticipants(
+		threadID, err := queries.GetDirectThreadByParticipants(
 			ctx,
 			sqlc.GetDirectThreadByParticipantsParams{UserLowID: lowID, UserHighID: highID},
 		)
-		if err == nil {
-			thread = sqlc.CreateDirectThreadRow{
-				ID:         existing.ID,
-				ExternalID: existing.ExternalID,
-				Kind:       existing.Kind,
-				LastSeq:    existing.LastSeq,
-				CreatedAt:  existing.CreatedAt,
+		if errors.Is(err, pgx.ErrNoRows) {
+			for _, user := range lockedUsers {
+				var public e2ee.UploadRequest
+				if err := json.Unmarshal(user.PublicBundle, &public); err != nil {
+					return model.ErrE2EEBundleRequired
+				}
+				if err := e2ee.ValidatePublicBundle(public); err != nil {
+					return model.ErrE2EEBundleRequired
+				}
 			}
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		} else {
-			thread, err = queries.CreateDirectThread(ctx, creatorID)
+			thread, err := queries.CreateDirectThread(ctx, creatorID)
 			if err != nil {
 				return err
 			}
@@ -77,11 +77,14 @@ func (r *PostgresRepository) CreateOrGetDirect(
 				return err
 			}
 			created = true
+			threadID = thread.ExternalID
+		} else if err != nil {
+			return err
 		}
 
 		summary, err := queries.GetThreadSummaryForUser(ctx, sqlc.GetThreadSummaryForUserParams{
 			UserID:           creatorID,
-			ThreadExternalID: thread.ExternalID,
+			ThreadExternalID: threadID,
 		})
 		if err != nil {
 			return err
@@ -115,7 +118,7 @@ func threadFromRow(row sqlc.GetThreadSummaryForUserRow) model.Thread {
 	thread := model.Thread{
 		ID: row.ID, ExternalID: row.ExternalID.String(), Kind: row.Kind,
 		Name: row.Name, Role: row.Role, MemberCount: row.MemberCount,
-		LastSeq: row.LastSeq, LastReadSeq: row.LastReadSeq,
+		LastSeq: row.LastSeq, JoinedSeq: row.JoinedSeq, LastReadSeq: row.LastReadSeq,
 		PeerLastReadSeq: row.PeerLastReadSeq, UnreadCount: row.UnreadCount,
 		CreatedAt: row.CreatedAt.Time,
 	}
@@ -132,12 +135,12 @@ func threadFromRow(row sqlc.GetThreadSummaryForUserRow) model.Thread {
 	return thread
 }
 
-func (r *PostgresRepository) MarkRead(ctx context.Context, threadExternalID string, userID, lastReadSeq int64) (int64, error) {
+func (r *PostgresRepository) MarkRead(ctx context.Context, threadExternalID string, userID, lastReadSeq int64) (model.ReadResult, error) {
 	threadID, err := parseThreadUUID(threadExternalID)
 	if err != nil {
-		return 0, err
+		return model.ReadResult{}, err
 	}
-	var stored int64
+	result := model.ReadResult{ThreadExternalID: threadID.String()}
 	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		q := sqlc.New(tx)
 		thread, err := q.LockThreadByExternalID(ctx, threadID)
@@ -153,13 +156,26 @@ func (r *PostgresRepository) MarkRead(ctx context.Context, threadExternalID stri
 			}
 			return err
 		}
-		stored, err = q.MarkThreadRead(ctx, sqlc.MarkThreadReadParams{LastReadSeq: lastReadSeq, UserID: userID, ThreadExternalID: threadID})
+		result.LastReadSeq, err = q.MarkThreadRead(ctx, sqlc.MarkThreadReadParams{LastReadSeq: lastReadSeq, UserID: userID, ThreadExternalID: threadID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return model.ErrInvalidReadSequence
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if thread.Kind == "direct" {
+			summary, err := q.GetThreadSummaryForUser(ctx, sqlc.GetThreadSummaryForUserParams{UserID: userID, ThreadExternalID: threadID})
+			if err != nil {
+				return err
+			}
+			result.PeerExternalID = summary.PeerExternalID.String()
+		}
+		return nil
 	})
-	return stored, err
+	if err != nil {
+		return model.ReadResult{}, err
+	}
+	return result, nil
 }
 
 func parseThreadUUID(value string) (pgtype.UUID, error) {

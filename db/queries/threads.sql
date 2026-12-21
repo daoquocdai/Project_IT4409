@@ -1,17 +1,17 @@
 -- name: CreateDirectThread :one
-INSERT INTO threads (kind, created_by, encryption_mode)
-VALUES ('direct', sqlc.arg(created_by), 'plaintext')
-RETURNING id, external_id, kind, last_seq, created_at;
+INSERT INTO threads (kind, created_by)
+VALUES ('direct', sqlc.arg(created_by))
+RETURNING id, external_id;
 
 -- name: LockUsersForDirectThread :many
-SELECT id
+SELECT id, external_id, public_bundle
 FROM users
 WHERE id IN (sqlc.arg(user_low_id), sqlc.arg(user_high_id))
 ORDER BY id
 FOR UPDATE;
 
 -- name: GetDirectThreadByParticipants :one
-SELECT thread.id, thread.external_id, thread.kind, thread.last_seq, thread.created_at
+SELECT thread.external_id
 FROM threads AS thread
 JOIN participants AS participant
   ON participant.thread_id = thread.id
@@ -34,7 +34,7 @@ SELECT
     mine.role,
     COALESCE(peer.external_id, '00000000-0000-0000-0000-000000000000'::UUID) AS peer_external_id,
     COALESCE(peer.username, '') AS peer_username,
-    t.last_seq, mine.last_read_seq,
+    t.last_seq, mine.joined_seq, mine.last_read_seq,
     COALESCE(other.last_read_seq, 0)::BIGINT AS peer_last_read_seq,
     (SELECT COUNT(*) FROM participants AS member
      WHERE member.thread_id = t.id AND member.left_seq IS NULL) AS member_count,
@@ -42,8 +42,7 @@ SELECT
      WHERE unread_message.thread_id = t.id
        AND unread_message.seq >= mine.joined_seq
        AND unread_message.seq > mine.last_read_seq
-       AND unread_message.sender_id <> mine.user_id
-       AND unread_message.kind <> 'system') AS unread_count,
+       AND unread_message.sender_id <> mine.user_id) AS unread_count,
     last_message.seq AS last_message_seq,
     last_sender.external_id AS last_message_sender_external_id,
     last_message.content AS last_message_content,
@@ -71,7 +70,7 @@ SELECT
     mine.role,
     COALESCE(peer.external_id, '00000000-0000-0000-0000-000000000000'::UUID) AS peer_external_id,
     COALESCE(peer.username, '') AS peer_username,
-    t.last_seq, mine.last_read_seq,
+    t.last_seq, mine.joined_seq, mine.last_read_seq,
     COALESCE(other.last_read_seq, 0)::BIGINT AS peer_last_read_seq,
     (SELECT COUNT(*) FROM participants AS member
      WHERE member.thread_id = t.id AND member.left_seq IS NULL) AS member_count,
@@ -79,8 +78,7 @@ SELECT
      WHERE unread_message.thread_id = t.id
        AND unread_message.seq >= mine.joined_seq
        AND unread_message.seq > mine.last_read_seq
-       AND unread_message.sender_id <> mine.user_id
-       AND unread_message.kind <> 'system') AS unread_count,
+       AND unread_message.sender_id <> mine.user_id) AS unread_count,
     last_message.seq AS last_message_seq,
     last_sender.external_id AS last_message_sender_external_id,
     last_message.content AS last_message_content,
