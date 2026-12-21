@@ -124,6 +124,7 @@ func deriveCredentials(raw []byte) (any, error) {
 	return map[string]any{"auth_credential": keys.AuthCredential, "vault_key": base64.StdEncoding.EncodeToString(keys.VaultKey[:])}, nil
 }
 
+// Opening the vault runs inside the browser. Keep the resulting private material out of HTTP requests.
 func openAccount(raw []byte) (any, error) {
 	fields, err := object(raw, []string{"username", "kdf", "vault_key", "public_bundle", "encrypted_vault"}, nil)
 	if err != nil {

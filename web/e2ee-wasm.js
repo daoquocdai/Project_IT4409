@@ -61,6 +61,7 @@
     return output.data;
   }
 
+  // Wait for the bridge callbacks to register before exposing the runtime to callers.
   async function start() {
     status = "loading";
     if (!root.WebAssembly || typeof root.Go !== "function" || typeof root.fetch !== "function") {

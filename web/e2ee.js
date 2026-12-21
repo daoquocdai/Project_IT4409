@@ -135,6 +135,7 @@
       this.listRequests.set(thread.id, request);
       return request;
     }
+    // Share one restore request per epoch when multiple history messages arrive together.
     async _restore(thread, record, proposedKey) {
       const header = this._header(thread, record);
       const cached = this.epochs.get(record.epoch_id);

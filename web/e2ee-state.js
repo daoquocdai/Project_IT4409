@@ -4,6 +4,7 @@
   // Only ciphertext retries live here. Account keys and epoch backups come from the API.
   function outbox(apiURL, userID) {
     const prefix = "mini-hermes:outbox:v2:" + JSON.stringify([new URL(apiURL).origin, userID]) + ":";
+    // Keep retries usable in memory even when the browser disables localStorage.
     const pending = new Map();
     try {
       for (let index = 0; index < root.localStorage.length; index += 1) {

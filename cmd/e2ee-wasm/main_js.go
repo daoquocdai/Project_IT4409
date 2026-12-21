@@ -35,6 +35,7 @@ type result struct {
 // Hold the function handles for the lifetime of main; no user keys are retained.
 var callbacks []js.Func
 
+// The browser passes one JSON string per operation. The bridge returns a serialized response.
 func main() {
 	bridge := js.Global().Get("Object").New()
 	methods := map[string]func([]byte) (any, error){
