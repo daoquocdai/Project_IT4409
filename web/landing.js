@@ -8,7 +8,7 @@
     const link = document.createElement("a");
     link.className = "button button-primary";
     link.href = "/app";
-    link.textContent = "Mở ứng dụng";
+    link.textContent = "Mở ứng dụng"; 
     container.replaceChildren(link);
   }
 })();

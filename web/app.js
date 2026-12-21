@@ -7,7 +7,7 @@ const threadSummaryDebounceMs = 750;
 const websocketConnectTimeoutMs = 10000;
 const websocketHeartbeatTimeoutMs = 15000;
 const websocketResumeGraceMs = 5000;
-const historyBottomTolerance = 4;
+const historyBottomTolerance = 4; 
 const pendingSendMismatchMessage = "Tin trước chưa được xác nhận. Khôi phục đúng nội dung cũ để bấm Gửi lại; chỉ gửi tin mới sau khi tin cũ thành công.";
 const groupContentValidationMessage = "Tin nhắn cần có từ 1 đến 1000 ký tự Unicode sau khi bỏ khoảng trắng đầu/cuối và không chứa NUL.";
 

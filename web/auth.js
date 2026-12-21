@@ -3,7 +3,7 @@
 
   const tokenKey = "mini-hermes.access-token";
   const usernameKey = "mini-hermes.username";
-  const vaultKey = "mini-hermes.vault-key.v2";
+  const vaultKey = "mini-hermes.vault-key.v2"; 
   const vaultUserKey = "mini-hermes.vault-user.v2";
   const page = document.body.dataset.authPage;
   const form = document.querySelector(page === "register" ? "#register-form" : "#login-form");
