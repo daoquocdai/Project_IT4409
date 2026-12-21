@@ -1,58 +1,107 @@
 package service
 
 import (
-	"errors"
+	"context"
 	"strings"
+	"unicode/utf8"
 
-	"github.com/daoquocdai/chat-api/internal/module/message"
+	"github.com/daoquocdai/chat-api/internal/module/message/model"
+	usermodel "github.com/daoquocdai/chat-api/internal/module/user/model"
 )
 
+const maximumContentCharacters = 1000
+
 type Repository interface {
-	Create(newMessage message.Message) message.Message
-	List() []message.Message
+	Send(
+		ctx context.Context,
+		threadExternalID string,
+		senderID int64,
+		messageID, content string,
+	) (model.Message, bool, error)
+	List(
+		ctx context.Context,
+		threadExternalID string,
+		userID int64,
+		beforeSeq *int64,
+		limit int,
+	) (model.Page, error)
+}
+
+type UserFinder interface {
+	GetByExternalID(ctx context.Context, externalID string) (usermodel.User, error)
 }
 
 type Service struct {
 	repository Repository
+	users      UserFinder
 }
 
-func New(messageRepository Repository) *Service {
-	return &Service{repository: messageRepository}
+func New(repository Repository, users UserFinder) *Service {
+	return &Service{repository: repository, users: users}
 }
 
-func (s *Service) Create(sender, receiver, content string) (message.Message, error) {
-	sender = strings.TrimSpace(sender)
-	receiver = strings.TrimSpace(receiver)
+func (s *Service) Send(
+	ctx context.Context,
+	actorExternalID, threadExternalID, messageID, content string,
+) (model.Message, bool, error) {
+	threadExternalID = strings.TrimSpace(threadExternalID)
+	if threadExternalID == "" {
+		return model.Message{}, false, model.ErrThreadIDRequired
+	}
+	messageID = strings.TrimSpace(messageID)
+	if messageID == "" {
+		return model.Message{}, false, model.ErrMessageIDRequired
+	}
 	content = strings.TrimSpace(content)
-
-	if err := validateCreateMessage(sender, receiver, content); err != nil {
-		return message.Message{}, err
+	if length := utf8.RuneCountInString(content); !utf8.ValidString(content) ||
+		length == 0 || length > maximumContentCharacters || strings.ContainsRune(content, '\x00') {
+		return model.Message{}, false, model.ErrInvalidContent
 	}
 
-	newMessage := message.Message{
-		Sender:   sender,
-		Receiver: receiver,
-		Content:  content,
+	actor, err := s.users.GetByExternalID(ctx, actorExternalID)
+	if err != nil {
+		return model.Message{}, false, err
 	}
-	return s.repository.Create(newMessage), nil
+
+	return s.repository.Send(ctx, threadExternalID, actor.ID, messageID, content)
 }
 
-func (s *Service) List() []message.Message {
-	return s.repository.List()
-}
+func (s *Service) List(
+	ctx context.Context,
+	actorExternalID, threadExternalID string,
+	beforeSeq *int64,
+	limit int,
+) (model.Page, error) {
+	threadExternalID = strings.TrimSpace(threadExternalID)
+	if threadExternalID == "" {
+		return model.Page{}, model.ErrThreadIDRequired
+	}
+	if beforeSeq != nil && *beforeSeq <= 0 {
+		return model.Page{}, model.ErrInvalidBeforeSeq
+	}
+	if limit < 1 || limit > model.MaximumPageLimit {
+		return model.Page{}, model.ErrInvalidLimit
+	}
 
-func validateCreateMessage(sender, receiver, content string) error {
-	if sender == "" {
-		return errors.New("sender is required")
+	actor, err := s.users.GetByExternalID(ctx, actorExternalID)
+	if err != nil {
+		return model.Page{}, err
 	}
-	if receiver == "" {
-		return errors.New("receiver is required")
+
+	page, err := s.repository.List(
+		ctx,
+		threadExternalID,
+		actor.ID,
+		beforeSeq,
+		limit,
+	)
+	if err != nil {
+		return model.Page{}, err
 	}
-	if content == "" {
-		return errors.New("content is required")
+
+	if page.Messages == nil {
+		page.Messages = []model.Message{}
 	}
-	if len(content) > 100 {
-		return errors.New("content is too long")
-	}
-	return nil
+
+	return page, nil
 }

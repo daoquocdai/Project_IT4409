@@ -1,33 +1,57 @@
 package dto
 
-import "github.com/daoquocdai/chat-api/internal/module/message"
+import (
+	"time"
 
-type CreateMessageRequest struct {
-	Sender   string `json:"sender"`
-	Receiver string `json:"receiver"`
-	Content  string `json:"content"`
+	"github.com/daoquocdai/chat-api/internal/module/message/model"
+)
+
+type SendMessageRequest struct {
+	MessageID string `json:"message_id"`
+	Content   string `json:"content"`
 }
 
 type MessageResponse struct {
-	ID       int    `json:"id"`
-	Sender   string `json:"sender"`
-	Receiver string `json:"receiver"`
-	Content  string `json:"content"`
+	ID            string    `json:"id"`
+	ThreadID      string    `json:"thread_id"`
+	SenderID      string    `json:"sender_id"`
+	Seq           int64     `json:"seq"`
+	Kind          string    `json:"kind"`
+	ContentFormat string    `json:"content_format"`
+	Content       string    `json:"content"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
-func ToMessageResponse(item message.Message) MessageResponse {
+type MessagePageResponse struct {
+	Messages   []MessageResponse `json:"messages"`
+	NextCursor *int64            `json:"next_cursor"`
+}
+
+func ToMessageResponse(message model.Message) MessageResponse {
 	return MessageResponse{
-		ID:       item.ID,
-		Sender:   item.Sender,
-		Receiver: item.Receiver,
-		Content:  item.Content,
+		ID:            message.ExternalID,
+		ThreadID:      message.ThreadExternalID,
+		SenderID:      message.SenderExternalID,
+		Seq:           message.Seq,
+		Kind:          message.Kind,
+		ContentFormat: message.ContentFormat,
+		Content:       message.Content,
+		CreatedAt:     message.CreatedAt,
 	}
 }
 
-func ToMessageResponses(messages []message.Message) []MessageResponse {
+func ToMessageResponses(messages []model.Message) []MessageResponse {
 	responses := make([]MessageResponse, len(messages))
-	for i, item := range messages {
-		responses[i] = ToMessageResponse(item)
+	for i, message := range messages {
+		responses[i] = ToMessageResponse(message)
 	}
+
 	return responses
+}
+
+func ToMessagePageResponse(page model.Page) MessagePageResponse {
+	return MessagePageResponse{
+		Messages:   ToMessageResponses(page.Messages),
+		NextCursor: page.NextCursor,
+	}
 }
