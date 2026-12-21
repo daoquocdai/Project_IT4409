@@ -1,3 +1,4 @@
+// Updates landing page header actions to link directly to /app when an active session exists.
 (() => {
   "use strict";
   const tokenKey = "mini-hermes.access-token";
