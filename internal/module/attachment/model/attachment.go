@@ -20,6 +20,7 @@ var (
 	ErrForbidden       = errors.New("attachment access forbidden")
 )
 
+// Attachment exposes an opaque ID and encrypted byte count. StorageKey stays on the server.
 type Attachment struct {
 	ID         string `json:"attachmentId"`
 	StorageKey string `json:"-"`

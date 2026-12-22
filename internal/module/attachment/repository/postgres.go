@@ -59,6 +59,7 @@ func (r *Postgres) CreatePending(ctx context.Context, actorID, threadID, attachm
 	})
 }
 
+// Content authorizes against membership at the sequence number of the linked message.
 func (r *Postgres) Content(ctx context.Context, actorID, attachmentID string) (attachmentmodel.Attachment, error) {
 	var result attachmentmodel.Attachment
 	err := r.pool.QueryRow(ctx, `

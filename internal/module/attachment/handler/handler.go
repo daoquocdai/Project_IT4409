@@ -33,6 +33,7 @@ func New(repository *attachmentrepository.Postgres, directory string) (*Handler,
 	return &Handler{repository: repository, directory: directory}, nil
 }
 
+// StartCleanup retries interrupted deletions at startup and on each hourly sweep.
 func (h *Handler) StartCleanup(ctx context.Context) {
 	go func() {
 		ticker := time.NewTicker(time.Hour)

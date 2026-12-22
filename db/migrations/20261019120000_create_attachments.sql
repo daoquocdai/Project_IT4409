@@ -1,4 +1,5 @@
 -- +goose Up
+-- A pending upload receives its message_id in the transaction that commits the message.
 CREATE TABLE attachments (
     id UUID PRIMARY KEY,
     thread_id BIGINT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
