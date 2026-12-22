@@ -133,8 +133,9 @@ Project_IT4409/
 
 Chỉ cần Docker Desktop có Docker Compose v2. Không cần cài riêng Go, PostgreSQL, Redis, Node.js, Goose hoặc Make. Lần build đầu cần Internet để tải image và Go module.
 
+Tại thư mục gốc của repository, chạy:
+
 ```powershell
-Set-Location 'D:\DATA\Visual\Project_IT4409'
 docker compose up -d --build
 ```
 
@@ -216,6 +217,20 @@ docker compose down -v
 ```
 
 > `down -v` xóa dữ liệu không thể phục hồi từ Docker volume.
+
+### Biến môi trường & cấu hình xác thực
+
+Cả API và WebSocket gateway đọc cấu hình nền từ `config/config.yml` (mẫu tại [config/config.yml.example](config/config.yml.example)) và cho phép ghi đè trong container bằng các biến môi trường sau:
+
+| Biến môi trường | Tác dụng |
+| --- | --- |
+| `MINI_HERMES_DATABASE_URL` | Chuỗi kết nối PostgreSQL cho API |
+| `MINI_HERMES_REDIS_ADDRESS` | Địa chỉ Redis (`host:port`) cho API và gateway |
+| `MINI_HERMES_REDIS_PASSWORD` | Mật khẩu Redis (tùy chọn) |
+| `MINI_HERMES_JWT_SECRET` | Khóa ký HS256 dùng chung giữa API và gateway |
+| `ATTACHMENT_DIR` | Thư mục lưu ciphertext tệp đính kèm |
+
+Xác thực tài khoản sử dụng credential dẫn xuất 32 byte (Base64 chuẩn) kết hợp bcrypt phía server và JWT HS256 (`Authorization: Bearer <access_token>`); các trang công khai gồm `/` (landing), `/login` và `/register`.
 
 Đặt JWT secret riêng:
 
