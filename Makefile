@@ -1,7 +1,9 @@
+# Default local PostgreSQL connection string for Goose migration targets.
 DATABASE_URL ?= postgres://chat:chat@localhost:5432/chat_api?sslmode=disable
 
 .PHONY: run gateway test build wasm up migrate migrate-status sqlc migrate-create
 
+# Local development, testing, and build targets.
 run:
 	go run ./cmd
 
@@ -27,6 +29,7 @@ else
 	cp "$$(go env GOROOT)/lib/wasm/wasm_exec.js" web/wasm_exec.js
 endif
 
+# Docker Compose, Goose migration, and sqlc code generation helpers.
 up:
 	docker compose up -d
 

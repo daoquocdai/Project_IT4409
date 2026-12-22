@@ -1,3 +1,5 @@
+# Local stack orchestration: PostgreSQL and Redis start with healthchecks,
+# followed by a one-shot Goose migration job before API and WebSocket gateway boot.
 services:
   postgres:
     image: postgres:16-alpine
@@ -25,6 +27,7 @@ services:
       timeout: 3s
       retries: 10
 
+  # Run database migrations once PostgreSQL passes its readiness check.
   migrate:
     image: mini-hermes:local
     entrypoint:
@@ -57,6 +60,7 @@ services:
         condition: service_completed_successfully
     restart: "no"
 
+  # HTTP API server waits for seed-demo and Redis before accepting traffic.
   api:
     image: mini-hermes:local
     build:
@@ -78,6 +82,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # WebSocket gateway shares the built image and runtime environment with the API.
   gateway:
     image: mini-hermes:local
     command: ["mini-hermes-gateway"]
