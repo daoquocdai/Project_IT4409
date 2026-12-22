@@ -3,7 +3,7 @@ SELECT t.id, t.kind, t.current_epoch_id
 FROM threads AS t JOIN participants AS p ON p.thread_id = t.id
 WHERE t.external_id = sqlc.arg(thread_external_id)
   AND p.user_id = sqlc.arg(user_id) AND p.left_seq IS NULL;
-
+ 
 -- name: LockEpochThreadForParticipant :one
 SELECT t.id, t.kind, t.current_epoch_id
 FROM threads AS t JOIN participants AS p ON p.thread_id = t.id
