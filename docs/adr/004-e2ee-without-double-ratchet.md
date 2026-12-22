@@ -15,3 +15,7 @@ Mỗi tin claim bundle và chạy X3DH riêng, không dùng Double Ratchet. Mess
 X3DH mỗi tin tăng request, tiêu thụ OPK; state cục bộ không đáp ứng khôi phục bằng một mật khẩu và nhiều thiết bị đồng thời. ADR 005 chuyển sang phiên cố định cho mỗi direct với vault/backup mã hóa trên server, đổi khả năng phục hồi lịch sử lấy việc giữ archive khóa.
 
 Không áp dụng hướng dẫn vận hành của thiết kế cũ. Trình tự đang chạy: [E2EE và khôi phục](../project-flows.md#e2ee-phiên-cố-định-và-khôi-phục).
+
+## Tài liệu liên quan
+
+Xem [quy trình kiểm tra tệp và tin nhắn thoại](../e2ee-attachments.md) để đối chiếu cách client sử dụng phiên chat cá nhân.

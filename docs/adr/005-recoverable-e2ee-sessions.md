@@ -24,3 +24,7 @@ Thiết kế giả định vault/epoch còn trên server, HTTPS/WSS và frontend
 Thông số KDF, payload, trình tự và nơi lưu dữ liệu: [E2EE hiện tại](../project-flows.md#e2ee-phiên-cố-định-và-khôi-phục), [dữ liệu client](../project-flows.md#retry-pending-và-dữ-liệu-client). Quan hệ và ràng buộc: [ERD](../chat-api-erd.md).
 
 Nguồn tham khảo thiết kế: [X3DH](https://signal.org/docs/specifications/x3dh/), [HKDF RFC 5869](https://www.rfc-editor.org/rfc/rfc5869.html), [Argon2 RFC 9106](https://www.rfc-editor.org/rfc/rfc9106.html).
+
+## Tài liệu liên quan
+
+Xem [quy trình kiểm tra tệp và tin nhắn thoại](../e2ee-attachments.md) để đối chiếu cách client sử dụng phiên chat cá nhân.
