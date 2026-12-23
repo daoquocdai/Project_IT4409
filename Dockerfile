@@ -16,6 +16,7 @@ COPY . .
 RUN go test ./...
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mini-hermes-api ./cmd
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mini-hermes-gateway ./cmd/ws-gateway
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mini-hermes-seed-demo ./cmd/seed-demo
 RUN GOOS=js GOARCH=wasm go build -trimpath -o /out/e2ee.wasm ./cmd/e2ee-wasm \
     && cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" /out/wasm_exec.js
 
@@ -29,6 +30,7 @@ WORKDIR /app
 
 COPY --from=builder /out/mini-hermes-api /usr/local/bin/mini-hermes-api
 COPY --from=builder /out/mini-hermes-gateway /usr/local/bin/mini-hermes-gateway
+COPY --from=builder /out/mini-hermes-seed-demo /usr/local/bin/mini-hermes-seed-demo
 COPY --from=builder /go/bin/goose /usr/local/bin/goose
 COPY --from=builder /src/web ./web
 COPY --from=builder /out/e2ee.wasm ./web/e2ee.wasm

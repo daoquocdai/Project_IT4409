@@ -138,6 +138,25 @@ Set-Location 'D:\DATA\Visual\Project_IT4409'
 docker compose up -d --build
 ```
 
+### Tài khoản mẫu cho môi trường local
+
+Docker Compose tự tạo các tài khoản dưới đây sau khi chạy migration. Tên đăng nhập
+được chuẩn hóa thành chữ thường; mật khẩu chung là `12345678`.
+
+| Tên đăng nhập | Mật khẩu |
+| --- | --- |
+| `lê công dũng` | `12345678` |
+| `trần viết linh` | `12345678` |
+| `đào quốc đại` | `12345678` |
+| `trịnh hải bình` | `12345678` |
+| `phi hoàng` | `12345678` |
+
+Mỗi tài khoản được tạo với dữ liệu E2EE riêng. Nếu tên đã tồn tại, bước khởi tạo
+bỏ qua và không thay đổi mật khẩu hoặc khóa; mật khẩu của tài khoản đã tồn tại
+có thể khác bảng trên. Không dùng các tài khoản/mật khẩu mẫu trên môi trường công khai.
+Tắt tạo tài khoản mẫu bằng cách đặt `MINI_HERMES_SEED_DEMO=false` trước khi chạy Compose.
+Việc tắt chỉ ngăn tạo mới, không xóa tài khoản đã có.
+
 Địa chỉ:
 
 - Landing: `http://localhost:8080`
