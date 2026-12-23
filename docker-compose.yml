@@ -46,6 +46,17 @@ services:
         condition: service_healthy
     restart: "no"
 
+  seed-demo:
+    image: mini-hermes:local
+    command: ["mini-hermes-seed-demo"]
+    environment:
+      MINI_HERMES_DATABASE_URL: postgres://chat:chat@postgres:5432/chat_api?sslmode=disable
+      MINI_HERMES_SEED_DEMO: ${MINI_HERMES_SEED_DEMO:-true}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
   api:
     image: mini-hermes:local
     build:
@@ -61,7 +72,7 @@ services:
     ports:
       - "8080:8080"
     depends_on:
-      migrate:
+      seed-demo:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
