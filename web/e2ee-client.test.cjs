@@ -41,7 +41,8 @@ function browserFixture(fetchAPI, cache = new Map()) {
       append(...items) { this.children.push(...items); if (this.tag === "select" && !this.value) this.value = this.options[0]?.value || ""; },
       replaceChildren(...items) { this.children = []; if (this.tag === "select") this.value = ""; this.append(...items); },
       reset() { for (const item of Object.values(this.elements)) item.value = ""; },
-      pause() {}, load() {}, focus() {}, setAttribute() {}, removeAttribute(name) { if (name === "maxlength") this.maxLength = -1; },
+      pause() {}, load() {}, focus() {}, scrollIntoView() { this.scrolled = true; },
+      showModal() { this.open = true; }, close() { this.open = false; this.events.close?.(); }, setAttribute() {}, removeAttribute(name) { if (name === "maxlength") this.maxLength = -1; },
       querySelectorAll(selector) {
         const descendants = this.children.flatMap((child) => [child, ...child.querySelectorAll("*")]);
         if (selector === "input:checked") return descendants.filter((child) => child.tag === "input" && child.checked);
@@ -73,8 +74,8 @@ function browserFixture(fetchAPI, cache = new Map()) {
       removeItem: (key) => cache.delete(key) },
     window: { addEventListener(name, listener) { windowEvents[name] = listener; }, innerWidth: 100, innerHeight: 100 },
     document: { getElementById: id => nodes.get(id), createTextNode: text => ({textContent:text}), visibilityState: "visible", querySelector: (selector) => nodes.get(selector.slice(1)) || null,
-      createElement: element, addEventListener(name, listener) { documentEvents[name] = listener; } } });
-  for (const file of ["e2ee.js", "realtime-core.js", "social.js", "app.js"]) {
+      createElement: element, createElementNS: (_, tag) => element(tag), addEventListener(name, listener) { documentEvents[name] = listener; } } });
+  for (const file of ["e2ee.js", "realtime-core.js", "social.js", "conversation-tools.js", "app.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, file), "utf8"), context, { filename: file });
   }
   return { context, nodes, cache, timers, sockets, windowEvents, documentEvents,
@@ -646,7 +647,9 @@ test("refresh users adds accounts, preserves group/member choices and conversati
     state.currentCache.pendingSend = { messageID: "preserved-pending", content: "preserved draft", inFlight: false };
     state.currentCache.draftContent = "preserved draft"; contentInput.value = "preserved draft";
     renderMembers(state.currentCache);`);
-  ui.nodes.get("add-member-user").value = B;
+  ui.nodes.get("add-member-dialog").open = true;
+  ui.run("renderInviteOptions(state.currentCache)");
+  ui.nodes.get("group-invite-list").children.find(node => node.dataset.invitee === B).events.click();
   const cache = ui.run("state.currentCache"), client = ui.run("state.e2ee"), pending = cache.pendingSend;
   ui.run('MiniHermesE2EEClient.create = () => { throw new Error("user refresh must not restart E2EE"); };');
   const refresh = ui.refresh();
@@ -658,8 +661,8 @@ test("refresh users adds accounts, preserves group/member choices and conversati
   assert.equal(ui.nodes.get("refresh-users-button").disabled, false);
   assert.equal(ui.nodes.get("peer-list").children.some((button) => button.children[1]?.textContent === "latest account"), true);
   assert.equal(ui.nodes.get("group-users").querySelectorAll("input:checked")[0].value, B);
-  assert.equal(ui.nodes.get("add-member-user").value, B);
-  assert.equal(ui.nodes.get("add-member-user").options.some((option) => option.textContent === "latest account"), false);
+  assert.equal(ui.run("inviteSelection"), B);
+  assert.equal(ui.nodes.get("group-invite-list").children.some(option => option.dataset.invitee === "55555555-5555-4555-8555-555555555555"), false);
   assert.equal(ui.nodes.get("group-name").value, "unfinished group");
   assert.equal(ui.nodes.get("content").value, "preserved draft");
   assert.equal(ui.run("state.currentCache"), cache);
@@ -685,12 +688,14 @@ test("refresh remains available without peers and drops choices for removed user
   ui.nodes.get("group-users").querySelectorAll("*").find((node) => node.tag === "input").checked = true;
   ui.nodes.get("members-panel").hidden = false;
   ui.run("state.currentCache.members = [fixtureUsers[0]]; renderMembers(state.currentCache);");
-  ui.nodes.get("add-member-user").value = B;
+  ui.nodes.get("add-member-dialog").open = true;
+  ui.run("renderInviteOptions(state.currentCache)");
+  ui.nodes.get("group-invite-list").children.find(node => node.dataset.invitee === B).events.click();
   users = [{ id: A, username: "alice" }, { id: OFFLINE, username: "replacement peer", inbox:"accepted" }];
   await ui.refresh();
   assert.equal(ui.nodes.get("group-users").querySelectorAll("input:checked").length, 0);
-  assert.equal(ui.nodes.get("add-member-user").value, OFFLINE);
-  assert.equal(ui.nodes.get("add-member-user").options.some((option) => option.value === B), false);
+  assert.equal(ui.run("inviteSelection"), "");
+  assert.equal(ui.nodes.get("group-invite-list").children.some(option => option.dataset.invitee === B), false);
   assert.equal(ui.calls.every((call) => call.url === "/users"), true);
 });
 
@@ -720,6 +725,175 @@ test("user refresh errors restore its button and obsolete responses cannot chang
   assert.equal(ui.nodes.get("peer-list").children[0].children[1].textContent, "new peer");
 });
 
+
+test("sidebar shows the mute icon only while the conversation is muted", () => {
+  const ui = frontendFixture(() => { throw new Error("unexpected API request"); });
+  const icons = () => ui.nodes.get("direct-thread-list").querySelectorAll("*").filter(node=>node.className==="conversation-muted");
+  assert.equal(icons().length,0);
+  ui.run(`notifications.muted = ["${T}"]; renderPeerList();`);
+  assert.equal(icons().length,1);
+  ui.run(`notifications.mute_until = {"${T}":new Date(Date.now()-1000).toISOString()}; renderPeerList();`);
+  assert.equal(icons().length,0);
+});
+
+test("sidebar conversation options include timed mute and hide cleared history", () => {
+  const ui = frontendFixture(() => { throw new Error("unexpected API request"); });
+  const entry = ui.nodes.get("direct-thread-list").children[0];
+  assert.equal(entry.children[1].textContent,"⋯");
+  entry.children[1].events.click();
+  const items = ui.nodes.get("conversation-tools-list").children;
+  assert.equal(items[0].children[0].children[0].textContent,"Tắt thông báo");
+  assert.equal(items.at(-1).children[0].children[0].textContent,"Xóa đoạn chat");
+  items[0].children[0].events.click();
+  assert.deepEqual(ui.nodes.get("conversation-tools-list").children.map(item=>item.children[0].children[0].textContent),
+    ["30 phút","1 giờ","8 giờ","Đến khi bật lại"]);
+  ui.run(`const clearedCache=state.currentCache;
+    clearedCache.summary.last_seq=5;
+    applyThreadClearance(clearedCache,5);
+    handleSocketMessage(JSON.stringify({type:"message.created",recipient_id:"${A}",message_id:"old",thread_id:"${T}",seq:5}));
+    renderPeerList();`);
+  assert.equal(ui.nodes.get("direct-thread-list").children[0].tag,"p");
+  assert.equal(ui.run("state.currentCache.messages.size"),0);
+});
+
+test("missed video call history shows a callback with the original media type", () => {
+  const ui = frontendFixture(() => { throw new Error("unexpected API request"); });
+  ui.run(`state.currentCache.summary = { ...fixtureThread, kind:"direct", peer:fixtureUsers[1] };
+    window.MiniHermesCalls = { start(thread, mediaType) { window.callback = [thread.peer.id, mediaType]; } };
+    state.currentCache.messages.set(1,{id:"missed",thread_id:"${T}",seq:1,kind:"system",
+      sender_id:"${B}",content:"Cuộc gọi video nhỡ",created_at:"2026-12-24T10:00:00Z"});
+    renderMessages();`);
+  const missed = ui.nodes.get("history").children.find(row=>row.dataset.seq==="1");
+  const button = missed.children.at(-1);
+  assert.equal(button.textContent,"Gọi lại");
+  button.events.click();
+  assert.equal(ui.run("window.callback.join(':')"),B+":video");
+});
+
+test("floating notices expire three seconds after the latest update", async () => {
+  const ui = frontendFixture(() => { throw new Error("unexpected API request"); });
+  const notice = ui.nodes.get("notice");
+  ui.run('showNotice("Đã lưu")');
+  await ui.advance(2000);
+  assert.equal(notice.hidden,false);
+  ui.run('showNotice("Đã bật thông báo")');
+  await ui.advance(2999);
+  assert.equal(notice.hidden,false);
+  assert.equal(notice.textContent,"Đã bật thông báo");
+  await ui.advance(1);
+  assert.equal(notice.hidden,true);
+  assert.equal(notice.textContent,"");
+});
+
+test("web confirmation resolves through its buttons and Escape", async () => {
+  const ui = frontendFixture(() => { throw new Error("unexpected API request"); });
+  const open = () => ui.run('confirmAction({title:"Thu hồi?",detail:"Xác nhận thao tác",label:"Thu hồi",danger:true})');
+  const first = open();
+  assert.equal(ui.nodes.get("app-confirmation").open,true);
+  ui.nodes.get("confirmation-accept").events.click();
+  assert.equal(await first,true);
+  const second = open();
+  ui.nodes.get("app-confirmation").events.cancel({preventDefault(){}});
+  assert.equal(await second,false);
+  assert.equal(ui.nodes.get("app-confirmation").open,false);
+});
+
+test("group composer preserves reply and mentions in the send payload", async () => {
+  const ui = frontendFixture(call => {
+    assert.equal(call.method,"POST");
+    assert.equal(call.body.reply_to,OFFLINE);
+    assert.equal(call.body.content,"@{bob} xem tin này");
+    return apiResponse({ id:call.body.message_id, thread_id:T, sender_id:A, seq:2, kind:"text",
+      content_format:"plaintext", content:call.body.content, reply_to:OFFLINE, created_at:"2026-12-24T10:00:00Z" });
+  });
+  ui.run(`state.currentCache.members = fixtureUsers;
+    state.currentCache.replyTo = "${OFFLINE}";
+    state.currentCache.syncedSeq = 1;
+    contentInput.value = "@bob xem tin này";`);
+  await ui.submit();
+  assert.equal(ui.run("state.currentCache.replyTo"),"");
+  assert.equal(ui.run("state.currentCache.messages.get(2).reply_to"),OFFLINE);
+});
+
+test("shared library lists links separately and hides recalled content", () => {
+  const ui = frontendFixture(() => { throw new Error("unexpected API request"); });
+  ui.run(`const sharedCache=state.currentCache;
+    sharedCache.messages.set(1,{id:"shared-a",seq:1,sender_id:"${B}",kind:"text",content:"Xem https://example.com/guide",created_at:"2026-12-23T12:00:00Z"});
+    sharedCache.messages.set(2,{id:"shared-b",seq:2,sender_id:"${B}",kind:"text",content:"Xem https://example.com/recalled",recalled_at:"2026-12-23T12:00:01Z",created_at:"2026-12-23T12:00:00Z"});`);
+  ui.nodes.get("open-shared-content").events.click();
+  const results = ui.nodes.get("conversation-tools-list");
+  assert.equal(results.children.length,0);
+  ui.nodes.get("shared-content-tabs").events.click({target:{closest:()=>({dataset:{shared:"link"}})}});
+  assert.equal(results.children.length,1);
+  assert.equal(results.children[0].children[0].href,"https://example.com/guide");
+  assert.equal(ui.calls.length,0);
+});
+
+test("search filters match sender, dates and shared links without sending a query", () => {
+  const ui = frontendFixture(() => { throw new Error("unexpected API request"); });
+  ui.run(`const filtersCache=state.currentCache;
+    filtersCache.messages.set(1,{id:"link-one",seq:1,sender_id:"${A}",kind:"text",content:"Đọc https://example.com/one",created_at:"2026-12-22T12:00:00"});
+    filtersCache.messages.set(2,{id:"link-two",seq:2,sender_id:"${B}",kind:"text",content:"Đọc https://example.com/two",created_at:"2026-12-23T12:00:00"});
+    filtersCache.messages.set(3,{id:"no-link",seq:3,sender_id:"${B}",kind:"text",content:"Không có URL",created_at:"2026-12-23T12:00:00"});`);
+  ui.nodes.get("open-thread-search").events.click();
+  ui.nodes.get("search-sender").value=B;
+  ui.nodes.get("search-kind").value="link";
+  ui.nodes.get("search-from").value="2026-12-23";
+  ui.nodes.get("search-from").events.change();
+  const results=ui.nodes.get("thread-search-results").children;
+  assert.equal(results.length,1);
+  assert.equal(results[0].children.at(-1).dataset.searchMessage,"link-two");
+  assert.equal(ui.calls.length,0);
+});
+
+test("conversation search loads older group history without transmitting the query and jumps to a match", async () => {
+  const oldMessage = { id: OFFLINE, thread_id: T, sender_id: B, seq: 3, kind: "text",
+    content_format: "plaintext", content: "Họp nhóm ở phòng A.1", created_at: "2026-12-20T08:00:00Z" };
+  const ui = frontendFixture(call => {
+    assert.equal(call.url, `/threads/${T}/messages?limit=30&before_seq=4`);
+    return apiResponse({ messages: [oldMessage], next_cursor: null });
+  });
+  ui.run("state.currentCache.nextCursor = 4");
+  ui.nodes.get("open-thread-search").events.click();
+  const query = ui.nodes.get("thread-search-query");
+  query.value = "a.1";
+  query.events.input();
+  await ui.run("scanOlderForSearch()");
+  assert.equal(ui.calls.length, 1);
+  const result = ui.nodes.get("thread-search-results").children[0].children.at(-1);
+  assert.equal(result.children[1].children[1].children[1].textContent, "A.1");
+  result.events.click();
+  assert.equal(ui.nodes.get("thread-search-dialog").open, false);
+  assert.equal(query.value, "");
+  assert.equal(ui.run("state.currentCache.searchHighlightSeq"), 3);
+  assert.equal(ui.nodes.get("history").children.find(row => row.dataset.seq === "3").scrolled, true);
+});
+
+test("conversation search indexes only locally decrypted, non-recalled direct messages", () => {
+  const ui = frontendFixture(() => { throw new Error("search must not transmit the query"); });
+  ui.run(`const cacheForSearch = state.currentCache;
+    cacheForSearch.summary = { ...fixtureThread, kind: "direct", peer: fixtureUsers[1] };
+    for (let seq = 1; seq <= 3; seq++) cacheForSearch.messages.set(seq, {
+      id: "direct-" + seq, seq, sender_id: fixtureUsers[1].id, kind: "text",
+      content_format: "e2ee_v2", content: "ciphertext matches", created_at: "2026-12-20T08:00:00Z"
+    });
+    cacheForSearch.decryptedViews.set("direct-2", { status: "ready", plaintext: "Hẹn gặp ngày mai" });
+    cacheForSearch.decryptedViews.set("direct-3", { status: "ready", plaintext: "Hẹn gặp ngày mai" });
+    cacheForSearch.recalls.set("direct-3", "2026-12-20T09:00:00Z");`);
+  ui.nodes.get("open-thread-search").events.click();
+  const query = ui.nodes.get("thread-search-query");
+  query.value = "ciphertext";
+  query.events.input();
+  assert.equal(ui.nodes.get("thread-search-results").children.length, 0);
+  query.value = "HẸN GẶP";
+  query.events.input();
+  assert.equal(ui.nodes.get("thread-search-results").children.length, 1);
+  assert.equal(ui.nodes.get("thread-search-results").children[0].children.at(-1).dataset.searchMessage, "direct-2");
+  ui.nodes.get("close-thread-search").events.click();
+  assert.equal(ui.nodes.get("thread-search-results").children.length, 0);
+  assert.equal(ui.calls.length, 0);
+});
+
 test("stranger inbox, disabled composer and blocked identities follow the current viewer", () => {
   const ui=frontendFixture(() => { throw new Error("unexpected API request"); });
   ui.run(`state.currentCache.summary = { ...fixtureThread, kind:"direct", peer:{id:fixtureUsers[1].id, username:"bob"} };
@@ -727,7 +901,7 @@ test("stranger inbox, disabled composer and blocked identities follow the curren
   assert.equal(ui.nodes.get("content").disabled,true);
   assert.equal(ui.nodes.get("direct-thread-list").children[0].tag,"p");
   ui.run('state.conversationFilter="requests"; renderPeerList()');
-  assert.equal(ui.nodes.get("direct-thread-list").children[0].tag,"button");
+  assert.equal(ui.nodes.get("direct-thread-list").children[0].children[0].tag,"button");
   ui.run('state.users[1].inbox="accepted"; renderThreadHeading()');
   assert.equal(ui.nodes.get("content").disabled,false);
   ui.run('state.users[1].contact="blocked"; renderThreadHeading()');
@@ -941,15 +1115,115 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     assert.ok(groupHistory.messages.some((message) => message.id === groupMessage.id && message.content === "real group plaintext"));
     assert.ok((await eventFor(eventsA2, groupMessage.id)).recipient_id === a1.id);
     const groupPath = "/threads/"+group.id;
+    const pinPreference = await a1.request(groupPath+"/preferences",{method:"PUT",body:JSON.stringify({pinned:true})});
+    assert.ok(pinPreference.pinned_at);
+    await a1.request(groupPath+"/preferences",{method:"PUT",body:JSON.stringify({archived:true})});
+    const organization = (await a2.request("/chat/notifications")).preferences.find(item=>item.thread_id===group.id);
+    assert.equal(organization.pinned_at,pinPreference.pinned_at);
+    assert.equal(organization.archived,true);
+    assert.ok(!(await b1.request("/chat/notifications")).preferences.some(item=>item.thread_id===group.id));
+    await assert.rejects(recovered.request(groupPath+"/preferences",{method:"PUT",body:JSON.stringify({pinned:true})}),{status:404});
+    const restored = await a1.request(groupPath+"/preferences",{method:"PUT",body:JSON.stringify({archived:false})});
+    assert.equal(restored.archived,false);
+    assert.equal(restored.pinned_at,pinPreference.pinned_at);
+    const renamed = "Nhóm Demo mới";
+    const rename = {method:"PUT",body:JSON.stringify({name:renamed})};
+    await assert.rejects(b1.request(groupPath+"/group/name",rename),{status:403});
+    await a1.request(groupPath+"/group/name",rename);
+    await a1.request(groupPath+"/group/name",rename);
+    assert.equal((await b1.request("/threads")).find(room=>room.id===group.id).name,renamed);
+    await b1.request(groupPath+"/members/"+b1.id+"/nickname",{method:"PUT",body:JSON.stringify({nickname:"Mèo nhóm"})});
+    await assert.rejects(b1.request(groupPath+"/members/"+a1.id+"/nickname",{method:"PUT",body:JSON.stringify({nickname:"Không quyền"})}),{status:403});
+    await a1.request(groupPath+"/members/"+b1.id+"/nickname",{method:"PUT",body:JSON.stringify({nickname:"Mèo"})});
+    const nicknamed = (await a1.request(groupPath+"/members")).find(member=>member.id===b1.id);
+    assert.equal(nicknamed.nickname,"Mèo");
+    assert.equal(nicknamed.username,bobName);
+    let groupPhoto = await nativeFetch(base+groupPath+"/group/avatar",{method:"PUT",headers:{Authorization:"Bearer "+a1.token},body:photo});
+    assert.equal(groupPhoto.status,204);
+    const groupAvatar = (await b1.request("/threads")).find(room=>room.id===group.id).avatar;
+    groupPhoto = await nativeFetch(base+"/group-avatars/"+groupAvatar,{headers:{Authorization:"Bearer "+b1.token}});
+    assert.equal(groupPhoto.status,200);
+    assert.deepEqual(Buffer.from(await groupPhoto.arrayBuffer()),photo);
+    assert.equal((await nativeFetch(base+"/group-avatars/"+groupAvatar,{headers:{Authorization:"Bearer "+recovered.token}})).status,404);
+    await assert.rejects(b1.request(groupPath+"/group/avatar",{method:"DELETE"}),{status:403});
+    await a1.request(groupPath+"/group/avatar",{method:"DELETE"});
+    assert.equal((await b1.request("/threads")).find(room=>room.id===group.id).avatar,undefined);
+    await b1.request(groupPath+"/members/"+b1.id+"/nickname",{method:"PUT",body:JSON.stringify({nickname:""})});
+    assert.equal((await a1.request(groupPath+"/members")).find(member=>member.id===b1.id).nickname,undefined);
+    const identityAudit = (await b1.request(groupPath+"/activity")).items;
+    assert.equal(identityAudit.filter(item=>item.text.includes("đổi tên nhóm")).length,1);
+    assert.ok(identityAudit.some(item=>item.text.includes("đổi ảnh đại diện nhóm")));
+    const reply = await b1.request(groupPath+"/messages",{method:"POST",body:JSON.stringify({
+      message_id:crypto.randomUUID(),content:`@{${aliceName}} đã nhận`,reply_to:groupMessage.id
+    })});
+    assert.equal(reply.reply_to,groupMessage.id);
+    assert.equal((await eventFor(eventsA2,reply.id)).reply_to,groupMessage.id);
+    assert.equal((await a1.request(groupPath+"/messages")).messages.find(m=>m.id===reply.id).reply_to,groupMessage.id);
+    await assert.rejects(b1.request(groupPath+"/messages",{method:"POST",body:JSON.stringify({
+      message_id:crypto.randomUUID(),content:"Tin khác nhóm", reply_to:sent.id
+    })}),{status:400});
+    const directReply = await a1.client.send(ab,"encrypted reply",[],replied.id);
+    assert.equal(directReply.reply_to,replied.id);
+    assert.equal((await b1.client.receive(ba,directReply)).plaintext,"encrypted reply");
+    await assert.rejects(b1.request(groupPath+"/pins/"+reply.id,{method:"PUT"}),{status:403});
+    for(let retry=0;retry<2;retry++) await a1.request(groupPath+"/pins/"+reply.id,{method:"PUT"});
+    assert.equal((await b1.request(groupPath+"/pins")).filter(p=>p.id===reply.id).length,1);
+    await a1.request(groupPath+"/pins/"+reply.id,{method:"DELETE"});
+    assert.deepEqual(await b1.request(groupPath+"/pins"),[]);
+    assert.ok((await a1.request("/chat/notifications")).mentions.some(m=>m.seq===reply.seq && m.thread_id===group.id));
+    await assert.rejects(a1.request(groupPath+"/mute",{method:"PUT",body:JSON.stringify({muted:true,minutes:25})}),{status:400});
+    for (const minutes of [30,60,480]) {
+      await a1.request(groupPath+"/mute",{method:"PUT",body:JSON.stringify({muted:true,minutes})});
+      const preferences = await a2.request("/chat/notifications");
+      assert.ok(preferences.muted.includes(group.id));
+      const until = Date.parse(preferences.mute_until[group.id]);
+      assert.ok(Math.abs(until-Date.now()-minutes*60000)<5000);
+    }
+    await a1.request(groupPath+"/mute",{method:"PUT",body:JSON.stringify({muted:true})});
+    const muted = await a2.request("/chat/notifications");
+    assert.ok(muted.muted.includes(group.id));
+    assert.equal(muted.mute_until[group.id],undefined);
+    assert.ok(!muted.mentions.some(m=>m.thread_id===group.id));
+    assert.ok((await a1.request("/threads")).find(t=>t.id===group.id).unread_count>0);
+    await a1.request(groupPath+"/mute",{method:"PUT",body:JSON.stringify({muted:false})});
+    assert.ok((await a1.request("/chat/notifications")).mentions.some(m=>m.thread_id===group.id));
+    assert.equal(await a1.request(groupPath+"/group-calls/active"), null);
+    await assert.rejects(recovered.request(groupPath+"/group-calls/active"), {status:404});
+    const room = await a1.request(groupPath+"/group-calls", {method:"POST", body:JSON.stringify({mediaType:"audio"})});
+    assert.equal((await b1.request(groupPath+"/group-calls/active")).id, room.id);
+    await a1.request("/group-calls/"+room.id+"/end", {method:"POST"});
+    assert.equal(await b1.request(groupPath+"/group-calls/active"), null);
     await assert.rejects(b1.request(groupPath+"/group",{method:"DELETE"}),{status:403});
     await a1.request(groupPath+"/members",{method:"POST",body:JSON.stringify({user_id:offlineID})});
     await a1.request(groupPath+"/admin/"+b1.id,{method:"POST"});
+    const audit = await b1.request(groupPath+"/activity");
+    assert.ok(audit.items.some(item=>item.text.includes("chuyển quyền quản trị")));
+    assert.ok(audit.items.some(item=>item.text.includes("đã thêm")));
     const members=await b1.request(groupPath+"/members");
     assert.equal(members.find(m=>m.id===b1.id).role,"admin");
     assert.equal(members.find(m=>m.id===a1.id).role,"member");
     await assert.rejects(a1.request(groupPath+"/group",{method:"DELETE"}),{status:403});
+    await recovered.request(groupPath+"/history",{method:"DELETE"});
+    assert.ok((await recovered.request(groupPath+"/members")).some(member=>member.id===recovered.id));
+    assert.ok(!(await recovered.request("/threads")).some(room=>room.id===group.id));
     await b1.request(groupPath+"/group",{method:"DELETE"});
     for(const account of [b1,a1,recovered]) assert.ok(!(await account.request("/threads")).some(t=>t.id===group.id));
+    const directPath = "/threads/"+thread.id;
+    const cleared = await a1.request(directPath+"/history",{method:"DELETE"});
+    assert.ok(cleared.cleared_through > 0);
+    assert.equal((await a2.request("/chat/notifications")).cleared[thread.id],cleared.cleared_through);
+    assert.ok(!(await a2.request("/threads")).some(room=>room.id===thread.id));
+    assert.equal((await a2.request(directPath+"/messages")).messages.length,0);
+    assert.ok((await b1.request(directPath+"/messages")).messages.length>0);
+    const reopened = await a1.request("/threads/direct",{method:"POST",body:JSON.stringify({peer_id:b1.id})});
+    assert.equal(reopened.id,thread.id);
+    assert.equal(reopened.last_message,null);
+    const afterClear = await b1.client.send(ba,"Tin mới sau khi dọn lịch sử");
+    const visible = (await a1.request(directPath+"/messages")).messages;
+    assert.deepEqual(visible.map(message=>message.id),[afterClear.id]);
+    const shown = (await a1.request("/threads")).find(room=>room.id===thread.id);
+    assert.equal(shown.unread_count,1);
+    assert.equal(shown.cleared_through,cleared.cleared_through);
     assert.equal(JSON.stringify(calls).includes(password), false);
     assert.equal(calls.some((item) => item.body?.includes('"vault_key"')), false);
   } finally {

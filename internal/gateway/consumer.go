@@ -348,5 +348,11 @@ func decodeMessageCreated(values map[string]interface{}) (messageevent.MessageCr
 	if err != nil {
 		return messageevent.MessageCreated{}, fmt.Errorf("invalid created_at")
 	}
+	if reply, ok := values["reply_to"].(string); ok && reply != "" {
+		if _, err := uuid.Parse(reply); err != nil {
+			return event, fmt.Errorf("invalid reply_to")
+		}
+		event.ReplyTo = reply
+	}
 	return event, nil
 }

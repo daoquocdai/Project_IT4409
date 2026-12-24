@@ -7,6 +7,7 @@ import (
 	"log"
 
 	"github.com/daoquocdai/chat-api/config"
+	"github.com/daoquocdai/chat-api/internal/chattools"
 	authmiddleware "github.com/daoquocdai/chat-api/internal/middleware"
 	attachmenthandler "github.com/daoquocdai/chat-api/internal/module/attachment/handler"
 	attachmentrepository "github.com/daoquocdai/chat-api/internal/module/attachment/repository"
@@ -131,6 +132,7 @@ func run() error {
 	)
 
 	accounts := router.Group("", authmiddleware.RequireAuthentication(jwtManager, profiles.Active))
+	chattools.Handler{Pool: pool, PublishActivity: messageService.PublishMessage}.Register(accounts)
 	accounts.POST("/contacts/:peer/:action", profiles.Change)
 	accounts.PUT("/account/avatar", profiles.Upload)
 	accounts.DELETE("/account", profiles.Delete)

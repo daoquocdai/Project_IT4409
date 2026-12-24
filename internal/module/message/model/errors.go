@@ -6,6 +6,7 @@ import (
 )
 
 var (
+	ErrInvalidReply          = errors.New("Tin được trả lời không còn khả dụng.")
 	ErrThreadIDRequired      = errors.New("thread ID is required")
 	ErrInvalidThreadID       = errors.New("thread ID must be a UUID")
 	ErrMessageIDRequired     = errors.New("message_id is required")

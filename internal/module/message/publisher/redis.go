@@ -41,6 +41,7 @@ func (p *Redis) Publish(ctx context.Context, event messageevent.MessageCreated) 
 			"kind":           event.Kind,
 			"content_format": event.ContentFormat,
 			"content":        event.Content,
+			"reply_to":       event.ReplyTo,
 			"created_at":     event.CreatedAt.UTC().Format(time.RFC3339Nano),
 		},
 	}).Err()

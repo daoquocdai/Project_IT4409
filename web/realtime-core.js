@@ -20,6 +20,9 @@ const MiniHermesRealtime = (() => {
       if (existing && ["thread_id", "sender_id", "kind", "content_format", "content"].some((field) => existing[field] !== raw[field])) {
         throw new Error("Context hoặc nội dung của UUID message đã thay đổi.");
       }
+      if (existing && (existing.reply_to || "") !== (raw.reply_to || "")) {
+        throw new Error("Tin nhắn có tham chiếu trả lời không nhất quán.");
+      }
       const message = { ...raw, id, seq };
       delete message.message_id;
       stagedSeq.set(seq, message);

@@ -134,24 +134,33 @@ func (h Handler) Change(c *gin.Context) {
 	c.Status(204)
 }
 
-func (h Handler) Upload(c *gin.Context) {
+// ReadAvatar validates a bounded JPEG or PNG upload.
+func ReadAvatar(c *gin.Context) ([]byte, bool) {
 	const maxBytes = 2 << 20
 	data, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes))
 	if err != nil {
 		c.JSON(413, gin.H{"error": "Ảnh tối đa 2 MB."})
-		return
+		return nil, false
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || (format != "jpeg" && format != "png") || cfg.Width > 4096 || cfg.Height > 4096 {
 		c.JSON(400, gin.H{"error": "Chọn ảnh PNG hoặc JPEG tối đa 4096 × 4096."})
-		return
+		return nil, false
 	}
 	if _, _, err = image.Decode(bytes.NewReader(data)); err != nil {
 		c.JSON(400, gin.H{"error": "Ảnh không hợp lệ."})
+		return nil, false
+	}
+	return data, true
+}
+
+func (h Handler) Upload(c *gin.Context) {
+	data, ok := ReadAvatar(c)
+	if !ok {
 		return
 	}
 	actor, _ := middleware.AuthenticatedUserID(c)
-	_, err = h.Pool.Exec(c.Request.Context(), `UPDATE users SET avatar=$2,avatar_version=gen_random_uuid() WHERE external_id=$1 AND delete_after IS NULL`, actor, data)
+	_, err := h.Pool.Exec(c.Request.Context(), `UPDATE users SET avatar=$2,avatar_version=gen_random_uuid() WHERE external_id=$1 AND delete_after IS NULL`, actor, data)
 	if err != nil {
 		fail(c, err)
 		return
@@ -197,7 +206,8 @@ func (h Handler) Cleanup(ctx context.Context) {
  UPDATE users SET erased=true,username=' deleted '||external_id::text,auth_credential_hash='!',account_vault='{}',kdf='{}',public_bundle='{}',avatar=NULL,avatar_version=NULL
  WHERE NOT erased AND delete_after<=now() RETURNING id),
  keys AS (DELETE FROM prekeys WHERE user_id IN (SELECT id FROM expired)),
- backups AS (DELETE FROM e2ee_epoch_backups WHERE user_id IN (SELECT id FROM expired))
+ backups AS (DELETE FROM e2ee_epoch_backups WHERE user_id IN (SELECT id FROM expired)),
+ nicknames AS (UPDATE participants SET nickname='' WHERE nickname<>'' AND user_id IN (SELECT id FROM expired))
  DELETE FROM contacts WHERE low_id IN (SELECT id FROM expired) OR high_id IN (SELECT id FROM expired)`)
 		if err != nil && ctx.Err() == nil {
 			log.Printf("erase expired accounts: %v", err)

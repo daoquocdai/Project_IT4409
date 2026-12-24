@@ -32,15 +32,31 @@
   async function flushIce(){while(pendingIce.length&&peer?.remoteDescription)await peer.addIceCandidate(pendingIce.shift());}
   function cleanup(){clearInterval(durationTimer);clearTimeout(disconnectTimer);durationTimer=null;disconnectTimer=null;peer?.close();peer=null;stream?.getTracks().forEach((track)=>track.stop());stream=null;ui.local.srcObject=null;ui.remote.srcObject=null;ui.panel.hidden=true;ui.incoming.hidden=true;ui.duration.textContent="00:00";pendingIce=[];connectedReported=false;call=null;}
   async function finish(reason=""){const id=call?.id;cleanup();if(id)try{await api.end(id,reason);}catch(_) {}}
-  async function reconcile(){if(!call)return;try{const latest=await api.get(call.id);if(latest.status==="ended")cleanup();else if(!peer&&latest.status!=="ringing"){alert("Kết nối cuộc gọi bị gián đoạn. Vui lòng thử lại.");await finish("failed")}}catch(_){cleanup()}}
-  async function start(thread,mediaType){if(!thread||thread.kind!=="direct")return;if(call){setStatus("Bạn đang trong một cuộc gọi.");return}try{const created=await api.create(thread.id,mediaType);call={...created,peerName:thread.peer?.username,isCaller:true};call.ready=prepare(call);await call.ready;if(!call.accepted)setStatus("Đang đổ chuông…");}catch(error){cleanup();alert(error.status===409?"Bạn hoặc người nhận đang có cuộc gọi khác.":error.message)} }
-  async function accept(){if(!call)return;try{call.acceptedHere=true;call.ready=prepare(call);await call.ready;await api.accept(call.id);setStatus("Đang kết nối…");}catch(error){if(call)call.acceptedHere=false;await finish("failed");alert("Không thể truy cập mic/camera: "+error.message)}}
+  async function reconcile() {
+    const observed = call;
+    if (!observed) return;
+    try {
+      const latest = await api.get(observed.id);
+      if (call !== observed) return;
+      if (latest.status === "ended") {
+        cleanup();
+        if (latest.end_reason === "missed") showMissedCallNotice(observed);
+      } else if (!peer && latest.status !== "ringing") {
+        showError("Kết nối cuộc gọi bị gián đoạn. Vui lòng thử lại.");
+        await finish("failed");
+      }
+    } catch (_) {
+      if (call === observed) cleanup();
+    }
+  }
+  async function start(thread,mediaType){if(!thread||thread.kind!=="direct")return;if(call){setStatus("Bạn đang trong một cuộc gọi.");return}try{const created=await api.create(thread.id,mediaType);call={...created,peerName:thread.peer?.username,isCaller:true};call.ready=prepare(call);await call.ready;if(!call.accepted)setStatus("Đang đổ chuông…");}catch(error){cleanup();showError(error.status===409?"Bạn hoặc người nhận đang có cuộc gọi khác.":error.message)} }
+  async function accept(){if(!call)return;try{call.acceptedHere=true;call.ready=prepare(call);await call.ready;await api.accept(call.id);setStatus("Đang kết nối…");}catch(error){if(call)call.acceptedHere=false;await finish("failed");showError("Không thể truy cập mic/camera: "+error.message)}}
   async function handle(event){
     if(event.type==="call.invited"){if(call&&call.id!==event.call_id){void api.reject(event.call_id);return}call={id:event.call_id,thread_id:event.thread_id,caller_id:event.caller_id,callee_id:event.callee_id,caller_name:event.caller_name,media_type:event.media_type,isCaller:false};ui.title.textContent=peerName(call);ui.kind.textContent=call.media_type==="video"?"Cuộc gọi video":"Cuộc gọi thoại";ui.incoming.hidden=false;return}
     if(!call||event.call_id!==call.id)return;
     if(event.type==="call.accepted"&&call.isCaller){call.accepted=true;setStatus("Đang kết nối…");await call.ready;await sendOffer()}
     else if(event.type==="call.accepted"&&!call.isCaller&&!call.acceptedHere){cleanup()}
-    else if(event.type==="call.ended"){const reason=event.end_reason;cleanup();if(reason==="rejected")alert("Người nhận đã từ chối cuộc gọi.");else if(reason==="missed")alert("Cuộc gọi không được trả lời.")}
+    else if(event.type==="call.ended"){const reason=event.end_reason, ended=call;cleanup();if(reason==="rejected")showNotice("Người nhận đã từ chối cuộc gọi.");else if(reason==="missed")showMissedCallNotice(ended)}
     else if(event.type==="call.offer"&&!call.isCaller&&call.acceptedHere)await receiveOffer(event.payload)
     else if(event.type==="call.answer"&&call.isCaller){await peer.setRemoteDescription(event.payload);await flushIce()}
     else if(event.type==="call.ice"&&(call.isCaller||call.acceptedHere)){if(peer?.remoteDescription)await peer.addIceCandidate(event.payload);else pendingIce.push(event.payload)}

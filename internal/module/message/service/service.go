@@ -114,6 +114,12 @@ func (s *Service) SendWithAttachments(
 	actorExternalID, threadExternalID, messageID, contentFormat, content string,
 	attachmentIDs []string,
 ) (model.Message, bool, error) {
+	return s.SendReply(ctx, actorExternalID, threadExternalID, messageID, contentFormat, content, attachmentIDs, "")
+}
+
+func (s *Service) SendReply(ctx context.Context, actorExternalID, threadExternalID, messageID, contentFormat, content string,
+	attachmentIDs []string, replyTo string,
+) (model.Message, bool, error) {
 	threadExternalID = strings.TrimSpace(threadExternalID)
 	if threadExternalID == "" {
 		return model.Message{}, false, model.ErrThreadIDRequired
@@ -161,7 +167,15 @@ func (s *Service) SendWithAttachments(
 	}
 	var message model.Message
 	var created bool
-	if len(attachmentIDs) == 0 {
+	if replyTo != "" {
+		repository, ok := s.repository.(interface {
+			SendReply(context.Context, string, int64, string, string, string, []string, string) (model.Message, bool, error)
+		})
+		if !ok {
+			return model.Message{}, false, errors.New("reply repository is unavailable")
+		}
+		message, created, err = repository.SendReply(ctx, threadExternalID, actor.ID, messageID, contentFormat, content, attachmentIDs, replyTo)
+	} else if len(attachmentIDs) == 0 {
 		message, created, err = s.repository.Send(ctx, threadExternalID, actor.ID, messageID, contentFormat, content)
 	} else if repository, ok := s.repository.(attachmentRepository); ok {
 		message, created, err = repository.SendWithAttachments(ctx, threadExternalID, actor.ID, messageID, contentFormat, content, attachmentIDs)

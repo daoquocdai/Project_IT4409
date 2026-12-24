@@ -40,7 +40,7 @@ func (h *Handler) Members(c *gin.Context) {
 	}
 	response := make([]dto.MemberResponse, len(members))
 	for i, member := range members {
-		response[i] = dto.MemberResponse{ID: member.ExternalID, Username: member.Username, Role: member.Role, JoinedSeq: member.JoinedSeq, LastReadSeq: member.LastReadSeq}
+		response[i] = dto.MemberResponse{ID: member.ExternalID, Username: member.Username, Nickname: member.Nickname, Role: member.Role, JoinedSeq: member.JoinedSeq, LastReadSeq: member.LastReadSeq}
 	}
 	c.JSON(http.StatusOK, response)
 }

@@ -56,7 +56,8 @@ SELECT
     m.content_format,
     COALESCE(m.content, '') AS content,
     m.recalled_at,
-    m.created_at
+    m.created_at,
+    m.reply_to
 FROM messages AS m
 JOIN threads AS t ON t.id = m.thread_id
 JOIN users AS sender ON sender.id = m.sender_id
@@ -78,7 +79,8 @@ WITH created AS (
         kind,
         content_format,
         epoch_id,
-        content
+        content,
+        reply_to
     )
     VALUES (
         sqlc.arg(message_external_id),
@@ -88,10 +90,11 @@ WITH created AS (
         'text',
         sqlc.arg(content_format),
         sqlc.narg(epoch_id),
-        sqlc.arg(content)
+        sqlc.arg(content),
+        sqlc.narg(reply_to)
     )
     RETURNING id, external_id, thread_id, sender_id, seq,
-              kind, content_format, content, recalled_at, created_at
+              kind, content_format, content, recalled_at, created_at, reply_to
 )
 SELECT
     created.id,
@@ -104,7 +107,8 @@ SELECT
     created.content_format,
     COALESCE(created.content, '') AS content,
     created.recalled_at,
-    created.created_at
+    created.created_at,
+    created.reply_to
 FROM created
 JOIN threads AS thread ON thread.id = created.thread_id
 JOIN users AS sender ON sender.id = created.sender_id;
@@ -121,7 +125,8 @@ SELECT
     m.content_format,
     COALESCE(m.content, '') AS content,
     m.recalled_at,
-    m.created_at
+    m.created_at,
+    m.reply_to
 FROM messages AS m
 JOIN threads AS t ON t.id = m.thread_id
 JOIN users AS sender ON sender.id = m.sender_id
@@ -137,6 +142,8 @@ WHERE t.external_id = sqlc.arg(thread_external_id)
     sqlc.narg(before_seq)::BIGINT IS NULL
     OR m.seq < sqlc.narg(before_seq)
   )
+  AND NOT EXISTS (SELECT 1 FROM thread_clearances c
+                  WHERE c.thread_id=t.id AND c.user_id=sqlc.arg(user_id) AND c.through_seq>=m.seq)
 ORDER BY m.seq DESC
 LIMIT sqlc.arg(page_size)::INTEGER + 1;
 

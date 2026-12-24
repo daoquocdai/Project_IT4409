@@ -20,6 +20,7 @@ type AddMemberRequest struct {
 }
 
 type MemberResponse struct {
+	Nickname    string `json:"nickname,omitempty"`
 	ID          string `json:"id"`
 	Username    string `json:"username"`
 	Role        string `json:"role"`
@@ -49,6 +50,8 @@ type LastMessageResponse struct {
 }
 
 type ThreadResponse struct {
+	ClearedThrough  int64                `json:"cleared_through"`
+	AvatarVersion   string               `json:"avatar,omitempty"`
 	ID              string               `json:"id"`
 	Kind            string               `json:"kind"`
 	Peer            *PeerResponse        `json:"peer"`
@@ -69,6 +72,8 @@ func ToThreadResponse(thread model.Thread) ThreadResponse {
 		ID:              thread.ExternalID,
 		Kind:            thread.Kind,
 		Name:            thread.Name,
+		AvatarVersion:   thread.AvatarVersion,
+		ClearedThrough:  thread.ClearedThrough,
 		Role:            thread.Role,
 		MemberCount:     thread.MemberCount,
 		LastSeq:         thread.LastSeq,

@@ -25,7 +25,7 @@
     if (!thread || thread.kind !== "group") return window.MiniHermesCalls?.start(thread, mediaType);
     selfUserID = userID || selfUserID;
     if (currentCall) { ui.panel.hidden = false; return; }
-    try { const room = await api.groupCreate(thread.id, mediaType); setCard(room); await join(room); } catch (error) { alert(error.status === 409 ? "Bạn đang trong cuộc gọi khác hoặc phòng đã đủ 4 người." : error.message); }
+    try { const room = await api.groupCreate(thread.id, mediaType); setCard(room); await join(room); } catch (error) { showError(error.status === 409 ? "Bạn đang trong cuộc gọi khác hoặc phòng đã đủ 4 người." : error.message); }
   }
   async function join(room) {
     if (currentCall) return;
@@ -35,7 +35,7 @@
       if (cancelled) { media.getTracks().forEach((track) => track.stop()); return; }
       localStream = media; const joined = await api.groupJoin(room.id); currentCall = { ...joined, id: joined.id, selfSessionId: joined.self_session_id };
       mountSelf(); const ready = await api.groupReady(room.id, currentCall.selfSessionId); applySnapshot(ready); ui.status.textContent = "Đang kết nối…"; setCard(currentCall);
-    } catch (error) { cleanup(); alert(error.status === 409 ? "Phòng đã đủ 4 người hoặc tài khoản đang gọi trên thiết bị khác." : `Không thể tham gia cuộc gọi: ${error.message}`); }
+    } catch (error) { cleanup(); showError(error.status === 409 ? "Phòng đã đủ 4 người hoặc tài khoản đang gọi trên thiết bị khác." : `Không thể tham gia cuộc gọi: ${error.message}`); }
   }
   function participant(sessionID) { return currentCall?.participants?.find((item) => item.session_id === sessionID); }
   function mountTile(sessionID, name, own = false) {
@@ -85,7 +85,7 @@
   async function reconcile() { if (!currentCall) return; try { const latest = await api.groupGet(currentCall.id); if (latest.status === "ended") cleanup(); else applySnapshot(latest); } catch (_) { cleanup(); } }
   function cleanup() { cancelled = true; for (const id of [...peers.keys()]) removePeer(id); localStream?.getTracks().forEach((track) => track.stop()); localStream = null; currentCall = null; ui.grid?.replaceChildren(); if (ui.panel) ui.panel.hidden = true; setCard(null); if (currentThread?.kind === "group") void observeThread(currentThread, selfUserID); }
   async function leave() { const id = currentCall?.id, session = currentCall?.selfSessionId; cleanup(); if (id && session) try { await api.groupLeave(id, session); } catch (_) {} }
-  async function endAll() { const id = currentCall?.id; if (!id) return; try { await api.groupEnd(id); cleanup(); } catch (error) { alert(error.message); } }
+  async function endAll() { const id = currentCall?.id; if (!id) return; try { await api.groupEnd(id); cleanup(); } catch (error) { showError(error.message); } }
 
   window.addEventListener("DOMContentLoaded", () => {
     Object.assign(ui, { card: $("group-call-card"), cardText: $("group-call-card-text"), join: $("join-group-call"), panel: $("group-call-panel"), grid: $("group-call-grid"), title: $("group-call-title"), status: $("group-call-status"), mic: $("group-mic-btn"), camera: $("group-camera-btn"), leave: $("leave-group-call-btn"), endAll: $("end-group-call-btn") });

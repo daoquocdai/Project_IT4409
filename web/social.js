@@ -40,7 +40,8 @@ function displayAvatar(node, person) {
   node.classList.toggle("has-photo", Boolean(version));
   if (!version) { node.style.backgroundImage = ""; return; }
   if (!avatarImages.has(version)) {
-    const request = fetch("/avatars/"+encodeURIComponent(version), {
+    const url = (person.groupAvatar ? "/group-avatars/" : "/avatars/") + encodeURIComponent(version);
+    const request = fetch(url, {
       headers:{Authorization:"Bearer "+state.token}, signal:state.sessionAbort.signal
     }).then(async response => response.ok ? URL.createObjectURL(await response.blob()) : null)
       .catch(() => null);
@@ -70,7 +71,7 @@ function contactButton(label, action, person) {
     try {
       await apiRequest(`/contacts/${person.id}/${action}`, {method:"POST"});
       await refreshContacts(true);
-    } catch (error) { window.alert(error.message); }
+    } catch (error) { showError(error.message); }
     finally { btn.disabled = false; }
   });
   return btn;
@@ -162,7 +163,7 @@ function renderSocialHeader(thread) {
     panel.append(document.createTextNode(notice));
     if (p.contact === "blocked" || (p.inbox === "incoming" && !unavailable(p))) contactActions(panel,p,false);
   }
-  displayAvatar(conversationAvatar,p);
+  displayAvatar(conversationAvatar,threadAvatar(thread));
   for (const id of ["call-button","video-call-button"]) document.getElementById(id).disabled = unavailable(p);
 }
 
@@ -181,16 +182,22 @@ photoInput.addEventListener("change",async () => {
     if (photo.size > 2 * 1024 * 1024) throw new Error("Chọn ảnh JPEG hoặc PNG tối đa 2 MB.");
     await apiRequest("/account/avatar",{method:"PUT",body:photo});
     await refreshContacts(true);
-  } catch(error) { window.alert(error.message); }
+  } catch(error) { showError(error.message); }
   finally { photoInput.value = ""; }
 });
 document.querySelector("#delete-account").addEventListener("click",async () => {
-  if (!window.confirm("Xóa tài khoản của bạn? Đăng nhập lại trong 30 ngày để hủy. Sau thời hạn này tài khoản sẽ bị xóa vĩnh viễn.")) return;
+  const { sessionVersion, token } = state;
+  const confirmed = await confirmAction({
+    title: "Xóa tài khoản?",
+    detail: "Bạn có thể đăng nhập lại trong 30 ngày để hủy yêu cầu. Sau thời hạn này, tài khoản sẽ bị xóa vĩnh viễn.",
+    label: "Xóa tài khoản", danger: true
+  });
+  if (!confirmed || !currentSessionMatches(sessionVersion, token)) return;
   try {
     await apiRequest("/account",{method:"DELETE"});
     clearSession();
     location.replace("/login");
-  } catch(error) { window.alert(error.message); }
+  } catch(error) { showError(error.message); }
 });
 
 setInterval(() => {

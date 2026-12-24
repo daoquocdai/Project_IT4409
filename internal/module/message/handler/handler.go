@@ -74,7 +74,16 @@ func (h *Handler) Send(c *gin.Context) {
 
 	var message model.Message
 	var created bool
-	if len(request.AttachmentIDs) > 0 {
+	if request.ReplyTo != "" {
+		service, ok := h.service.(interface {
+			SendReply(context.Context, string, string, string, string, string, []string, string) (model.Message, bool, error)
+		})
+		if !ok {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+			return
+		}
+		message, created, err = service.SendReply(c.Request.Context(), actorExternalID, c.Param("id"), request.MessageID, request.ContentFormat, request.Content, request.AttachmentIDs, request.ReplyTo)
+	} else if len(request.AttachmentIDs) > 0 {
 		service, supported := h.service.(attachmentMessageService)
 		if !supported {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
@@ -210,7 +219,7 @@ func writeError(c *gin.Context, err error) {
 		return
 	}
 	switch {
-	case errors.Is(err, model.ErrThreadIDRequired),
+	case errors.Is(err, model.ErrInvalidReply), errors.Is(err, model.ErrThreadIDRequired),
 		errors.Is(err, model.ErrInvalidThreadID),
 		errors.Is(err, model.ErrMessageIDRequired),
 		errors.Is(err, model.ErrInvalidMessageID),

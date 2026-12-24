@@ -74,6 +74,7 @@ func (q *Queries) GetDirectThreadByParticipants(ctx context.Context, arg GetDire
 const getThreadSummaryForUser = `-- name: GetThreadSummaryForUser :one
 SELECT
     t.id, t.external_id, t.kind, COALESCE(t.name, '') AS name,
+    t.avatar_version, COALESCE(clearance.through_seq, -1)::bigint AS cleared_through,
     mine.role,
     COALESCE(peer.external_id, '00000000-0000-0000-0000-000000000000'::UUID) AS peer_external_id,
     CASE WHEN peer.delete_after IS NOT NULL THEN 'Tài khoản đã xóa'
@@ -86,7 +87,7 @@ SELECT
     (SELECT COUNT(*) FROM messages AS unread_message
      WHERE unread_message.thread_id = t.id
        AND unread_message.seq >= mine.joined_seq
-       AND unread_message.seq > mine.last_read_seq
+       AND unread_message.seq > GREATEST(mine.last_read_seq, COALESCE(clearance.through_seq, -1))
        AND unread_message.sender_id <> mine.user_id) AS unread_count,
     last_message.seq AS last_message_seq,
     last_sender.external_id AS last_message_sender_external_id,
@@ -99,6 +100,7 @@ JOIN participants AS mine
   ON mine.thread_id = t.id
  AND mine.user_id = $1
  AND mine.left_seq IS NULL
+LEFT JOIN thread_clearances AS clearance ON clearance.thread_id=t.id AND clearance.user_id=mine.user_id
 LEFT JOIN participants AS other
   ON t.kind = 'direct'
  AND other.thread_id = t.id
@@ -108,6 +110,7 @@ LEFT JOIN users AS peer ON peer.id = other.user_id
 LEFT JOIN contacts AS rel ON rel.low_id=LEAST(mine.user_id,peer.id) AND rel.high_id=GREATEST(mine.user_id,peer.id)
 LEFT JOIN messages AS last_message
   ON last_message.thread_id = t.id AND last_message.seq = t.last_seq
+ AND last_message.seq > COALESCE(clearance.through_seq, -1)
 LEFT JOIN users AS last_sender ON last_sender.id = last_message.sender_id
 WHERE t.external_id = $2
 `
@@ -122,6 +125,8 @@ type GetThreadSummaryForUserRow struct {
 	ExternalID                  pgtype.UUID
 	Kind                        string
 	Name                        string
+	AvatarVersion               pgtype.UUID
+	ClearedThrough              int64
 	Role                        string
 	PeerExternalID              pgtype.UUID
 	PeerUsername                string
@@ -147,6 +152,8 @@ func (q *Queries) GetThreadSummaryForUser(ctx context.Context, arg GetThreadSumm
 		&i.ExternalID,
 		&i.Kind,
 		&i.Name,
+		&i.AvatarVersion,
+		&i.ClearedThrough,
 		&i.Role,
 		&i.PeerExternalID,
 		&i.PeerUsername,
@@ -169,6 +176,7 @@ func (q *Queries) GetThreadSummaryForUser(ctx context.Context, arg GetThreadSumm
 const listThreadsForUser = `-- name: ListThreadsForUser :many
 SELECT
     t.id, t.external_id, t.kind, COALESCE(t.name, '') AS name,
+    t.avatar_version, COALESCE(clearance.through_seq, -1)::bigint AS cleared_through,
     mine.role,
     COALESCE(peer.external_id, '00000000-0000-0000-0000-000000000000'::UUID) AS peer_external_id,
     CASE WHEN peer.delete_after IS NOT NULL THEN 'Tài khoản đã xóa'
@@ -181,7 +189,7 @@ SELECT
     (SELECT COUNT(*) FROM messages AS unread_message
      WHERE unread_message.thread_id = t.id
        AND unread_message.seq >= mine.joined_seq
-       AND unread_message.seq > mine.last_read_seq
+       AND unread_message.seq > GREATEST(mine.last_read_seq, COALESCE(clearance.through_seq, -1))
        AND unread_message.sender_id <> mine.user_id) AS unread_count,
     last_message.seq AS last_message_seq,
     last_sender.external_id AS last_message_sender_external_id,
@@ -194,6 +202,7 @@ JOIN participants AS mine
   ON mine.thread_id = t.id
  AND mine.user_id = $1
  AND mine.left_seq IS NULL
+LEFT JOIN thread_clearances AS clearance ON clearance.thread_id=t.id AND clearance.user_id=mine.user_id
 LEFT JOIN participants AS other
   ON t.kind = 'direct'
  AND other.thread_id = t.id
@@ -203,7 +212,9 @@ LEFT JOIN users AS peer ON peer.id = other.user_id
 LEFT JOIN contacts AS rel ON rel.low_id=LEAST(mine.user_id,peer.id) AND rel.high_id=GREATEST(mine.user_id,peer.id)
 LEFT JOIN messages AS last_message
   ON last_message.thread_id = t.id AND last_message.seq = t.last_seq
+ AND last_message.seq > COALESCE(clearance.through_seq, -1)
 LEFT JOIN users AS last_sender ON last_sender.id = last_message.sender_id
+WHERE t.last_seq > COALESCE(clearance.through_seq, -1)
 ORDER BY COALESCE(last_message.created_at, t.created_at) DESC, t.id DESC
 `
 
@@ -212,6 +223,8 @@ type ListThreadsForUserRow struct {
 	ExternalID                  pgtype.UUID
 	Kind                        string
 	Name                        string
+	AvatarVersion               pgtype.UUID
+	ClearedThrough              int64
 	Role                        string
 	PeerExternalID              pgtype.UUID
 	PeerUsername                string
@@ -243,6 +256,8 @@ func (q *Queries) ListThreadsForUser(ctx context.Context, userID int64) ([]ListT
 			&i.ExternalID,
 			&i.Kind,
 			&i.Name,
+			&i.AvatarVersion,
+			&i.ClearedThrough,
 			&i.Role,
 			&i.PeerExternalID,
 			&i.PeerUsername,

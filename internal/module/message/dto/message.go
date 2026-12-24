@@ -7,6 +7,7 @@ import (
 )
 
 type SendMessageRequest struct {
+	ReplyTo       string   `json:"reply_to,omitempty"`
 	MessageID     string   `json:"message_id"`
 	ContentFormat string   `json:"content_format"`
 	Content       string   `json:"content"`
@@ -14,6 +15,7 @@ type SendMessageRequest struct {
 }
 
 type MessageResponse struct {
+	ReplyTo       string     `json:"reply_to,omitempty"`
 	ID            string     `json:"id"`
 	ThreadID      string     `json:"thread_id"`
 	SenderID      string     `json:"sender_id"`
@@ -33,6 +35,7 @@ type MessagePageResponse struct {
 func ToMessageResponse(message model.Message) MessageResponse {
 	return MessageResponse{
 		ID:            message.ExternalID,
+		ReplyTo:       message.ReplyTo,
 		ThreadID:      message.ThreadExternalID,
 		SenderID:      message.SenderExternalID,
 		Seq:           message.Seq,
