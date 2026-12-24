@@ -12,10 +12,10 @@ import (
 func groupResponse(v GroupCall) map[string]any {
 	return map[string]any{"id": v.ID, "thread_id": v.ThreadID, "created_by": v.CreatedBy, "creator_name": v.CreatorName, "media_type": v.MediaType, "status": v.Status, "version": v.Version, "created_at": v.CreatedAt, "ended_at": v.EndedAt, "participants": v.Participants}
 }
-func groupJoinResponse(v GroupJoin) map[string]any {
+func (h *Handler) groupJoinResponse(v GroupJoin, userID string) map[string]any {
 	out := groupResponse(v.GroupCall)
 	out["self_session_id"] = v.SelfSessionID
-	out["ice_servers"] = []map[string]any{{"urls": []string{"stun:stun.l.google.com:19302"}}}
+	out["ice_servers"] = h.iceServers(userID)
 	return out
 }
 func deviceID(r http.Header) (string, bool) { value := strings.TrimSpace(r.Get("X-Device-ID")); id, err := uuid.Parse(value); return value, err == nil && id != uuid.Nil }
@@ -40,8 +40,8 @@ func (h *Handler) ActiveGroupCall(c *gin.Context) {
 	c.JSON(http.StatusOK, groupResponse(value))
 }
 func (h *Handler) GetGroupCall(c *gin.Context) { a, _ := actor(c); v, e := h.repository.GetGroupCall(c, a, c.Param("id")); if e != nil { write(c, e); return }; c.JSON(200, groupResponse(v)) }
-func (h *Handler) JoinGroupCall(c *gin.Context) { a, _ := actor(c); device, ok := deviceID(c.Request.Header); if !ok { write(c, ErrInvalid); return }; v, e := h.repository.JoinGroupCall(c, a, c.Param("id"), device); if e != nil { write(c, e); return }; c.JSON(200, groupJoinResponse(v)) }
-func (h *Handler) ReadyGroupCall(c *gin.Context) { a, _ := actor(c); device, ok := deviceID(c.Request.Header); var b struct{ SessionID string `json:"sessionId"` }; if !ok || c.ShouldBindJSON(&b) != nil { write(c, ErrInvalid); return }; v, e := h.repository.ReadyGroupCall(c, a, c.Param("id"), b.SessionID, device); if e != nil { write(c, e); return }; c.JSON(200, groupJoinResponse(v)) }
+func (h *Handler) JoinGroupCall(c *gin.Context) { a, _ := actor(c); device, ok := deviceID(c.Request.Header); if !ok { write(c, ErrInvalid); return }; v, e := h.repository.JoinGroupCall(c, a, c.Param("id"), device); if e != nil { write(c, e); return }; c.Header("Cache-Control", "no-store"); c.JSON(200, h.groupJoinResponse(v, a)) }
+func (h *Handler) ReadyGroupCall(c *gin.Context) { a, _ := actor(c); device, ok := deviceID(c.Request.Header); var b struct{ SessionID string `json:"sessionId"` }; if !ok || c.ShouldBindJSON(&b) != nil { write(c, ErrInvalid); return }; v, e := h.repository.ReadyGroupCall(c, a, c.Param("id"), b.SessionID, device); if e != nil { write(c, e); return }; c.Header("Cache-Control", "no-store"); c.JSON(200, h.groupJoinResponse(v, a)) }
 func (h *Handler) LeaveGroupCall(c *gin.Context) { a, _ := actor(c); device, ok := deviceID(c.Request.Header); var b struct{ SessionID string `json:"sessionId"` }; if !ok || c.ShouldBindJSON(&b) != nil { write(c, ErrInvalid); return }; v, e := h.repository.LeaveGroupCall(c, a, c.Param("id"), b.SessionID, device); if e != nil { write(c, e); return }; c.JSON(200, groupResponse(v)) }
 func (h *Handler) EndGroupCall(c *gin.Context) { a, _ := actor(c); v, e := h.repository.EndGroupCall(c, a, c.Param("id")); if e != nil { write(c, e); return }; c.JSON(200, groupResponse(v)) }
 func (h *Handler) SignalGroupCall(c *gin.Context) {

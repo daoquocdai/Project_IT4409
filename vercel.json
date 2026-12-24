@@ -1,0 +1,26 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "outputDirectory": "web",
+  "rewrites": [
+    { "source": "/login", "destination": "/login.html" },
+    { "source": "/register", "destination": "/register.html" },
+    { "source": "/app", "destination": "/app.html" },
+    { "source": "/e2ee.wasm", "destination": "https://CHANGE-ME-API.onrender.com/e2ee.wasm" },
+    { "source": "/wasm_exec.js", "destination": "https://CHANGE-ME-API.onrender.com/wasm_exec.js" },
+    { "source": "/auth/:path*", "destination": "https://CHANGE-ME-API.onrender.com/auth/:path*" },
+    { "source": "/threads", "destination": "https://CHANGE-ME-API.onrender.com/threads" },
+    { "source": "/threads/:path*", "destination": "https://CHANGE-ME-API.onrender.com/threads/:path*" },
+    { "source": "/users", "destination": "https://CHANGE-ME-API.onrender.com/users" },
+    { "source": "/e2ee/:path*", "destination": "https://CHANGE-ME-API.onrender.com/e2ee/:path*" },
+    { "source": "/messages/:path*", "destination": "https://CHANGE-ME-API.onrender.com/messages/:path*" },
+    { "source": "/message-changes", "destination": "https://CHANGE-ME-API.onrender.com/message-changes" },
+    { "source": "/attachments/:path*", "destination": "https://CHANGE-ME-API.onrender.com/attachments/:path*" },
+    { "source": "/calls/:path*", "destination": "https://CHANGE-ME-API.onrender.com/calls/:path*" },
+    { "source": "/group-calls/:path*", "destination": "https://CHANGE-ME-API.onrender.com/group-calls/:path*" },
+    { "source": "/contacts/:path*", "destination": "https://CHANGE-ME-API.onrender.com/contacts/:path*" },
+    { "source": "/account", "destination": "https://CHANGE-ME-API.onrender.com/account" },
+    { "source": "/account/:path*", "destination": "https://CHANGE-ME-API.onrender.com/account/:path*" },
+    { "source": "/avatars/:path*", "destination": "https://CHANGE-ME-API.onrender.com/avatars/:path*" }
+  ]
+}
