@@ -105,6 +105,7 @@ func NewWithCalls(userHandler UserHandler, threadHandler ThreadHandler, messageH
 	router.StaticFile("/realtime-core.js", "web/realtime-core.js")
 	router.StaticFile("/call-api.js", "web/call-api.js")
 	router.StaticFile("/call-manager.js", "web/call-manager.js")
+	router.StaticFile("/call-ring.mp3", "web/call-ring.mp3")
 	router.StaticFile("/group-call-manager.js", "web/group-call-manager.js")
 	router.StaticFile("/voice-recorder.js", "web/voice-recorder.js")
 	router.StaticFile("/e2ee-wasm.js", "web/e2ee-wasm.js")
