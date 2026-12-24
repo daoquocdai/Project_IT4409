@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go test -race ./internal/gateway ./internal/session
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: make wasm
+      - run: node --test web/e2ee-client.test.cjs
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: chat
+          POSTGRES_PASSWORD: chat
+          POSTGRES_DB: chat_api
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U chat -d chat_api"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      MINI_HERMES_JWT_SECRET: ci-only-secret-that-protects-nothing-0123456789
+      ATTACHMENT_DIR: ${{ github.workspace }}/data/attachments
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: cp config/config.yml.example config/config.yml
+      - run: make wasm
+      - name: Apply migrations
+        run: |
+          go install github.com/pressly/goose/v3/cmd/goose@v3.24.3
+          "$(go env GOPATH)/bin/goose" -dir db/migrations postgres "postgres://chat:chat@localhost:5432/chat_api?sslmode=disable" up
+      - name: Test against PostgreSQL and Redis
+        run: CHAT_API_INTEGRATION=1 go test -count=1 ./internal/route
+      - name: Start the API and the gateway
+        run: |
+          go build -o /tmp/api ./cmd
+          go build -o /tmp/gateway ./cmd/ws-gateway
+          nohup /tmp/api > /tmp/api.log 2>&1 &
+          nohup /tmp/gateway > /tmp/gateway.log 2>&1 &
+          curl --silent --fail --retry 30 --retry-delay 1 --retry-connrefused http://localhost:8080/health
+      - name: Test the client against the running server
+        run: CHAT_API_TEST_URL=http://localhost:8080 node --test --test-name-pattern="^real HTTP" web/e2ee-client.test.cjs
+      - name: Server logs
+        if: failure()
+        run: tail -n 200 /tmp/api.log /tmp/gateway.log
