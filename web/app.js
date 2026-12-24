@@ -1,7 +1,3 @@
-const sessionTokenKey = "mini-hermes.access-token";
-const sessionUsernameKey = "mini-hermes.username";
-const sessionVaultKey = "mini-hermes.vault-key.v2";
-const sessionVaultUserKey = "mini-hermes.vault-user.v2";
 const messagePageLimit = 30;
 const threadSummaryDebounceMs = 750;
 const websocketConnectTimeoutMs = 10000;
@@ -9,7 +5,7 @@ const websocketHeartbeatTimeoutMs = 15000;
 const websocketResumeGraceMs = 5000;
 const historyBottomTolerance = 4; 
 const pendingSendMismatchMessage = "Tin trước chưa được xác nhận. Khôi phục đúng nội dung cũ để bấm Gửi lại; chỉ gửi tin mới sau khi tin cũ thành công.";
-const groupContentValidationMessage = "Tin nhắn cần có từ 1 đến 1000 ký tự Unicode sau khi bỏ khoảng trắng đầu/cuối và không chứa NUL.";
+const messageValidationMessage = "Tin nhắn cần có từ 1 đến 1000 ký tự Unicode sau khi bỏ khoảng trắng đầu/cuối và không chứa NUL.";
 
 const authView = document.querySelector("#auth-view");
 const chatView = document.querySelector("#chat-view");
@@ -49,6 +45,13 @@ const attachmentDraft = document.querySelector("#attachment-draft");
 const attachmentName = document.querySelector("#attachment-name");
 const attachmentSize = document.querySelector("#attachment-size");
 const removeAttachmentButton = document.querySelector("#remove-attachment");
+const replyDraft = document.querySelector("#reply-draft");
+const replyDraftSender = document.querySelector("#reply-draft-sender");
+const replyDraftText = document.querySelector("#reply-draft-text");
+const cancelReplyButton = document.querySelector("#cancel-reply");
+const imageViewer = document.querySelector("#image-viewer");
+const imageViewerImage = document.querySelector("#image-viewer-image");
+const imageViewerDownload = document.querySelector("#image-viewer-download");
 const loadOlderButton = document.querySelector("#load-older-button");
 const noticeElement = document.querySelector("#notice");
 const errorElement = document.querySelector("#error");
@@ -59,6 +62,9 @@ const recoverGroupButton = document.querySelector("#recover-group-button");
 const membersButton = document.querySelector("#more-button");
 const membersPanel = document.querySelector("#members-panel");
 const memberList = document.querySelector("#member-list");
+const renameGroupForm = document.querySelector("#rename-group-form");
+const renameGroupName = document.querySelector("#rename-group-name");
+const renameGroupButton = document.querySelector("#rename-group-button");
 const addMemberForm = document.querySelector("#add-member-form");
 const addMemberUser = document.querySelector("#add-member-user");
 const addMemberButton = document.querySelector("#add-member-button");
@@ -99,9 +105,10 @@ const emojis = ["🙂", "😀", "😂", "🥰", "😍", "😎", "🥹", "😭", 
 const emojiOnlyPattern = /^(?:(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*)(?:\s*))+$/u;
 const maximumAttachmentBytes = 20 * 1024 * 1024;
 const maximumVoiceBytes = 5 * 1024 * 1024;
+const maximumVoiceDurationMs = 120_000;
 const previewImageTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+const autoLoadImageBytes = 10 * 1024 * 1024;
 let selectedAttachmentFile = null;
-const attachmentObjectURLs = new Set();
 let voiceDraft = null;
 let voicePreviewURL = null;
 let voiceState = "idle";
@@ -115,7 +122,7 @@ const e2eeLabels = {
 };
 
 const state = {
-  token: "", sessionVersion: 0, sessionAbort: new AbortController(),
+  sessionID: "", sessionVersion: 0, sessionAbort: new AbortController(),
   currentUserID: "", currentUsername: "", users: [], usersRequest: null,
   // One entry per thread: summary, permissions, messages, drafts and requests.
   threads: new Map(), directRequestsByPeer: new Map(),
@@ -127,6 +134,7 @@ const state = {
   socketTicketAbort: null, socketHealthTimer: null, socketLastActivityAt: 0,
   socketSummaryStale: false, reconnectTimer: null, reconnectDelay: 1000,
   recallCursor: 0, recallSyncRequest: null,
+  onlineUserIDs: new Set(), presenceReady: false, presenceRevision: null,
   e2ee: null, vaultKey: "", authBusy: false,
   conversationFilter: "all", conversationSearch: "",
 };
@@ -135,7 +143,12 @@ function showNotice(message) {
   noticeElement.textContent = message;
   noticeElement.hidden = !message;
 }
+// The text of other errors is technical and must not reach the reader.
+function userError(message) {
+  return Object.assign(new Error(message), { userMessage: message });
+}
 function errorMessage(error) {
+  if (error?.userMessage) return error.userMessage;
   switch (error?.details?.error) {
     case "Chỉ có thể thêm bạn bè hoặc người đã chấp nhận tin nhắn.": return error.details.error;
     case "Tài khoản này đã xóa. Bạn không thể nhắn tin.":
@@ -159,6 +172,7 @@ function errorMessage(error) {
     case 404: return "Không tìm thấy dữ liệu cần tải.";
     case 409: return "Chưa thể thực hiện thao tác này. Vui lòng tải lại cuộc trò chuyện và thử lại.";
     case 413: return "Nội dung quá dài. Vui lòng rút ngắn rồi thử lại.";
+    case 429: return "Bạn đã thử quá nhiều lần. Vui lòng đợi một lúc rồi thử lại.";
   }
   return "Chưa thể hoàn tất thao tác. Vui lòng thử lại.";
 }
@@ -207,9 +221,9 @@ function renderE2EEPanel() {
   renderPeerList();
 }
 async function startE2EE() {
-  const sessionVersion = state.sessionVersion, token = state.token, userID = state.currentUserID;
-  if (!currentSessionMatches(sessionVersion, token) || !state.users.some((user) => user.id === userID) || state.e2ee) return;
-  const current = () => currentSessionMatches(sessionVersion, token) && state.currentUserID === userID;
+  const sessionVersion = state.sessionVersion, sessionID = state.sessionID, userID = state.currentUserID;
+  if (!currentSessionMatches(sessionVersion, sessionID) || !state.users.some((user) => user.id === userID) || state.e2ee) return;
+  const current = () => currentSessionMatches(sessionVersion, sessionID) && state.currentUserID === userID;
   const client = MiniHermesE2EEClient.create({ apiURL: location.origin, userID, current,
     username: state.currentUsername, vaultKey: state.vaultKey,
     request: async (path, options) => {
@@ -234,7 +248,7 @@ function updateSendButton() {
   const pending = cache?.pendingSend;
   const encrypted = cache?.summary?.kind === "direct";
   const allowed = encrypted ? canSendE2EE(cache) : canSendPlaintext(cache);
-  const busy = Boolean(pending?.inFlight) || Boolean(cache?.e2eeSending);
+  const busy = Boolean(pending?.inFlight) || Boolean(cache?.sending);
   const recording = ["requesting", "recording", "stopping", "cancelling"].includes(voiceState);
   const hasVoice = Boolean(voiceDraft);
   const hasTextOrFile = Boolean(contentInput.value.trim() || selectedAttachmentFile);
@@ -242,17 +256,14 @@ function updateSendButton() {
   sendButton.hidden = !hasTextOrFile || recording || hasVoice;
   sendButton.disabled = !allowed || busy;
   voiceRecordButton.hidden = hasTextOrFile || recording || hasVoice;
-  voiceRecordButton.disabled = !allowed || busy || !encrypted;
-  voiceRecordButton.title = encrypted ? "Ghi âm tin nhắn thoại" : "Tin nhắn thoại E2EE hiện chỉ hỗ trợ chat cá nhân";
+  voiceRecordButton.disabled = !allowed || busy;
   contentInput.disabled = !allowed || recording || hasVoice;
   emojiToggle.disabled = contentInput.disabled;
-  attachmentButton.disabled = !allowed || busy || recording || hasVoice;
-  attachmentButton.title = cache?.summary?.kind === "group"
-    ? "Tệp E2EE cho nhóm chưa được hỗ trợ" : "Đính kèm tệp (tối đa 20 MiB)";
+  // An unconfirmed message must be sent again exactly as it was.
+  attachmentButton.disabled = !allowed || busy || recording || hasVoice || Boolean(pending);
+  removeAttachmentButton.disabled = busy || Boolean(pending);
+  cancelReplyButton.disabled = busy || Boolean(pending);
   if (emojiToggle.disabled) closeEmojiPicker();
-  // HTML maxlength counts UTF-16 units; group validation counts Unicode points.
-  if (encrypted) contentInput.maxLength = 2000;
-  else contentInput.removeAttribute("maxlength");
   voiceRecording.hidden = !recording;
   voicePreview.hidden = !hasVoice;
   voiceCancelButton.disabled = voiceState === "stopping";
@@ -260,11 +271,11 @@ function updateSendButton() {
   voiceDiscardButton.disabled = busy;
   voiceSendButton.disabled = !allowed || busy || !hasVoice;
 }
-function validGroupContent(content) {
+function validMessageText(content, hasAttachment = false) {
   // Match Go strings.TrimSpace (U+0085 is whitespace, U+FEFF is not).
   const trimmed = content.replace(/^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g, "");
   const length = [...trimmed].length;
-  return length >= 1 && length <= 1000 && !trimmed.includes("\u0000");
+  return (length >= 1 || hasAttachment) && length <= 1000 && !trimmed.includes("\u0000");
 }
 function isEmojiOnly(content) {
   return emojiOnlyPattern.test(content.trim());
@@ -288,8 +299,8 @@ function safeAttachmentName(name) {
   return [...(normalized || "attachment")].slice(0, 180).join("");
 }
 async function encryptAttachment(file) {
-  if (!(file instanceof Blob) || file.size <= 0) throw new Error("Tệp phải lớn hơn 0 byte.");
-  if (file.size > maximumAttachmentBytes) throw new Error("Tệp không được vượt quá 20 MiB.");
+  if (!(file instanceof Blob) || file.size <= 0) throw userError("Tệp phải lớn hơn 0 byte.");
+  if (file.size > maximumAttachmentBytes) throw userError("Tệp không được vượt quá 20 MiB.");
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv, tagLength: 128 }, key, await file.arrayBuffer());
@@ -299,22 +310,52 @@ async function encryptAttachment(file) {
     name: safeAttachmentName(file.name), mimeType: file.type || "application/octet-stream", sizeBytes: file.size,
   } };
 }
-function parseAttachmentMessage(value) {
+async function uploadAttachment(cache, file) {
+  const encrypted = await encryptAttachment(file);
+  const form = new FormData();
+  form.append("file", encrypted.blob, "attachment.bin");
+  const uploaded = await apiRequest(`/threads/${encodeURIComponent(cache.threadID)}/attachments`, { method: "POST", body: form });
+  return { ...encrypted.descriptor, attachmentId: uploaded.attachmentId };
+}
+// Plain text is sent as it is. A reply or an attachment wraps the text in JSON:
+// {version, type: "text" | "attachment" | "voice", text, attachments, durationMs, replyTo}.
+// replyTo holds only an ID, so a recalled message does not survive inside its replies.
+function encodeMessage({ type = "attachment", text = "", descriptor = null, durationMs, replyTo = "" }) {
+  if (!descriptor && !replyTo) return { content: text, attachmentIDs: [] };
+  return {
+    content: JSON.stringify({ version: 1, type: descriptor ? type : "text", text: text.trim(), durationMs,
+      attachments: descriptor ? [descriptor] : undefined, replyTo: replyTo || undefined }),
+    attachmentIDs: descriptor ? [descriptor.attachmentId] : [],
+  };
+}
+function parseMessage(value) {
+  if (typeof value !== "string" || !value.startsWith("{")) return null;
   try {
-    const parsed = JSON.parse(value);
-    if (parsed?.version !== 1 || !["attachment", "voice"].includes(parsed.type) || typeof parsed.text !== "string" ||
-        !Array.isArray(parsed.attachments) || parsed.attachments.length < 1 || parsed.attachments.length > 5) return null;
-    if (parsed.type === "voice" && (parsed.attachments.length !== 1 || !Number.isSafeInteger(parsed.durationMs) || parsed.durationMs < 0 || parsed.durationMs > 120_000)) return null;
-    for (const item of parsed.attachments) {
+    const { version, type, text, attachments = [], durationMs, replyTo = "" } = JSON.parse(value);
+    if (version !== 1 || !["text", "attachment", "voice"].includes(type) || typeof text !== "string" ||
+        !Array.isArray(attachments) || attachments.length > 5 || (type === "text") !== (attachments.length === 0) ||
+        (type === "text" || replyTo !== "") && !validUUID(replyTo)) return null;
+    if (type === "voice" && (attachments.length !== 1 || !Number.isSafeInteger(durationMs) || durationMs < 0 || durationMs > maximumVoiceDurationMs)) return null;
+    for (const item of attachments) {
       if (typeof item?.attachmentId !== "string" || item.algorithm !== "AES-256-GCM" ||
           typeof item.key !== "string" || base64ToBytes(item.key).length !== 32 ||
           typeof item.iv !== "string" || base64ToBytes(item.iv).length !== 12 ||
           typeof item.name !== "string" || typeof item.mimeType !== "string" ||
           !Number.isSafeInteger(item.sizeBytes) || item.sizeBytes <= 0 || item.sizeBytes > maximumAttachmentBytes) return null;
-      if (parsed.type === "voice" && (!item.mimeType.startsWith("audio/") || item.sizeBytes > maximumVoiceBytes)) return null;
+      if (type === "voice" && (!item.mimeType.startsWith("audio/") || item.sizeBytes > maximumVoiceBytes)) return null;
     }
-    return parsed;
+    return { type, text, attachments, durationMs, replyTo };
   } catch { return null; }
+}
+// One line describing a message, for the conversation list and for quotes.
+function messageSummary(content) {
+  const parsed = parseMessage(content);
+  if (!parsed) return content;
+  if (parsed.type === "text") return parsed.text;
+  const [first] = parsed.attachments;
+  const label = parsed.type === "voice" ? `Tin nhắn thoại · ${formatDuration(parsed.durationMs)}`
+    : previewImageTypes.has(first.mimeType) ? "Ảnh" : `Tệp: ${first.name}`;
+  return parsed.text ? `${label} · ${parsed.text}` : label;
 }
 function formatDuration(durationMs) {
   const seconds = Math.max(0, Math.round(Number(durationMs || 0) / 1000));
@@ -332,18 +373,23 @@ function clearVoiceDraft() {
   updateSendButton();
 }
 function displayVoicePreview(recording) {
-  clearVoiceDraft();
   if (recording.blob.size > maximumVoiceBytes) {
     showError("Bản ghi âm vượt quá 5 MiB. Hãy ghi âm ngắn hơn rồi thử lại.");
     return;
   }
   const extension = recording.mimeType.includes("mp4") ? "m4a" : recording.mimeType.includes("ogg") ? "ogg" : "webm";
-  voiceDraft = { ...recording, file: new File([recording.blob], `voice-message.${extension}`, { type: recording.mimeType }), prepared: null };
-  voicePreviewURL = URL.createObjectURL(recording.blob);
-  voicePreviewPlayer.src = voicePreviewURL;
-  voicePreviewDuration.textContent = formatDuration(recording.durationMs);
-  if (voicePreviewProgress) voicePreviewProgress.value = "0";
+  showVoiceDraft({ durationMs: recording.durationMs, prepared: null,
+    file: new File([recording.blob], `voice-message.${extension}`, { type: recording.mimeType }) });
   showError("");
+}
+function showVoiceDraft(draft) {
+  clearVoiceDraft();
+  if (!draft) return;
+  voiceDraft = draft;
+  voicePreviewURL = URL.createObjectURL(draft.file);
+  voicePreviewPlayer.src = voicePreviewURL;
+  voicePreviewDuration.textContent = formatDuration(draft.durationMs);
+  if (voicePreviewProgress) voicePreviewProgress.value = "0";
   updateSendButton();
 }
 function updateVoiceState(nextState) {
@@ -421,9 +467,68 @@ function clearSelectedAttachment() {
   attachmentName.textContent = "";
   attachmentSize.textContent = "";
 }
-function revokeAttachmentURLs() {
-  for (const url of attachmentObjectURLs) URL.revokeObjectURL(url);
-  attachmentObjectURLs.clear();
+function showSelectedAttachment(file) {
+  if (!file) { clearSelectedAttachment(); return; }
+  selectedAttachmentFile = file;
+  attachmentName.textContent = safeAttachmentName(file.name);
+  attachmentSize.textContent = formatBytes(file.size) +
+    (state.currentCache?.summary?.kind === "direct" ? " · Sẽ mã hóa đầu cuối" : "");
+  attachmentDraft.hidden = false;
+}
+function resizeComposer() {
+  contentInput.style.height = "auto";
+  if (contentInput.value) contentInput.style.height = `${Math.min(contentInput.scrollHeight, 144)}px`;
+}
+// Keep an unfinished message with its conversation and empty the composer.
+function leaveConversation() {
+  const cache = state.currentCache;
+  if (!cache) return;
+  if (voiceRecorder && voiceState !== "idle") voiceRecorder.cancel();
+  cache.draftContent = contentInput.value;
+  cache.draftFile = selectedAttachmentFile;
+  cache.draftVoice = voiceDraft;
+  releaseAttachments(cache);
+  clearSelectedAttachment();
+  clearVoiceDraft();
+}
+// Clear only what was sent. Anything typed meanwhile belongs to the next message.
+function clearSentDraft(cache, { content, file, replyTo }) {
+  cache.preparedAttachment = null;
+  if (cache.draftContent === content) cache.draftContent = "";
+  if (cache.draftFile === file) cache.draftFile = null;
+  if (cache.replyTo === replyTo) cache.replyTo = "";
+  if (state.currentCache !== cache) return;
+  if (contentInput.value === content) contentInput.value = "";
+  if (selectedAttachmentFile === file) clearSelectedAttachment();
+  renderReplyDraft();
+  resizeComposer();
+}
+function readableContent(cache, message) {
+  if (message.recalled_at || cache.recalls.has(message.id)) return "Tin nhắn đã được thu hồi";
+  if (message.content_format !== "e2ee_v2" && cache.summary?.kind !== "direct") return messageSummary(message.content);
+  const view = cache.decryptedViews.get(message.id);
+  return view?.status === "ready" ? messageSummary(view.plaintext) : "Đang tải tin nhắn...";
+}
+function quotedMessage(cache, messageID) {
+  const message = cache.messages.get(cache.messageIDs.get(messageID));
+  if (!message) return { sender: "Tin nhắn cũ hơn", text: "Nhấn để xem tin nhắn gốc" };
+  return { sender: message.sender_id === state.currentUserID ? "Bạn" : displayName(message.sender_id),
+    text: readableContent(cache, message) };
+}
+function renderReplyDraft() {
+  const cache = state.currentCache;
+  replyDraft.hidden = !cache?.replyTo;
+  if (replyDraft.hidden) return;
+  const quote = quotedMessage(cache, cache.replyTo);
+  replyDraftSender.textContent = `Đang trả lời: ${quote.sender}`;
+  replyDraftText.textContent = quote.text;
+}
+function startReply(messageID) {
+  const cache = state.currentCache;
+  if (!cache || cache.sending || cache.pendingSend) return;
+  cache.replyTo = messageID;
+  renderReplyDraft();
+  if (!contentInput.disabled) contentInput.focus();
 }
 function closeEmojiPicker({ restoreFocus = false } = {}) {
   emojiPicker.hidden = true;
@@ -442,7 +547,9 @@ function renderThreadHeading() {
   peerName.textContent = thread ? threadTitle(thread) : "Chọn cuộc trò chuyện";
   conversationAvatar.textContent = avatarInitial(threadTitle(thread));
   const group = thread?.kind === "group";
-  threadStatus.textContent = group
+  const typing = typingText(cache);
+  threadStatus.className = typing ? "typing" : "";
+  threadStatus.textContent = typing ? typing : group
     ? !cache.active ? "Bạn không còn trong nhóm này."
       : cache.permissionsPending ? "Đang cập nhật nhóm..."
       : `${thread.member_count} thành viên · ${thread.role === "admin" ? "Quản trị viên" : "Thành viên"}`
@@ -450,18 +557,13 @@ function renderThreadHeading() {
       ? e2eeLabels[state.e2ee?.snapshot().status] || e2eeLabels.initializing
       : "";
   renderSocialHeader(thread);
+  renderPeerPresence();
   membersButton.hidden = !cache.active;
   if (!cache.active) membersPanel.hidden = true;
   e2eeDecryptRetry.hidden = !cache || ![...cache.decryptedViews.values()].some((view) => view.status === "error");
   e2eeDecryptRetry.disabled = !state.e2ee?.canRead();
   updateSendButton();
   if (!membersPanel.hidden) renderConversationInfo(cache);
-}
-function decodeSubject(token) {
-  try {
-    const normalized = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-    return JSON.parse(atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "="))).sub || "";
-  } catch { return ""; }
 }
 async function readResponse(response) {
   const body = await response.json().catch(() => ({}));
@@ -473,26 +575,33 @@ async function readResponse(response) {
   }
   return body;
 }
+// The browser adds the login cookie by itself. Naming the account of this page makes
+// the server answer 401 once another tab has logged in as somebody else.
+function sessionHeaders(initial = {}) {
+  const headers = new Headers(initial);
+  headers.set("X-Session-User", state.currentUserID);
+  return headers;
+}
+async function fetchAsUser(path, options = {}) {
+  const { sessionVersion, sessionID } = state;
+  const response = await fetch(path, { ...options, headers: sessionHeaders(options.headers) });
+  if (response.status === 401 && currentSessionMatches(sessionVersion, sessionID)) {
+    clearSession();
+    location.replace("/login");
+    throw userError("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+  }
+  return response;
+}
 async function apiRequest(path, options = {}, authenticated = true) {
-  const requestToken = state.token;
-  const requestSessionVersion = state.sessionVersion;
-  const headers = new Headers(options.headers || {});
-  if (authenticated) headers.set("Authorization", `Bearer ${requestToken}`);
   const signal = options.signal
     ? AbortSignal.any([state.sessionAbort.signal, options.signal]) : state.sessionAbort.signal;
-  const response = await fetch(path, { ...options, headers, signal });
-  if (authenticated && response.status === 401 &&
-      currentSessionMatches(requestSessionVersion, requestToken)) {
-    clearSession();
-    if (location.pathname === "/app" && typeof location.replace === "function") location.replace("/login");
-    else showError("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
-    throw new Error("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
-  }
-  return readResponse(response);
+  const request = { ...options, headers: new Headers(options.headers), signal };
+  return readResponse(await (authenticated ? fetchAsUser(path, request) : fetch(path, request)));
 }
-async function sendMessageWithRetry(snapshot, messageID, content) {
+async function sendMessageWithRetry(snapshot, messageID, { content, attachmentIDs }) {
   const request = { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message_id: messageID, content }) };
+    body: JSON.stringify({ message_id: messageID, content,
+      attachment_ids: attachmentIDs.length ? attachmentIDs : undefined }) };
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (!canSendPlaintext(snapshot.cache)) {
       if (!snapshot.cache?.summary) scheduleThreadSummaryRefresh();
@@ -506,7 +615,7 @@ async function sendMessageWithRetry(snapshot, messageID, content) {
   }
 }
 function resetConversation() {
-  revokeAttachmentURLs();
+  releaseAttachments(state.currentCache);
   clearSelectedAttachment();
   if (voiceRecorder && voiceState !== "idle") voiceRecorder.cancel();
   clearVoiceDraft();
@@ -521,6 +630,9 @@ function resetConversation() {
   empty.textContent = "Chọn tài khoản hoặc nhóm để bắt đầu chat.";
   historyElement.append(empty);
   contentInput.value = "";
+  resizeComposer();
+  renderReplyDraft();
+  renderPeerPresence();
   membersPanel.hidden = true;
   emptyConversation.hidden = false;
   activeConversation.hidden = true;
@@ -528,7 +640,9 @@ function resetConversation() {
   updateSendButton();
   loadOlderButton.hidden = true;
 }
-function clearSession() {
+// Pass false to keep the saved login, for example while the server is unreachable.
+function clearSession(forget = true) {
+  if (forget) MiniHermesSession.remove(state.sessionID);
   clearAvatarCache();
   renderInvitationNotice([]);
   if (voiceRecorder && voiceState !== "idle") voiceRecorder.cancel();
@@ -539,11 +653,8 @@ function clearSession() {
   stopWebSocket();
   state.sessionAbort.abort();
   state.sessionAbort = new AbortController();
-  try {
-    for (const key of [sessionTokenKey, sessionUsernameKey, sessionVaultKey, sessionVaultUserKey]) sessionStorage.removeItem(key);
-  } catch (_) { /* Browser storage is an optional session cache. */ }
   state.sessionVersion += 1;
-  state.token = "";
+  state.sessionID = "";
   state.vaultKey = "";
   state.currentUserID = "";
   state.currentUsername = "";
@@ -592,8 +703,8 @@ function showChatView() {
   accountAvatar.textContent = avatarInitial(state.currentUsername);
   displayAvatar(accountAvatar,peerByID(state.currentUserID));
 }
-function currentSessionMatches(sessionVersion, token) {
-  return sessionVersion === state.sessionVersion && token === state.token && Boolean(token);
+function currentSessionMatches(sessionVersion, sessionID) {
+  return sessionVersion === state.sessionVersion && sessionID === state.sessionID && Boolean(sessionID);
 }
 function conversationSnapshot() {
   return { ...cacheSnapshot(state.currentCache), version: state.conversationVersion };
@@ -606,19 +717,20 @@ function newThreadCache(threadID) {
     syncedSeq: 0, nextCursor: null, lastReadSeq: 0, peerLastReadSeq: 0,
     initialHistoryRequest: null, catchupRequest: null, catchupTargetSeq: 0,
     olderRequest: null, readRequest: null, pendingReadSeq: 0,
-    pendingSend: null, draftContent: "", preparedAttachment: null, decryptedViews: new Map(), decryptJobs: new Map(), animatedMessageIDs: new Set(), recalls: new Map(),
-    payloadConflict: false, e2eeSending: false };
+    pendingSend: null, draftContent: "", draftFile: null, draftVoice: null, replyTo: "",
+    preparedAttachment: null, attachments: new Map(), typing: new Map(), typingSentAt: 0, decryptedViews: new Map(), decryptJobs: new Map(), animatedMessageIDs: new Set(), recalls: new Map(),
+    payloadConflict: false, sending: false };
 }
 function cacheForThread(threadID) {
   if (!state.threads.has(threadID)) state.threads.set(threadID, newThreadCache(threadID));
   return state.threads.get(threadID);
 }
 function cacheSnapshot(cache) {
-  return { sessionVersion: state.sessionVersion, token: state.token,
+  return { sessionVersion: state.sessionVersion, sessionID: state.sessionID,
     threadID: cache?.threadID || "", cache, membershipEpoch: cache?.membershipEpoch };
 }
 function cacheSnapshotMatches(snapshot) {
-  return currentSessionMatches(snapshot.sessionVersion, snapshot.token) &&
+  return currentSessionMatches(snapshot.sessionVersion, snapshot.sessionID) &&
     state.threads.get(snapshot.threadID) === snapshot.cache;
 }
 function currentConversationMatches(snapshot) {
@@ -647,7 +759,7 @@ function threadPreview(thread) {
   if (!thread.last_message) return thread.kind === "group" ? `${thread.member_count} thành viên` : "Bắt đầu trò chuyện";
   if (thread.last_message.recalled_at) return "Tin nhắn đã được thu hồi";
   if (thread.kind === "direct") return "Tin nhắn được mã hóa đầu cuối";
-  return thread.last_message.content || "Tin nhắn mới";
+  return messageSummary(thread.last_message.content) || "Tin nhắn mới";
 }
 function directThreadForPeer(peerID) {
   return [...state.threads.values()].find((cache) => cache.summary?.kind === "direct" &&
@@ -682,6 +794,7 @@ function renderPeerList() {
     const time = document.createElement("time"); time.textContent = compactTime(thread.last_message?.created_at || thread.created_at);
     const preview = document.createElement("span"); preview.className = "conversation-preview"; preview.textContent = cache.active ? threadPreview(thread) : "Bạn đã rời nhóm · Xem lịch sử";
     top.append(name, time); copy.append(top, preview); button.append(avatar, copy);
+    if (thread.kind === "direct" && !unavailable(peerByID(thread.peer?.id))) button.append(createPresenceLabel(thread.peer?.id));
     if (unread > 0) {
       const badge = document.createElement("span");
       badge.className = "unread-badge";
@@ -709,6 +822,7 @@ function renderPeerList() {
     const avatar = document.createElement("span"); avatar.className = "avatar"; avatar.textContent = avatarInitial(user.username);
     displayAvatar(avatar,user);
     const label = document.createElement("span"); label.textContent = user.username;
+    label.append(createPresenceLabel(user.id));
     button.append(avatar, label);
     button.disabled = !state.e2ee?.canRead();
     button.addEventListener("click", () => openDirect(user.id));
@@ -717,14 +831,14 @@ function renderPeerList() {
 }
 async function loadUsers() {
   if (state.usersRequest) return state.usersRequest.promise;
-  const sessionVersion = state.sessionVersion, token = state.token;
+  const sessionVersion = state.sessionVersion, sessionID = state.sessionID;
   const request = {};
   state.usersRequest = request;
   refreshUsersButton.disabled = true;
   request.promise = (async () => {
     try {
       const users = await apiRequest("/users");
-      if (!currentSessionMatches(sessionVersion, token)) return;
+      if (!currentSessionMatches(sessionVersion, sessionID)) return;
       const me = users.find((user) => user.id === state.currentUserID);
       if (!me) { clearSession(); throw new Error("Tài khoản không còn tồn tại."); }
       const selected = new Set([...groupUsers.querySelectorAll('input:checked')].map((input) => input.value));
@@ -853,14 +967,14 @@ function acceptMessage(message) {
 }
 function scheduleThreadSummaryRefresh() {
   if (state.threadSummaryTimer !== null) return;
-  const sessionVersion = state.sessionVersion, token = state.token;
+  const sessionVersion = state.sessionVersion, sessionID = state.sessionID;
   state.threadSummaryTimer = setTimeout(() => {
     state.threadSummaryTimer = null;
-    if (currentSessionMatches(sessionVersion, token)) void loadThreads();
+    if (currentSessionMatches(sessionVersion, sessionID)) void loadThreads();
   }, threadSummaryDebounceMs);
 }
 async function loadThreads(catchUpCached = false) {
-  if (!state.token) return;
+  if (!state.sessionID) return;
   state.threadListCatchup ||= catchUpCached;
   if (state.threadSummaryTimer !== null) clearTimeout(state.threadSummaryTimer);
   state.threadSummaryTimer = null;
@@ -868,7 +982,7 @@ async function loadThreads(catchUpCached = false) {
     state.threadListDirty = true;
     return state.threadListRequest.promise;
   }
-  const sessionVersion = state.sessionVersion, token = state.token;
+  const sessionVersion = state.sessionVersion, sessionID = state.sessionID;
   const request = {};
   state.threadListRequest = request;
   request.promise = (async () => {
@@ -882,7 +996,7 @@ async function loadThreads(catchUpCached = false) {
         if (threads.some(t => t.kind === "direct" && t.last_message?.sender_id &&
             t.last_message.sender_id !== state.currentUserID &&
             !["accepted","incoming"].includes(peerByID(t.peer?.id)?.inbox))) await loadUsers();
-        if (!currentSessionMatches(sessionVersion, token)) return;
+        if (!currentSessionMatches(sessionVersion, sessionID)) return;
         // Membership/read changes after GET began invalidate its permissions/counts.
         if (serial !== state.membershipSerial || readSerial !== state.readSerial) {
           state.threadListDirty = true;
@@ -911,9 +1025,9 @@ async function loadThreads(catchUpCached = false) {
           void loadMembers(cache);
         }
         state.threadListCatchup = false;
-      } while (state.threadListDirty && currentSessionMatches(sessionVersion, token));
+      } while (state.threadListDirty && currentSessionMatches(sessionVersion, sessionID));
     } catch (error) {
-      if (currentSessionMatches(sessionVersion, token)) showError(error);
+      if (currentSessionMatches(sessionVersion, sessionID)) showError(error);
     } finally {
       if (state.threadListRequest === request) state.threadListRequest = null;
     }
@@ -949,6 +1063,7 @@ function mergeMessages(cache, messages) {
           existing.recalled_at = recalledAt;
           existing.content = "";
           cache.decryptedViews.delete(id);
+          releaseAttachments(cache, id);
           continue;
         }
       }
@@ -1021,15 +1136,8 @@ function atConversationBottom() {
 }
 
 async function downloadAndDecryptAttachment(descriptor) {
-  const token = state.token, sessionVersion = state.sessionVersion;
-  const response = await fetch(`/attachments/${encodeURIComponent(descriptor.attachmentId)}/content`, {
-    headers: { Authorization: `Bearer ${token}` }, signal: state.sessionAbort.signal,
-  });
-  if (response.status === 401 && currentSessionMatches(sessionVersion, token)) {
-    clearSession();
-    if (typeof location.replace === "function") location.replace("/login");
-    throw new Error("Phiên đăng nhập đã hết hạn.");
-  }
+  const response = await fetchAsUser(`/attachments/${encodeURIComponent(descriptor.attachmentId)}/content`,
+    { signal: state.sessionAbort.signal });
   if (!response.ok) throw new Error(response.status === 403 ? "Bạn không có quyền tải tệp này." : "Không tải được tệp đính kèm.");
   const ciphertext = await response.arrayBuffer();
   if (ciphertext.byteLength !== descriptor.sizeBytes + 16) throw new Error("Kích thước tệp mã hóa không hợp lệ.");
@@ -1044,7 +1152,89 @@ async function downloadAndDecryptAttachment(descriptor) {
   return new Blob([plaintext], { type: descriptor.mimeType });
 }
 
-function attachmentCard(descriptor) {
+// Rendered attachments are reused when the history is rendered again, so images stay
+// loaded and a voice message keeps playing while other messages arrive.
+function attachmentNodes(cache, messageID, parsed) {
+  let record = cache.attachments.get(messageID);
+  if (!record) {
+    record = { nodes: [], urls: new Set(), released: false };
+    record.nodes = parsed.attachments.map((descriptor) =>
+      parsed.type === "voice" ? voiceMessageCard(descriptor, parsed.durationMs, record)
+        : previewImageTypes.has(descriptor.mimeType) ? imageCard(descriptor, record) : attachmentCard(descriptor, record));
+    cache.attachments.set(messageID, record);
+  }
+  return record.nodes;
+}
+
+function releaseAttachments(cache, messageID = null) {
+  for (const [id, record] of cache?.attachments || []) {
+    if (messageID !== null && id !== messageID) continue;
+    record.released = true;
+    if (imageViewer.open && record.urls.has(imageViewerImage.src)) imageViewer.close();
+    for (const url of record.urls) URL.revokeObjectURL(url);
+    cache.attachments.delete(id);
+  }
+}
+
+// Resolves to null when the message was recalled or closed during the download.
+async function attachmentURL(record, descriptor) {
+  const blob = await downloadAndDecryptAttachment(descriptor);
+  if (record.released) return null;
+  const url = URL.createObjectURL(blob);
+  record.urls.add(url);
+  return url;
+}
+
+const imageLoaders = new WeakMap();
+const imageObserver = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((entries) => {
+  for (const { isIntersecting, target } of entries) {
+    if (!isIntersecting) continue;
+    imageObserver.unobserve(target);
+    void imageLoaders.get(target)();
+  }
+}, { root: historyElement, rootMargin: "300px 0px" });
+
+function imageCard(descriptor, record) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "attachment-image-button";
+  button.setAttribute("aria-label", `Xem ảnh ${descriptor.name}`);
+  const status = document.createElement("small");
+  status.textContent = `Ảnh ${formatBytes(descriptor.sizeBytes)} · Nhấn để xem`;
+  button.append(status);
+  let url = null, loading = false;
+  const load = async () => {
+    if (url || loading) return;
+    loading = true;
+    status.textContent = "Đang tải ảnh…";
+    try {
+      const loaded = await attachmentURL(record, descriptor);
+      if (!loaded) return;
+      const image = document.createElement("img");
+      image.className = "attachment-image"; image.alt = descriptor.name; image.src = loaded;
+      await image.decode();
+      // The image pushes newer messages down. Follow only if the reader was at the end.
+      const atBottom = atConversationBottom();
+      button.replaceChildren(image);
+      if (atBottom) historyElement.scrollTop = historyElement.scrollHeight;
+      url = loaded;
+    } catch {
+      status.textContent = "Không tải được ảnh. Nhấn để thử lại.";
+    } finally { loading = false; }
+  };
+  button.addEventListener("click", () => {
+    if (!url) { void load(); return; }
+    imageViewerImage.src = url; imageViewerImage.alt = descriptor.name;
+    imageViewerDownload.href = url; imageViewerDownload.download = descriptor.name;
+    imageViewer.showModal();
+  });
+  if (descriptor.sizeBytes <= autoLoadImageBytes) {
+    if (imageObserver) { imageLoaders.set(button, load); imageObserver.observe(button); } else void load();
+  }
+  return button;
+}
+
+function attachmentCard(descriptor, record) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "attachment-card";
@@ -1062,18 +1252,12 @@ function attachmentCard(descriptor) {
     if (button.disabled) return;
     button.disabled = true; size.textContent = `${formatBytes(descriptor.sizeBytes)} · Đang giải mã…`;
     try {
-      const blob = await downloadAndDecryptAttachment(descriptor);
-      const url = URL.createObjectURL(blob); attachmentObjectURLs.add(url);
-      if (previewImageTypes.has(descriptor.mimeType)) {
-        const image = document.createElement("img");
-        image.className = "attachment-image"; image.src = url; image.alt = descriptor.name;
-        button.replaceWith(image);
-      } else {
-        const link = document.createElement("a"); link.href = url; link.download = descriptor.name;
-        document.body.append(link); link.click(); link.remove();
-        setTimeout(() => { URL.revokeObjectURL(url); attachmentObjectURLs.delete(url); }, 1000);
-        button.disabled = false; size.textContent = `${formatBytes(descriptor.sizeBytes)} · Đã tải xuống`;
-      }
+      const url = await attachmentURL(record, descriptor);
+      if (!url) return;
+      const link = document.createElement("a"); link.href = url; link.download = descriptor.name;
+      document.body.append(link); link.click(); link.remove();
+      setTimeout(() => { URL.revokeObjectURL(url); record.urls.delete(url); }, 1000);
+      button.disabled = false; size.textContent = `${formatBytes(descriptor.sizeBytes)} · Đã tải xuống`;
     } catch (error) {
       button.disabled = false; size.textContent = `${formatBytes(descriptor.sizeBytes)} · Thử lại`;
       showError(error instanceof Error ? error.message : "Không mở được tệp đính kèm.");
@@ -1082,7 +1266,7 @@ function attachmentCard(descriptor) {
   return button;
 }
 
-function voiceMessageCard(descriptor, durationMs) {
+function voiceMessageCard(descriptor, durationMs, record) {
   const wrapper = document.createElement("div");
   wrapper.className = "voice-message";
   const audio = document.createElement("audio");
@@ -1102,9 +1286,8 @@ function voiceMessageCard(descriptor, durationMs) {
     if (loaded) { await audio.play(); return; }
     label.textContent = "Đang tải…";
     try {
-      const blob = await downloadAndDecryptAttachment(descriptor);
-      const url = URL.createObjectURL(blob);
-      attachmentObjectURLs.add(url);
+      const url = await attachmentURL(record, descriptor);
+      if (!url) return;
       audio.src = url;
       loaded = true;
       label.textContent = formatDuration(durationMs);
@@ -1148,7 +1331,8 @@ function applyRecall(change, render = true) {
   }
   const changeSeq = Number(change.change_seq || 0);
   if (Number.isSafeInteger(changeSeq)) state.recallCursor = Math.max(state.recallCursor, changeSeq);
-  revokeAttachmentURLs();
+  releaseAttachments(cache, messageID);
+  if (state.currentCache === cache && cache.replyTo === messageID) renderReplyDraft();
   renderPeerList();
   if (render && state.currentCache === cache && cache.messagesLoaded) renderMessages("preserve");
   if (!message || !cache.summary) scheduleThreadSummaryRefresh();
@@ -1168,12 +1352,12 @@ async function recallMessage(message, button) {
 }
 
 async function syncRecallChanges() {
-  if (!state.token) return;
+  if (!state.sessionID) return;
   if (state.recallSyncRequest) return state.recallSyncRequest;
-  const version = state.sessionVersion, token = state.token;
+  const version = state.sessionVersion, sessionID = state.sessionID;
   const request = (async () => {
     try {
-      while (currentSessionMatches(version, token)) {
+      while (currentSessionMatches(version, sessionID)) {
         const page = await apiRequest(`/message-changes?after=${state.recallCursor}`);
         const changes = Array.isArray(page.changes) ? page.changes : [];
         for (const change of changes) applyRecall(change, false);
@@ -1184,13 +1368,55 @@ async function syncRecallChanges() {
       }
       if (state.currentCache?.messagesLoaded) renderMessages("preserve");
     } catch (error) {
-      if (currentSessionMatches(version, token)) showError(error);
+      if (currentSessionMatches(version, sessionID)) showError(error);
     } finally {
       if (state.recallSyncRequest === request) state.recallSyncRequest = null;
     }
   })();
   state.recallSyncRequest = request;
   return request;
+}
+
+function messageMenu(message, readable, sent) {
+  const menu = document.createElement("details"); menu.className = "message-menu";
+  const summary = document.createElement("summary"); summary.textContent = "⋯"; summary.setAttribute("aria-label", "Tùy chọn tin nhắn");
+  const items = document.createElement("div"); items.className = "message-menu-items";
+  if (readable) {
+    const reply = document.createElement("button"); reply.type = "button"; reply.textContent = "Trả lời";
+    reply.addEventListener("click", () => { menu.open = false; startReply(message.id); });
+    items.append(reply);
+  }
+  if (sent) {
+    const recall = document.createElement("button"); recall.type = "button"; recall.className = "message-recall"; recall.textContent = "Thu hồi";
+    recall.addEventListener("click", () => void recallMessage(message, recall));
+    items.append(recall);
+  }
+  menu.append(summary, items);
+  return menu;
+}
+
+function messageQuote(cache, messageID) {
+  const quote = quotedMessage(cache, messageID);
+  const button = document.createElement("button"); button.type = "button"; button.className = "message-quote";
+  const sender = document.createElement("strong"); sender.textContent = quote.sender;
+  const text = document.createElement("span"); text.textContent = quote.text;
+  button.append(sender, text);
+  button.addEventListener("click", () => void jumpToMessage(messageID));
+  return button;
+}
+
+async function jumpToMessage(messageID) {
+  const cache = state.currentCache;
+  // History loads page by page. Stop after a few pages instead of fetching all of it.
+  for (let page = 0; page < 10 && !cache.messageIDs.has(messageID) && cache.nextCursor !== null && !cache.olderRequest; page += 1) {
+    await loadOlderMessages();
+    if (state.currentCache !== cache) return;
+  }
+  const target = historyElement.querySelector(`[data-seq="${cache.messageIDs.get(messageID)}"]`);
+  if (!target) { showError("Không tìm thấy tin nhắn gốc trong phần lịch sử gần đây."); return; }
+  target.scrollIntoView({ block: "center" });
+  target.classList.add("highlighted");
+  setTimeout(() => target.classList.remove("highlighted"), 1500);
 }
 
 function renderMessages(scrollMode = "preserve") {
@@ -1238,12 +1464,13 @@ function renderMessages(scrollMode = "preserve") {
       const decryptedContent = recalled ? (sent ? "Bạn đã thu hồi một tin nhắn" : "Tin nhắn đã được thu hồi") : !encrypted ? message.content : cryptoState === "ready" ? view.plaintext
         : cryptoState === "error" ? "Không thể đọc tin nhắn. Hãy thử lại."
         : "Đang tải tin nhắn...";
-      const attachmentMessage = message.kind === "text" && (!encrypted || cryptoState === "ready")
-        ? parseAttachmentMessage(decryptedContent) : null;
-      const renderedContent = attachmentMessage ? attachmentMessage.text : decryptedContent;
+      const readable = message.kind === "text" && !recalled && (!encrypted || cryptoState === "ready");
+      const parsed = readable ? parseMessage(decryptedContent) : null;
+      const renderedContent = parsed ? parsed.text : decryptedContent;
       content.textContent = renderedContent;
+      content.hidden = !renderedContent;
       if (recalled) item.classList.add("recalled");
-      if (message.kind === "text" && (!encrypted || cryptoState === "ready") && isEmojiOnly(renderedContent)) {
+      if (readable && isEmojiOnly(renderedContent)) {
         content.classList.add("emoji-message");
         if ((scrollMode === "new" || scrollMode === "bottom") && !cache.animatedMessageIDs.has(message.id)) {
           content.classList.add("emoji-message-new");
@@ -1259,18 +1486,11 @@ function renderMessages(scrollMode = "preserve") {
           (previousSender !== message.sender_id || previousKind !== "text")) {
         const sender = document.createElement("strong"); sender.className = "message-sender"; sender.textContent = displayName(message.sender_id); item.append(sender);
       }
+      if (parsed?.replyTo) item.append(messageQuote(cache, parsed.replyTo));
       item.append(content);
-      if (attachmentMessage) for (const attachment of attachmentMessage.attachments) {
-        item.append(attachmentMessage.type === "voice" ? voiceMessageCard(attachment, attachmentMessage.durationMs) : attachmentCard(attachment));
-      }
+      if (parsed?.attachments.length) item.append(...attachmentNodes(cache, message.id, parsed));
       item.append(meta);
-      if (sent && message.kind === "text" && !recalled) {
-        const menu = document.createElement("details"); menu.className = "message-menu";
-        const summary = document.createElement("summary"); summary.textContent = "⋯"; summary.setAttribute("aria-label", "Tùy chọn tin nhắn");
-        const recall = document.createElement("button"); recall.type = "button"; recall.textContent = "Thu hồi";
-        recall.addEventListener("click", () => void recallMessage(message, recall));
-        menu.append(summary, recall); item.append(menu);
-      }
+      if (readable || (sent && message.kind === "text" && !recalled)) item.append(messageMenu(message, readable, sent));
       historyElement.append(item);
       if (encrypted && cryptoState === "ready") view.rendered = true;
       previousSender = message.sender_id; previousKind = message.kind;
@@ -1288,6 +1508,7 @@ function renderMessages(scrollMode = "preserve") {
   loadOlderButton.hidden = cache.nextCursor === null;
   loadOlderButton.disabled = !cache.messagesLoaded || cache.nextCursor === null || Boolean(cache.olderRequest);
   renderThreadHeading();
+  renderReplyDraft();
   scheduleReadMarker();
 }
 
@@ -1300,7 +1521,7 @@ function pageURL(threadID, beforeSeq = null) {
 }
 
 async function loadInitialHistory(cache = state.currentCache) {
-  if (!cache || !state.token || cache.messagesLoaded) return;
+  if (!cache || !state.sessionID || cache.messagesLoaded) return;
   if (cache.initialHistoryRequest) return cache.initialHistoryRequest.promise;
   const snapshot = cacheSnapshot(cache);
   // A read marker is a conservative boundary, not proof of a synced cache.
@@ -1336,7 +1557,7 @@ async function loadInitialHistory(cache = state.currentCache) {
 }
 
 async function catchUpConversation(cache = state.currentCache, targetSeq = 0) {
-  if (!cache || state.threads.get(cache.threadID) !== cache || !cache.messagesLoaded || !state.token) return;
+  if (!cache || state.threads.get(cache.threadID) !== cache || !cache.messagesLoaded || !state.sessionID) return;
   if (cache.catchupRequest) {
     cache.catchupTargetSeq = Math.max(cache.catchupTargetSeq, targetSeq);
     return cache.catchupRequest.promise;
@@ -1402,6 +1623,7 @@ function stopWebSocket(resetBackoff = true) {
   state.socket = null;
   state.socketConnecting = false;
   state.socketLastActivityAt = 0;
+  invalidatePresence();
   if (resetBackoff) {
     state.reconnectDelay = 1000;
     state.socketSummaryStale = false;
@@ -1418,14 +1640,14 @@ function clearSocketHealthTimer() {
   }
 }
 
-function armSocketTimeout(generation, sessionVersion, token, delay) {
+function armSocketTimeout(generation, sessionVersion, sessionID, delay) {
   clearSocketHealthTimer();
   const timer = setTimeout(() => {
     if (state.socketHealthTimer !== timer) {
       return;
     }
     state.socketHealthTimer = null;
-    if (generation === state.socketGeneration && currentSessionMatches(sessionVersion, token) &&
+    if (generation === state.socketGeneration && currentSessionMatches(sessionVersion, sessionID) &&
         !(document.visibilityState === "hidden" && state.socket?.readyState === WebSocket.OPEN)) {
       restartWebSocket();
     }
@@ -1434,7 +1656,7 @@ function armSocketTimeout(generation, sessionVersion, token, delay) {
 }
 
 function restartWebSocket(immediate = false) {
-  if (!state.token) {
+  if (!state.sessionID) {
     return;
   }
   stopWebSocket(false);
@@ -1442,12 +1664,12 @@ function restartWebSocket(immediate = false) {
   if (immediate) {
     void connectWebSocket();
   } else {
-    scheduleReconnect(state.socketGeneration, state.sessionVersion, state.token);
+    scheduleReconnect(state.socketGeneration, state.sessionVersion, state.sessionID);
   }
 }
 
 function ensureWebSocket() {
-  if (!state.token || (state.socketConnecting && !state.socket)) {
+  if (!state.sessionID || (state.socketConnecting && !state.socket)) {
     return;
   }
   if (!state.socket) {
@@ -1464,15 +1686,15 @@ function ensureWebSocket() {
     // Background tabs can delay both timers and onmessage callbacks. Give a queued
     // heartbeat a chance to arrive before declaring an apparently open socket dead.
     const stale = Date.now() - state.socketLastActivityAt >= websocketHeartbeatTimeoutMs;
-    armSocketTimeout(state.socketGeneration, state.sessionVersion, state.token,
+    armSocketTimeout(state.socketGeneration, state.sessionVersion, state.sessionID,
       stale ? websocketResumeGraceMs : websocketHeartbeatTimeoutMs);
   } else {
     restartWebSocket();
   }
 }
 
-function scheduleReconnect(generation, sessionVersion, token) {
-  if (generation !== state.socketGeneration || !currentSessionMatches(sessionVersion, token) ||
+function scheduleReconnect(generation, sessionVersion, sessionID) {
+  if (generation !== state.socketGeneration || !currentSessionMatches(sessionVersion, sessionID) ||
       state.reconnectTimer !== null) {
     return;
   }
@@ -1483,7 +1705,7 @@ function scheduleReconnect(generation, sessionVersion, token) {
       return;
     }
     state.reconnectTimer = null;
-    if (generation === state.socketGeneration && currentSessionMatches(sessionVersion, token)) {
+    if (generation === state.socketGeneration && currentSessionMatches(sessionVersion, sessionID)) {
       void connectWebSocket();
     }
   }, delay);
@@ -1516,15 +1738,20 @@ function handleSocketMessage(data) {
     }
     return;
   }
+  if (event.type?.startsWith("presence.")) {
+    handlePresenceEvent(event);
+    return;
+  }
+  if (event.type === "typing") {
+    handleTypingEvent(event);
+    return;
+  }
   if (event.type === "message.recalled") {
     if (event.recipient_id === state.currentUserID) applyRecall(event);
     return;
   }
   if (event.type === "thread.updated") {
-    if (event.recipient_id === state.currentUserID &&
-        [event.thread_id, event.recipient_id].every((id) => typeof id === "string" &&
-          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) &&
-          id !== "00000000-0000-0000-0000-000000000000")) {
+    if (event.recipient_id === state.currentUserID && [event.thread_id, event.recipient_id].every(validUUID)) {
       scheduleThreadSummaryRefresh();
     }
     return;
@@ -1537,6 +1764,8 @@ function handleSocketMessage(data) {
   }
   const { cache, changed, conflict } = acceptMessage(event);
   if (!conflict) updateThreadFromMessage(event);
+  stopTyping(cache, event.sender_id);
+  if (changed) notifyMessage(event);
   if (state.currentCache === cache) renderThreadHeading();
   if (state.currentCache === cache && cache.messagesLoaded && changed) {
     renderMessages("new");
@@ -1544,22 +1773,22 @@ function handleSocketMessage(data) {
 }
 
 async function connectWebSocket() {
-  if (!state.token || state.socket || state.socketConnecting) {
+  if (!state.sessionID || state.socket || state.socketConnecting) {
     return;
   }
   const sessionVersion = state.sessionVersion;
-  const token = state.token;
+  const sessionID = state.sessionID;
   const generation = state.socketGeneration;
   const ticketAbort = new AbortController();
   state.socketTicketAbort = ticketAbort;
   state.socketConnecting = true;
-  armSocketTimeout(generation, sessionVersion, token, websocketConnectTimeoutMs);
+  armSocketTimeout(generation, sessionVersion, sessionID, websocketConnectTimeoutMs);
   try {
     const response = await apiRequest("/auth/ws-ticket", { method: "POST", signal: ticketAbort.signal });
     if (state.socketTicketAbort === ticketAbort) {
       state.socketTicketAbort = null;
     }
-    if (generation !== state.socketGeneration || !currentSessionMatches(sessionVersion, token)) {
+    if (generation !== state.socketGeneration || !currentSessionMatches(sessionVersion, sessionID)) {
       return;
     }
     const url = new URL(response.ws_url);
@@ -1571,14 +1800,14 @@ async function connectWebSocket() {
     state.socket = socket;
     socket.onopen = () => {
       if (generation !== state.socketGeneration || state.socket !== socket ||
-          !currentSessionMatches(sessionVersion, token)) {
+          !currentSessionMatches(sessionVersion, sessionID)) {
         socket.close();
         return;
       }
       state.socketConnecting = false;
       state.socketLastActivityAt = Date.now();
       if (document.visibilityState === "visible") {
-        armSocketTimeout(generation, sessionVersion, token, websocketHeartbeatTimeoutMs);
+        armSocketTimeout(generation, sessionVersion, sessionID, websocketHeartbeatTimeoutMs);
       } else {
         clearSocketHealthTimer();
       }
@@ -1600,10 +1829,10 @@ async function connectWebSocket() {
     };
     socket.onmessage = (message) => {
       if (generation === state.socketGeneration && state.socket === socket &&
-          currentSessionMatches(sessionVersion, token)) {
+          currentSessionMatches(sessionVersion, sessionID)) {
         state.socketLastActivityAt = Date.now();
         if (document.visibilityState === "visible") {
-          armSocketTimeout(generation, sessionVersion, token, websocketHeartbeatTimeoutMs);
+          armSocketTimeout(generation, sessionVersion, sessionID, websocketHeartbeatTimeoutMs);
         } else {
           clearSocketHealthTimer();
         }
@@ -1614,25 +1843,26 @@ async function connectWebSocket() {
     socket.onerror = () => socket.close();
     socket.onclose = () => {
       if (generation !== state.socketGeneration || state.socket !== socket ||
-          !currentSessionMatches(sessionVersion, token)) {
+          !currentSessionMatches(sessionVersion, sessionID)) {
         return;
       }
       clearSocketHealthTimer();
       state.socket = null;
       state.socketConnecting = false;
       state.socketSummaryStale = true;
-      scheduleReconnect(generation, sessionVersion, token);
+      invalidatePresence();
+      scheduleReconnect(generation, sessionVersion, sessionID);
     };
   } catch (error) {
     if (state.socketTicketAbort === ticketAbort) {
       state.socketTicketAbort = null;
     }
-    if (generation === state.socketGeneration && currentSessionMatches(sessionVersion, token)) {
+    if (generation === state.socketGeneration && currentSessionMatches(sessionVersion, sessionID)) {
       clearSocketHealthTimer();
       state.socketConnecting = false;
       state.socketSummaryStale = true;
       showError(error);
-      scheduleReconnect(generation, sessionVersion, token);
+      scheduleReconnect(generation, sessionVersion, sessionID);
     }
   }
 }
@@ -1724,52 +1954,40 @@ function scheduleReadMarker() {
   });
 }
 
-async function sendE2EEFromForm() {
+async function sendDirectFromForm() {
   const cache = state.currentCache, client = state.e2ee;
-  if (!canSendE2EE(cache) || cache.e2eeSending) return;
+  if (!canSendE2EE(cache) || cache.sending) return;
   const snapshot = conversationSnapshot();
-  const content = contentInput.value;
-  const file = selectedAttachmentFile;
-  if (!content.trim() && !file) { showError("Hãy nhập tin nhắn hoặc chọn một tệp."); return; }
+  const draft = { content: contentInput.value, file: selectedAttachmentFile, replyTo: cache.replyTo };
+  const { content, file } = draft;
+  if (!validMessageText(content, Boolean(file))) { showError(messageValidationMessage); return; }
   cache.draftContent = content;
-  cache.e2eeSending = true;
+  cache.sending = true;
   updateSendButton();
   showError("");
   try {
-    let plaintext = content, attachmentIDs = [];
-    if (file) {
-      let prepared = cache.preparedAttachment;
-      if (!prepared || prepared.file !== file || prepared.text !== content) {
-        const encrypted = await encryptAttachment(file);
-        const form = new FormData();
-        form.append("file", encrypted.blob, "attachment.bin");
-        const uploaded = await apiRequest(`/threads/${encodeURIComponent(cache.threadID)}/attachments`, { method: "POST", body: form });
-        encrypted.descriptor.attachmentId = uploaded.attachmentId;
-        plaintext = JSON.stringify({ version: 1, type: "attachment", text: content.trim(), attachments: [encrypted.descriptor] });
-        if ([...plaintext].length > 1000) throw new Error("Tên tệp hoặc nội dung quá dài để gửi an toàn.");
-        prepared = { file, text: content, plaintext, attachmentIDs: [uploaded.attachmentId] };
-        cache.preparedAttachment = prepared;
-      }
-      plaintext = prepared.plaintext;
-      attachmentIDs = prepared.attachmentIDs;
+    // Sending the same draft again must reuse the upload, or the client cannot
+    // recognise the message that is still waiting for confirmation.
+    let encoded = cache.preparedAttachment;
+    if (!file) encoded = encodeMessage({ text: content, replyTo: draft.replyTo });
+    else if (!encoded || encoded.file !== file || encoded.text !== content || encoded.replyTo !== draft.replyTo) {
+      const descriptor = await uploadAttachment(cache, file);
+      encoded = { file, text: content, replyTo: draft.replyTo, ...encodeMessage({ text: content, descriptor, replyTo: draft.replyTo }) };
+      cache.preparedAttachment = encoded;
     }
-    const message = await client.send(structuredClone(cache.summary), plaintext, attachmentIDs);
+    const message = await client.send(structuredClone(cache.summary), encoded.content, encoded.attachmentIDs);
     if (!membershipSnapshotMatches(snapshot) || state.e2ee !== client) return;
     const accepted = acceptMessage(message);
     if (!accepted.conflict) updateThreadFromMessage(message);
-    if (cache.draftContent === content) cache.draftContent = "";
-    cache.preparedAttachment = null;
-    if (state.currentCache === cache) {
-      if (contentInput.value === content) contentInput.value = "";
-      if (selectedAttachmentFile === file) clearSelectedAttachment();
-      renderMessages(currentConversationMatches(snapshot) ? "bottom" : "new");
-    }
+    clearSentDraft(cache, draft);
+    if (state.currentCache === cache) renderMessages(currentConversationMatches(snapshot) ? "bottom" : "new");
   } catch (error) {
     if (membershipSnapshotMatches(snapshot) && state.currentCache === cache && state.e2ee === client) {
-      showError(`${errorMessage(error)} Dùng Gửi lại trong danh sách tin chưa xác nhận.`);
+      const waiting = client.snapshot().pending.some((item) => item.thread_id === cache.threadID);
+      showError(errorMessage(error) + (waiting ? " Dùng Gửi lại trong danh sách tin chưa xác nhận." : ""));
     }
   } finally {
-    cache.e2eeSending = false;
+    cache.sending = false;
     if (cache === state.currentCache) void refreshContacts().catch(showError);
     if (state.e2ee === client) renderE2EEPanel();
     if (currentConversationMatches(snapshot)) {
@@ -1783,38 +2001,39 @@ async function sendE2EEFromForm() {
 
 async function sendVoiceDraft() {
   const cache = state.currentCache, client = state.e2ee, draft = voiceDraft;
-  if (!draft || !canSendE2EE(cache) || cache.e2eeSending) return;
+  const direct = cache?.summary?.kind === "direct";
+  if (!draft || !cache || cache.sending || !(direct ? canSendE2EE(cache) : canSendPlaintext(cache))) return;
   const snapshot = conversationSnapshot();
-  cache.e2eeSending = true;
+  cache.sending = true;
   updateSendButton();
   showError("");
   try {
-    let prepared = draft.prepared;
-    if (!prepared) {
-      const encrypted = await encryptAttachment(draft.file);
-      const form = new FormData();
-      form.append("file", encrypted.blob, "voice-message.bin");
-      const uploaded = await apiRequest(`/threads/${encodeURIComponent(cache.threadID)}/attachments`, { method: "POST", body: form });
-      encrypted.descriptor.attachmentId = uploaded.attachmentId;
-      const plaintext = JSON.stringify({ version: 1, type: "voice", text: "", durationMs: Math.round(draft.durationMs), attachments: [encrypted.descriptor] });
-      if ([...plaintext].length > 1000) throw new Error("Thông tin tin nhắn thoại quá dài để gửi an toàn.");
-      prepared = { plaintext, attachmentIDs: [uploaded.attachmentId] };
-      draft.prepared = prepared;
+    if (!draft.prepared) {
+      const replyTo = cache.replyTo;
+      const descriptor = await uploadAttachment(cache, draft.file);
+      const durationMs = Math.min(maximumVoiceDurationMs, Math.round(draft.durationMs));
+      // Fixed from here on: a retry sends the same message, not a second one.
+      draft.prepared = { replyTo, messageID: crypto.randomUUID(), ...encodeMessage({ type: "voice", descriptor, durationMs, replyTo }) };
     }
-    const message = await client.send(structuredClone(cache.summary), prepared.plaintext, prepared.attachmentIDs);
+    if (!membershipSnapshotMatches(snapshot) || state.e2ee !== client) return;
+    const message = direct
+      ? await client.send(structuredClone(cache.summary), draft.prepared.content, draft.prepared.attachmentIDs)
+      : await sendMessageWithRetry(snapshot, draft.prepared.messageID, draft.prepared);
     if (!membershipSnapshotMatches(snapshot) || state.e2ee !== client) return;
     const accepted = acceptMessage(message);
     if (!accepted.conflict) updateThreadFromMessage(message);
+    if (cache.draftVoice === draft) cache.draftVoice = null;
     if (voiceDraft === draft) clearVoiceDraft();
+    if (cache.replyTo === draft.prepared.replyTo) cache.replyTo = "";
     if (state.currentCache === cache) renderMessages(currentConversationMatches(snapshot) ? "bottom" : "new");
   } catch (error) {
     if (membershipSnapshotMatches(snapshot) && state.currentCache === cache && state.e2ee === client) {
       showError(`${errorMessage(error)} Bản ghi vẫn được giữ để bạn thử gửi lại.`);
     }
   } finally {
-    cache.e2eeSending = false;
-    if (cache === state.currentCache) void refreshContacts().catch(showError);
-    if (state.e2ee === client) renderE2EEPanel();
+    cache.sending = false;
+    if (direct && cache === state.currentCache) void refreshContacts().catch(showError);
+    if (direct && state.e2ee === client) renderE2EEPanel();
     if (state.currentCache === cache) updateSendButton();
   }
 }
@@ -1822,12 +2041,12 @@ async function sendVoiceDraft() {
 async function runE2EEAction(work) {
   const client = state.e2ee;
   if (!client) return;
-  const sessionVersion = state.sessionVersion, token = state.token;
+  const sessionVersion = state.sessionVersion, sessionID = state.sessionID;
   showError("");
   try { await work(client); }
-  catch (error) { if (currentSessionMatches(sessionVersion, token)) showError(error); }
+  catch (error) { if (currentSessionMatches(sessionVersion, sessionID)) showError(error); }
   finally {
-    if (currentSessionMatches(sessionVersion, token) && state.e2ee === client) {
+    if (currentSessionMatches(sessionVersion, sessionID) && state.e2ee === client) {
       renderE2EEPanel();
       renderThreadHeading();
       for (const cache of state.threads.values()) processE2EEMessages(cache);
@@ -1837,7 +2056,7 @@ async function runE2EEAction(work) {
 
 async function retryE2EE(client, messageID) {
   const message = await client.retry(messageID);
-  if (state.e2ee !== client || !state.token) return;
+  if (state.e2ee !== client || !state.sessionID) return;
   const accepted = acceptMessage(message);
   if (!accepted.conflict) updateThreadFromMessage(message);
   if (state.currentCache === accepted.cache) renderMessages("new");
@@ -1909,16 +2128,20 @@ async function openThread(threadID) {
   const cache = state.threads.get(threadID);
   if (!cache?.summary) return;
   const previousFocus = document.activeElement;
-  if (state.currentCache) state.currentCache.draftContent = contentInput.value;
-  if (state.threadID !== threadID) {
-    clearSelectedAttachment();
-    revokeAttachmentURLs();
-  }
+  const switching = state.currentCache !== cache;
+  if (switching) leaveConversation();
+  else cache.draftContent = contentInput.value;
   state.conversationVersion += 1;
   state.threadID = threadID;
   state.currentCache = cache;
   chatView.hidden = false;
   contentInput.value = cache.draftContent;
+  resizeComposer();
+  if (switching) {
+    showSelectedAttachment(cache.draftFile);
+    showVoiceDraft(cache.draftVoice);
+    renderReplyDraft();
+  }
   membersPanel.hidden = true;
   if (composeDialog.open) composeDialog.close();
   renderPeerList();
@@ -1947,9 +2170,9 @@ async function openDirect(peerID) {
     showError("Đang chuẩn bị cuộc trò chuyện. Vui lòng đợi một chút.");
     return;
   }
-  if (state.currentCache) state.currentCache.draftContent = contentInput.value;
+  leaveConversation();
   const version = ++state.conversationVersion;
-  const sessionVersion = state.sessionVersion, token = state.token;
+  const sessionVersion = state.sessionVersion, sessionID = state.sessionID;
   state.currentCache = null;
   state.threadID = "";
   renderThreadHeading();
@@ -1964,13 +2187,13 @@ async function openDirect(peerID) {
       }).catch(() => {});
     }
     const thread = await request;
-    if (!currentSessionMatches(sessionVersion, token)) return;
+    if (!currentSessionMatches(sessionVersion, sessionID)) return;
     reconcileThreadSummary(thread);
     renderPeerList();
     if (composeDialog.open) composeDialog.close();
     if (version === state.conversationVersion) await openThread(thread.id);
   } catch (error) {
-    if (version === state.conversationVersion && currentSessionMatches(sessionVersion, token)) showError(error);
+    if (version === state.conversationVersion && currentSessionMatches(sessionVersion, sessionID)) showError(error);
   }
 }
 
@@ -1990,6 +2213,7 @@ function renderMembers(cache) {
     const role = document.createElement("small");
     role.textContent = member.role === "admin" ? "Quản trị viên" : "Thành viên";
     label.append(role);
+    if (member.id !== state.currentUserID) label.append(createPresenceLabel(member.id));
     const avatar = document.createElement("span");
     avatar.className = "avatar"; avatar.textContent = avatarInitial(member.username);
     displayAvatar(avatar,peerByID(member.id));
@@ -1999,12 +2223,12 @@ function renderMembers(cache) {
       remove.type = "button";
       remove.textContent = "Xóa";
       remove.disabled = Boolean(cache.memberMutation);
-      remove.addEventListener("click", () => changeMembership(cache, "remove", member.id));
+      remove.addEventListener("click", () => changeGroup(cache, "remove", member.id));
       const promote = document.createElement("button");
       promote.type = "button"; promote.textContent = "Chuyển quyền quản trị";
       promote.disabled = Boolean(cache.memberMutation);
       promote.onclick = () => {
-        if (window.confirm("Chuyển quyền quản trị cho " + member.username + "? Bạn sẽ trở thành thành viên.")) void changeMembership(cache,"transfer",member.id);
+        if (window.confirm("Chuyển quyền quản trị cho " + member.username + "? Bạn sẽ trở thành thành viên.")) void changeGroup(cache,"transfer",member.id);
       };
       const menu = document.createElement("details");
       menu.className = "member-options";
@@ -2019,6 +2243,14 @@ function renderMembers(cache) {
   const dissolve = document.querySelector("#dissolve-group");
   dissolve.hidden = !admin;
   dissolve.disabled = Boolean(cache.memberMutation);
+  renameGroupForm.hidden = !admin;
+  renameGroupButton.disabled = Boolean(cache.memberMutation);
+  // This runs on every refresh. Do not overwrite a name that is being typed.
+  const nameKey = `${cache.threadID} ${cache.summary.name}`;
+  if (renameGroupForm.dataset.nameKey !== nameKey) {
+    renameGroupForm.dataset.nameKey = nameKey;
+    renameGroupName.value = cache.summary.name;
+  }
   addMemberForm.hidden = !admin;
   const selected = addMemberUser.value;
   addMemberUser.replaceChildren();
@@ -2078,20 +2310,24 @@ async function loadMembers(cache = state.currentCache) {
   cache.membersRequest = request;
   return request;
 }
-async function changeMembership(cache, action, userID = "") {
+// value is a user ID, or the new name when the action is "rename".
+async function changeGroup(cache, action, value = "") {
   if (!canUseThread(cache) || cache.memberMutation || (action !== "leave" && cache.summary.role !== "admin")) return;
   const snapshot = cacheSnapshot(cache);
   const request = {};
   cache.memberMutation = request;
   renderMembers(cache);
-  const path = action === "transfer" ? `/threads/${cache.threadID}/admin/${userID}`
-    : action === "dissolve" ? `/threads/${cache.threadID}/group`
-    : action === "leave" ? `/threads/${cache.threadID}/leave`
-    : `/threads/${cache.threadID}/members${action === "remove" ? `/${userID}` : ""}`;
+  const [method, path, body] = {
+    add: ["POST", "members", { user_id: value }],
+    remove: ["DELETE", `members/${value}`],
+    transfer: ["POST", `admin/${value}`],
+    rename: ["PATCH", "group", { name: value }],
+    dissolve: ["DELETE", "group"],
+    leave: ["POST", "leave"],
+  }[action];
   try {
-    const message = await apiRequest(path, { method: ["remove","dissolve"].includes(action) ? "DELETE" : "POST",
-      headers: { "Content-Type": "application/json" },
-      ...(action === "add" ? { body: JSON.stringify({ user_id: userID }) } : {}) });
+    const message = await apiRequest(`/threads/${cache.threadID}/${path}`, { method,
+      headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
     if (!cacheSnapshotMatches(snapshot)) return;
     const accepted = acceptMessage(message);
     if (!accepted.conflict) updateThreadFromMessage(message);
@@ -2116,16 +2352,16 @@ async function changeMembership(cache, action, userID = "") {
   }
 }
 async function recoverCreatedGroup(creation) {
-  const sessionVersion = state.sessionVersion, token = state.token;
+  const sessionVersion = state.sessionVersion, sessionID = state.sessionID;
   await loadThreads();
-  if (!currentSessionMatches(sessionVersion, token) || state.groupCreation !== creation) return;
+  if (!currentSessionMatches(sessionVersion, sessionID) || state.groupCreation !== creation) return;
   if (creation.threadID && state.threads.get(creation.threadID)?.active) {
     state.groupCreation = null;
     createGroupButton.disabled = false;
     recoverGroupButton.hidden = true;
     groupForm.reset();
     if (creation.conversationVersion === state.conversationVersion) await openThread(creation.threadID);
-    if (currentSessionMatches(sessionVersion, token)) showNotice("Đã mở nhóm.");
+    if (currentSessionMatches(sessionVersion, sessionID)) showNotice("Đã mở nhóm.");
   } else {
     showNotice(creation.threadID
       ? "Nhóm đã được lưu. Bấm Mở lại nhóm đã tạo để thử lại."
@@ -2206,8 +2442,8 @@ backToListButton.addEventListener("click", () => {
 
 groupForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (state.groupCreation || !state.token) return;
-  const sessionVersion = state.sessionVersion, token = state.token;
+  if (state.groupCreation || !state.sessionID) return;
+  const sessionVersion = state.sessionVersion, sessionID = state.sessionID;
   const creation = { threadID: "", conversationVersion: state.conversationVersion };
   state.groupCreation = creation;
   createGroupButton.disabled = true;
@@ -2217,7 +2453,7 @@ groupForm.addEventListener("submit", async (event) => {
     const thread = await apiRequest("/threads/group", { method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: groupForm.elements.name.value, member_ids: memberIDs }) });
-    if (!currentSessionMatches(sessionVersion, token)) return;
+    if (!currentSessionMatches(sessionVersion, sessionID)) return;
     state.membershipSerial += 1;
     reconcileThreadSummary(thread);
     state.groupCreation = null;
@@ -2228,7 +2464,7 @@ groupForm.addEventListener("submit", async (event) => {
     if (composeDialog.open) composeDialog.close();
     if (creation.conversationVersion === state.conversationVersion) await openThread(thread.id);
   } catch (error) {
-    if (!currentSessionMatches(sessionVersion, token)) return;
+    if (!currentSessionMatches(sessionVersion, sessionID)) return;
     if (error.status === undefined || error.status >= 500) {
       creation.threadID = error.details?.thread_id || "";
       state.membershipSerial += 1;
@@ -2256,18 +2492,23 @@ membersButton.addEventListener("click", () => {
     if (cache.summary?.kind === "group" && (!cache.members || cache.membersDirty)) void loadMembers(cache);
   }
 });
+renameGroupForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const cache = state.currentCache, name = renameGroupName.value.trim();
+  if (cache?.summary && name && name !== cache.summary.name) void changeGroup(cache, "rename", name);
+});
 addMemberForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (state.currentCache && addMemberUser.value) void changeMembership(state.currentCache, "add", addMemberUser.value);
+  if (state.currentCache && addMemberUser.value) void changeGroup(state.currentCache, "add", addMemberUser.value);
 });
 document.querySelector("#group-invite-search").addEventListener("input", () => {
   if (state.currentCache) renderMembers(state.currentCache);
 });
 document.querySelector("#dissolve-group").addEventListener("click", () => {
-  if (state.currentCache && window.confirm("Giải tán nhóm này? Tất cả thành viên sẽ rời nhóm và không thể gửi thêm tin nhắn.")) void changeMembership(state.currentCache,"dissolve");
+  if (state.currentCache && window.confirm("Giải tán nhóm này? Tất cả thành viên sẽ rời nhóm và không thể gửi thêm tin nhắn.")) void changeGroup(state.currentCache,"dissolve");
 });
 leaveButton.addEventListener("click", () => {
-  if (state.currentCache) void changeMembership(state.currentCache, "leave");
+  if (state.currentCache) void changeGroup(state.currentCache, "leave");
 });
 
 function setAuthBusy(busy) {
@@ -2275,28 +2516,22 @@ function setAuthBusy(busy) {
   registerButton.disabled = busy;
   loginButton.disabled = busy;
 }
-function readSessionValue(key) {
-  try { return sessionStorage.getItem(key) || ""; } catch (_) { return ""; }
-}
-function cacheSession() {
-  try {
-    sessionStorage.setItem(sessionTokenKey, state.token);
-    sessionStorage.setItem(sessionUsernameKey, state.currentUsername);
-    sessionStorage.setItem(sessionVaultKey, state.vaultKey);
-    sessionStorage.setItem(sessionVaultUserKey, state.currentUserID);
-  } catch (_) { /* A fresh login can always restore account and epoch keys from the server. */ }
+function useSession(saved) {
+  state.sessionID = saved.id;
+  state.currentUserID = saved.userID;
+  state.currentUsername = saved.username;
+  state.vaultKey = saved.vaultKey;
 }
 async function restoreAuthenticatedSession() {
-  const version = state.sessionVersion, token = state.token;
+  const version = state.sessionVersion, sessionID = state.sessionID;
   await loadUsers();
-  if (!currentSessionMatches(version, token)) return;
+  if (!currentSessionMatches(version, sessionID)) return;
   await startE2EE();
-  if (!currentSessionMatches(version, token)) return;
-  cacheSession();
+  if (!currentSessionMatches(version, sessionID)) return;
   showChatView();
   showNotice("");
   await loadThreads();
-  if (currentSessionMatches(version, token)) void connectWebSocket();
+  if (currentSessionMatches(version, sessionID)) void connectWebSocket();
 }
 async function finishLogin(username, credential, expectedVersion) {
   const response = await apiRequest("/auth/login", {
@@ -2304,19 +2539,15 @@ async function finishLogin(username, credential, expectedVersion) {
     body: JSON.stringify({ username, auth_credential: credential.auth_credential }),
   }, false);
   if (expectedVersion !== state.sessionVersion) return;
-  const userID = decodeSubject(response.access_token);
-  if (!userID || response.user_id !== userID || !MiniHermesE2EEClient.validKey(credential.vault_key)) {
+  if (!response.user_id || !MiniHermesE2EEClient.validKey(credential.vault_key)) {
     throw new Error("Thông tin đăng nhập không hợp lệ.");
   }
   clearSession();
-  state.token = response.access_token;
-  state.currentUserID = userID;
-  state.currentUsername = username;
-  state.vaultKey = credential.vault_key;
-  const version = state.sessionVersion, token = state.token;
+  useSession(MiniHermesSession.save({ userID: response.user_id, username, vaultKey: credential.vault_key }));
+  const version = state.sessionVersion, sessionID = state.sessionID;
   try { await restoreAuthenticatedSession(); }
   catch (error) {
-    if (currentSessionMatches(version, token)) {
+    if (currentSessionMatches(version, sessionID)) {
       clearSession();
       showError(error);
     }
@@ -2380,7 +2611,7 @@ messageForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!contentInput.disabled) contentInput.focus({ preventScroll: true });
   if (state.currentCache?.summary?.kind === "direct") {
-    await sendE2EEFromForm();
+    await sendDirectFromForm();
     return;
   }
   if (!canSendPlaintext(state.currentCache)) {
@@ -2389,21 +2620,22 @@ messageForm.addEventListener("submit", async (event) => {
   }
   const snapshot = conversationSnapshot();
   const cache = snapshot.cache;
-  if (cache.pendingSend?.inFlight) {
+  if (cache.sending || cache.pendingSend?.inFlight) {
     return;
   }
-  const content = contentInput.value;
+  const content = contentInput.value, file = selectedAttachmentFile, replyTo = cache.replyTo;
   let pending = cache.pendingSend;
   if (pending && content !== pending.content) {
     showError(pendingSendMismatchMessage);
     return;
   }
   if (!pending) {
-    if (!validGroupContent(content)) {
-      showError(groupContentValidationMessage);
+    if (!validMessageText(content, Boolean(file))) {
+      showError(messageValidationMessage);
       return;
     }
-    pending = { messageID: crypto.randomUUID(), content, inFlight: false };
+    pending = { messageID: crypto.randomUUID(), content, file, replyTo, inFlight: false,
+      encoded: file ? null : encodeMessage({ text: content, replyTo }) };
     cache.pendingSend = pending;
   }
   cache.draftContent = content;
@@ -2411,22 +2643,23 @@ messageForm.addEventListener("submit", async (event) => {
   updateSendButton();
   showError("");
   try {
-    const message = await sendMessageWithRetry(snapshot, pending.messageID, pending.content);
+    if (!pending.encoded) {
+      const descriptor = await uploadAttachment(cache, pending.file);
+      if (!cacheSnapshotMatches(snapshot)) return;
+      pending.encoded = encodeMessage({ text: pending.content, descriptor, replyTo: pending.replyTo });
+    }
+    const message = await sendMessageWithRetry(snapshot, pending.messageID, pending.encoded);
     if (!cacheSnapshotMatches(snapshot)) {
       return;
     }
     if (cache.pendingSend === pending) {
       cache.pendingSend = null;
     }
-    if (cache.draftContent === pending.content) {
-      cache.draftContent = "";
-    }
+    clearSentDraft(cache, pending);
     const accepted = acceptMessage(message);
     if (!accepted.conflict) updateThreadFromMessage(message);
     if (state.currentCache === cache) {
-      if (contentInput.value === pending.content) {
-        contentInput.value = "";
-      } else {
+      if (contentInput.value) {
         cache.draftContent = contentInput.value;
         showNotice("Tin trước đã gửi; nội dung đã sửa vẫn ở ô nhập. Bấm Gửi để gửi thành tin mới.");
       }
@@ -2434,7 +2667,8 @@ messageForm.addEventListener("submit", async (event) => {
     }
   } catch (error) {
     if (!cacheSnapshotMatches(snapshot)) return;
-    const rejected = error.status === 400 || error.status === 413;
+    // Without encoded content the upload failed, so no message was sent.
+    const rejected = !pending.encoded || error.status === 400 || error.status === 413;
     if (rejected && cache.pendingSend === pending) cache.pendingSend = null;
     if (cacheSnapshotMatches(snapshot) && error.status === 403) void loadThreads();
     if (cacheSnapshotMatches(snapshot) && state.currentCache === cache) {
@@ -2455,18 +2689,16 @@ messageForm.addEventListener("submit", async (event) => {
 });
 
 contentInput.addEventListener("input", () => {
-  if (contentInput.style) {
-    contentInput.style.height = "auto";
-    contentInput.style.height = `${Math.min(contentInput.scrollHeight, 144)}px`;
-  }
+  resizeComposer();
   const cache = state.currentCache;
   if (!cache) return;
   cache.draftContent = contentInput.value;
+  if (contentInput.value.trim()) sendTyping(cache);
   if (cache.pendingSend && contentInput.value !== cache.pendingSend.content) {
     showError(pendingSendMismatchMessage);
   } else if (errorElement.textContent === pendingSendMismatchMessage) {
     showError("");
-  } else if (errorElement.textContent === groupContentValidationMessage && validGroupContent(contentInput.value)) {
+  } else if (errorElement.textContent === messageValidationMessage && validMessageText(contentInput.value, Boolean(selectedAttachmentFile))) {
     showError("");
   }
   updateSendButton();
@@ -2507,13 +2739,7 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-attachmentButton.addEventListener("click", () => {
-  if (state.currentCache?.summary?.kind !== "direct") {
-    showNotice("Tệp mã hóa đầu cuối hiện chỉ hỗ trợ chat cá nhân; chat nhóm chưa có E2EE.");
-    return;
-  }
-  attachmentInput.click();
-});
+attachmentButton.addEventListener("click", () => attachmentInput.click());
 attachmentInput.addEventListener("change", () => {
   const file = attachmentInput.files?.[0] || null;
   if (!file) { clearSelectedAttachment(); return; }
@@ -2522,13 +2748,19 @@ attachmentInput.addEventListener("change", () => {
     showError(file.size <= 0 ? "Tệp phải lớn hơn 0 byte." : "Tệp không được vượt quá 20 MiB.");
     return;
   }
-  selectedAttachmentFile = file;
-  attachmentName.textContent = safeAttachmentName(file.name);
-  attachmentSize.textContent = `${formatBytes(file.size)} · Sẽ mã hóa trước khi tải lên`;
-  attachmentDraft.hidden = false;
+  showSelectedAttachment(file);
   showError("");
   updateSendButton();
   contentInput.focus();
+});
+cancelReplyButton.addEventListener("click", () => {
+  if (state.currentCache) state.currentCache.replyTo = "";
+  renderReplyDraft();
+  contentInput.focus();
+});
+document.querySelector("#image-viewer-close").addEventListener("click", () => imageViewer.close());
+imageViewer.addEventListener("click", (event) => {
+  if (event.target === imageViewer) imageViewer.close();
 });
 removeAttachmentButton.addEventListener("click", () => {
   clearSelectedAttachment();
@@ -2537,10 +2769,6 @@ removeAttachmentButton.addEventListener("click", () => {
 });
 
 voiceRecordButton.addEventListener("click", () => {
-  if (state.currentCache?.summary?.kind !== "direct") {
-    showNotice("Tin nhắn thoại mã hóa đầu cuối hiện chỉ hỗ trợ chat cá nhân.");
-    return;
-  }
   if (!voiceRecorder) initializeVoiceRecorder();
   if (!voiceRecorder) { showError("Không thể khởi tạo chức năng ghi âm."); return; }
   void voiceRecorder.start();
@@ -2555,18 +2783,35 @@ window.addEventListener("pagehide", () => {
 });
 
 refreshUsersButton.addEventListener("click", async () => {
-  if (!state.token || state.usersRequest) return;
-  const sessionVersion = state.sessionVersion, token = state.token;
+  if (!state.sessionID || state.usersRequest) return;
+  const sessionVersion = state.sessionVersion, sessionID = state.sessionID;
   try {
     await loadUsers();
   } catch (error) {
-    if (currentSessionMatches(sessionVersion, token)) showError(error);
+    if (currentSessionMatches(sessionVersion, sessionID)) showError(error);
   }
 });
 
-logoutButton.addEventListener("click", () => {
+logoutButton.addEventListener("click", async () => {
+  const { sessionVersion, sessionID } = state;
+  logoutButton.disabled = true;
+  try {
+    // Only the server can end the login and remove its HttpOnly cookie.
+    await apiRequest("/auth/logout", { method: "POST" });
+    if (!currentSessionMatches(sessionVersion, sessionID)) return;
+    clearSession();
+    location.replace("/login?logged_out=1");
+  } catch {
+    if (currentSessionMatches(sessionVersion, sessionID)) showError("Chưa đăng xuất được. Hãy kiểm tra kết nối rồi thử lại.");
+  } finally { logoutButton.disabled = false; }
+});
+// All tabs share one login. Follow a logout or a new login made in another tab.
+window.addEventListener("storage", (event) => {
+  if (!state.sessionID || (event.key !== null && event.key !== MiniHermesSession.storageKey)) return;
+  const saved = MiniHermesSession.load();
+  if (saved?.id === state.sessionID) return;
   clearSession();
-  if (typeof location.assign === "function") location.assign("/login?logged_out=1");
+  location.replace(saved ? "/app" : "/login");
 });
 
 loadOlderButton.addEventListener("click", loadOlderMessages);
@@ -2585,7 +2830,7 @@ document.addEventListener("visibilitychange", () => {
     }
     return;
   }
-  if (!state.token) {
+  if (!state.sessionID) {
     return;
   }
   const snapshot = conversationSnapshot();
@@ -2595,26 +2840,34 @@ document.addEventListener("visibilitychange", () => {
 });
 
 window.addEventListener("online", () => {
-  if (!state.token) {
+  if (!state.sessionID) {
     return;
   }
   ensureWebSocket();
 });
 
-state.token = readSessionValue(sessionTokenKey);
-state.currentUserID = decodeSubject(state.token);
-state.currentUsername = readSessionValue(sessionUsernameKey);
-state.vaultKey = readSessionValue(sessionVaultKey);
-if (state.token && state.currentUserID === readSessionValue(sessionVaultUserKey) &&
-    MiniHermesE2EEClient.validKey(state.vaultKey)) {
+async function openSavedSession() {
+  const saved = MiniHermesSession.load();
+  if (!saved) {
+    clearSession();
+    location.replace("/login");
+    return;
+  }
+  useSession(saved);
   state.sessionVersion += 1;
-  const version = state.sessionVersion, token = state.token;
+  const { sessionVersion, sessionID } = state;
   setAuthBusy(true);
   showNotice("Đang khôi phục phiên đăng nhập...");
-  void restoreAuthenticatedSession().catch((error) => {
-    if (currentSessionMatches(version, token)) { clearSession(); showError(error); }
-  }).finally(() => setAuthBusy(false));
-} else {
-  clearSession();
-  if (location.pathname === "/app" && typeof location.replace === "function") location.replace("/login");
+  try { await restoreAuthenticatedSession(); }
+  catch (error) {
+    if (!currentSessionMatches(sessionVersion, sessionID)) return;
+    // fetch reports a lost connection as TypeError. That is no reason to log out.
+    const unreachable = error.name === "TypeError" || error.status >= 500;
+    clearSession(!unreachable);
+    if (!unreachable) { location.replace("/login"); return; }
+    chatView.hidden = false;
+    showNotice("Chưa kết nối được máy chủ. Đang thử lại...");
+    setTimeout(openSavedSession, 5000);
+  } finally { setAuthBusy(false); }
 }
+void openSavedSession();

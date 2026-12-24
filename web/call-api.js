@@ -1,10 +1,12 @@
 (function () {
-  const tokenKey = "mini-hermes.access-token";
+  // The login cookie is shared by all tabs. Naming this page's account stops a call
+  // from being made as somebody who logged in from another tab meanwhile.
+  const userID = MiniHermesSession.load()?.userID || "";
   const groupDeviceKey = "mini-hermes.group-call-device";
   function groupDeviceID() { let value = sessionStorage.getItem(groupDeviceKey); if (!value) { value = crypto.randomUUID(); sessionStorage.setItem(groupDeviceKey, value); } return value; }
   async function request(path, options = {}) {
     const headers = new Headers(options.headers || {});
-    headers.set("Authorization", `Bearer ${sessionStorage.getItem(tokenKey) || ""}`);
+    headers.set("X-Session-User", userID);
     if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
     const response = await fetch(path, { ...options, headers });
     if (response.status === 204) return null;

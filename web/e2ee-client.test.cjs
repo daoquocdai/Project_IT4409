@@ -3,6 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 const nativeFetch = globalThis.fetch;
 
 globalThis.crypto ||= require("node:crypto").webcrypto;
@@ -32,7 +33,6 @@ const toA = (id = T) => ({ id, kind: "direct", peer: { id: A, username: "alice" 
 const clone = (value) => structuredClone(value);
 
 function browserFixture(fetchAPI, cache = new Map()) {
-  const vm = require("node:vm");
   function element(tag = "div") {
     return { tag, hidden: false, disabled: false, value: "", checked: false, textContent: "", dataset: {},
       children: [], events: {}, scrollHeight: 100, scrollTop: 0, clientHeight: 100, elements: {},
@@ -61,23 +61,24 @@ function browserFixture(fetchAPI, cache = new Map()) {
     constructor(url) { this.url = url; sockets.push(this); }
     close() { this.readyState = 3; this.onclose?.(); } }
   const sockets = [];
-  const timers = new Map(), windowEvents = {}, documentEvents = {};
+  const timers = new Map(), windowEvents = {}, documentEvents = {}, redirects = [];
   let timerID = 0, now = 0;
   const context = vm.createContext({ console, crypto, WebAssembly, isSecureContext: true,
     MiniHermesWASM, MiniHermesE2EEStorage, Headers, AbortController, AbortSignal, URL, URLSearchParams,
     atob, btoa, structuredClone, WebSocket: Socket, innerWidth: 100, innerHeight: 100,
-    location: { origin: "https://chat.test" }, fetch: fetchAPI,
+    location: { origin: "https://chat.test", pathname: "/app", replace: (url) => redirects.push(url) }, fetch: fetchAPI,
     setInterval() { return 0; }, setTimeout(callback, delay) { timers.set(++timerID, { callback, due: now + delay }); return timerID; },
     clearTimeout(id) { timers.delete(id); }, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
-    sessionStorage: { getItem: (key) => cache.get(key) ?? null, setItem: (key, value) => cache.set(key, value),
+    localStorage: { getItem: (key) => cache.get(key) ?? null, setItem: (key, value) => cache.set(key, value),
       removeItem: (key) => cache.delete(key) },
     window: { addEventListener(name, listener) { windowEvents[name] = listener; }, innerWidth: 100, innerHeight: 100 },
     document: { getElementById: id => nodes.get(id), createTextNode: text => ({textContent:text}), visibilityState: "visible", querySelector: (selector) => nodes.get(selector.slice(1)) || null,
       createElement: element, addEventListener(name, listener) { documentEvents[name] = listener; } } });
-  for (const file of ["e2ee.js", "realtime-core.js", "social.js", "app.js"]) {
+  // The scripts share one global scope and load in the order of app.html.
+  for (const file of ["session.js", "e2ee.js", "realtime-core.js", "presence.js", "notifications.js", "social.js", "app.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, file), "utf8"), context, { filename: file });
   }
-  return { context, nodes, cache, timers, sockets, windowEvents, documentEvents,
+  return { context, nodes, cache, timers, sockets, windowEvents, documentEvents, redirects,
     run: (code) => vm.runInContext(code, context),
     async advance(milliseconds) {
       const target = now + milliseconds;
@@ -101,23 +102,24 @@ function deferred() {
   return { promise, resolve, reject };
 }
 function frontendFixture(handler) {
-  const calls = [];
+  const calls = [], typing = [];
   const ui = browserFixture(async (url, options = {}) => {
+    if (url.endsWith("/typing")) { typing.push(url); return apiResponse(null, 204); }
     const call = { url, method: options.method || "GET", raw: options.body,
-      body: options.body ? JSON.parse(options.body) : null };
+      body: typeof options.body === "string" ? JSON.parse(options.body) : null };
     calls.push(call);
     return handler(call);
   });
   ui.context.fixtureUsers = [{ id: A, username: "alice" }, { id: B, username: "bob", contact:"friends" }];
   ui.context.fixtureThread = { id: T, kind: "group", name: "Fixture group", role: "admin", member_count: 2,
     joined_seq: 1, last_seq: 0, last_read_seq: 0, unread_count: 0 };
-  ui.run(`state.token = "fixture-token"; state.currentUserID = fixtureUsers[0].id;
+  ui.run(`state.sessionID = "fixture-session"; state.currentUserID = fixtureUsers[0].id;
     state.currentUsername = fixtureUsers[0].username; state.users = fixtureUsers;
     state.e2ee = { canRead: () => true, canSend: () => true,
       snapshot: () => ({ status: "ready", pending: [] }), close: async () => {} };
     state.currentCache = reconcileThreadSummary(fixtureThread); state.threadID = fixtureThread.id;
     state.currentCache.messagesLoaded = true; renderThreadHeading(); renderPeerList();`);
-  return { ...ui, calls, submit: () => ui.nodes.get("message-form").events.submit({ preventDefault() {} }),
+  return { ...ui, calls, typing, submit: () => ui.nodes.get("message-form").events.submit({ preventDefault() {} }),
     refresh: () => ui.nodes.get("refresh-users-button").events.click(),
     socketEvent(event) { ui.context.fixtureEvent = JSON.stringify(event); ui.run("handleSocketMessage(fixtureEvent)"); } };
 }
@@ -301,12 +303,13 @@ test("UI registration/login never send password, reload recovers the vault, grou
   const groupID = crypto.randomUUID();
   const logs = [], groupMessages = [];
   let registered;
-  const jwt = "header." + Buffer.from(JSON.stringify({ sub: userID })).toString("base64url") + ".signature";
+  const jwt = "header.payload.signature";
   const group = { id: groupID, kind: "group", name: "UI group", role: "admin", member_count: 2,
     joined_seq: 1, last_seq: 0, last_read_seq: 0, unread_count: 0 };
   async function fetchAPI(url, options = {}) {
     const body = options.body ? JSON.parse(options.body) : null;
-    logs.push({ url, method: options.method || "GET", body, authorization: options.headers.get("Authorization") });
+    logs.push({ url, method: options.method || "GET", body });
+    assert.equal(options.headers.get("Authorization"), null, "the browser authenticates with its cookie");
     const ok = (data, status = 200) => ({ ok: true, status, json: async () => clone(data) });
     if (url === "/auth/register") {
       assert.deepEqual(Object.keys(body).sort(), ["account_vault", "auth_credential", "kdf", "public_bundle", "username"]);
@@ -321,7 +324,8 @@ test("UI registration/login never send password, reload recovers the vault, grou
       }
       return ok({ access_token: jwt, token_type: "Bearer", user_id: userID });
     }
-    assert.equal(options.headers.get("Authorization"), "Bearer " + jwt);
+    assert.equal(options.headers.get("X-Session-User"), userID);
+    if (url === "/auth/logout") return ok(null, 204);
     if (url === "/users") return ok([{ id: userID, username: registered.username }, { id: B, username: "bob", contact:"friends" }]);
     if (url === "/e2ee/account") return ok({ ...registered, auth_credential: undefined, user_id: userID });
     if (url === "/threads") return ok([group]);
@@ -348,8 +352,11 @@ test("UI registration/login never send password, reload recovers the vault, grou
   assert.equal(first.nodes.get("chat-view").hidden, false);
   assert.equal(first.nodes.get("register-password").value, "");
   assert.equal(registered.username, "ui_user");
-  assert.equal(first.cache.has("mini-hermes.vault-key.v2"), true);
-  assert.equal([...first.cache.values()].includes(password), false);
+  const saved = JSON.parse(first.cache.get("mini-hermes.session"));
+  assert.equal(saved.userID, userID);
+  assert.equal(saved.vaultKey, first.run("state.vaultKey"));
+  assert.equal([...first.cache.values()].some((value) => value.includes(password) || value.includes(jwt)), false,
+    "neither the password nor the login token may be stored where scripts can read it");
   first.context.groupID = groupID;
   await first.run("openThread(groupID)");
   first.nodes.get("content").value = "group stays plaintext";
@@ -379,7 +386,13 @@ test("UI registration/login never send password, reload recovers the vault, grou
   assert.equal(JSON.stringify(logs).includes(password), false);
   assert.equal(JSON.stringify(logs).includes(first.run("state.vaultKey")), false);
   assert.equal(first.run("state.currentCache.messages.get(1).content"), "group stays plaintext");
-  for (const instance of [first, reload, fresh]) instance.nodes.get("logout-button").events.click();
+  for (const instance of [first, reload, fresh]) {
+    await instance.nodes.get("logout-button").events.click();
+    assert.equal(logs.at(-1).url, "/auth/logout");
+    assert.equal(instance.run("state.sessionID"), "");
+    assert.equal(instance.cache.has("mini-hermes.session"), false);
+    assert.equal(instance.redirects.at(-1), "/login?logged_out=1");
+  }
 });
 
 test("group validation precedes UUID/pending and uses Go whitespace and Unicode code points", async () => {
@@ -403,8 +416,8 @@ test("group validation precedes UUID/pending and uses Go whitespace and Unicode 
   await ui.submit();
   assert.equal(generated, 1);
   assert.equal(ui.calls[0].body.content, content, "validation must preserve the original send body");
-  assert.equal(ui.nodes.get("content").maxLength, -1, "HTML UTF-16 maxlength must not truncate 1000 astral points");
-  assert.equal(ui.run('validGroupContent("\\ufeff")'), true, "Go TrimSpace preserves U+FEFF");
+  assert.equal(ui.nodes.get("content").maxLength, undefined, "HTML UTF-16 maxlength must not truncate 1000 astral points");
+  assert.equal(ui.run('validMessageText("\\ufeff")'), true, "Go TrimSpace preserves U+FEFF");
 });
 
 test("definite 400/413 rejection releases pending, preserves edited draft, and permits a new UUID", async () => {
@@ -493,7 +506,7 @@ test("old send responses preserve another conversation and a replacement account
     reply.resolve(status === 200 ? apiResponse(sentMessage(ui.calls[0])) : apiResponse({ error: "old error" }, status));
     await sending;
     if (status === 401) {
-      assert.equal(ui.run("state.token"), "", "a current-session 401 must retain the existing logout behavior");
+      assert.equal(ui.run("state.sessionID"), "", "a current-session 401 must retain the existing logout behavior");
     } else {
       assert.equal(ui.nodes.get("content").value, "other draft");
       assert.equal(ui.nodes.get("error").textContent, "other error");
@@ -506,14 +519,14 @@ test("old send responses preserve another conversation and a replacement account
     const switched = frontendFixture(() => oldReply.promise);
     switched.nodes.get("content").value = "account A request";
     const oldSending = switched.submit();
-    switched.run(`clearSession(); state.token = "new-account-token"; state.currentUserID = "${B}";
+    switched.run(`clearSession(); state.sessionID = "new-account-session"; state.currentUserID = "${B}";
       state.currentUsername = "bob"; state.currentCache = reconcileThreadSummary({ ...fixtureThread });
       state.currentCache.messagesLoaded = true; state.threadID = fixtureThread.id;
       state.currentCache.pendingSend = { messageID: "new-account-pending", content: "account B draft", inFlight: false };
       contentInput.value = "account B draft"; renderThreadHeading(); showError("account B error");`);
     oldReply.resolve(status === 200 ? apiResponse(sentMessage(switched.calls[0])) : apiResponse({ error: "old error" }, status));
     await oldSending;
-    assert.equal(switched.run("state.token"), "new-account-token");
+    assert.equal(switched.run("state.sessionID"), "new-account-session");
     assert.equal(switched.nodes.get("content").value, "account B draft");
     assert.equal(switched.nodes.get("error").textContent, "account B error");
     assert.equal(switched.run("state.currentCache.pendingSend.messageID"), "new-account-pending");
@@ -578,7 +591,7 @@ test("thread.updated validates recipient/thread, debounces summary refresh and n
 test("a queued read notification cannot refresh a replacement login session", async () => {
   const ui = frontendFixture(() => { throw new Error("old session must not refresh"); });
   ui.socketEvent({ type: "thread.updated", thread_id: T, recipient_id: A });
-  ui.run(`clearSession(); state.token = "replacement-token"; state.currentUserID = "${B}";`);
+  ui.run(`clearSession(); state.sessionID = "replacement-session"; state.currentUserID = "${B}";`);
   await ui.advance(750);
   assert.equal(ui.calls.length, 0);
 });
@@ -703,7 +716,7 @@ test("user refresh errors restore its button and obsolete responses cannot chang
   const old = deferred(), fresh = deferred();
   const ui = frontendFixture(() => ui.calls.length === 1 ? old.promise : fresh.promise);
   const oldRequest = ui.refresh();
-  ui.run(`clearSession(); state.token = "new-user-token"; state.currentUserID = "${B}";
+  ui.run(`clearSession(); state.sessionID = "new-user-session"; state.currentUserID = "${B}";
     state.currentUsername = "bob"; state.users = [{ id: "${B}", username: "bob" }];`);
   assert.equal(ui.nodes.get("refresh-users-button").disabled, false);
   const newRequest = ui.refresh();
@@ -735,6 +748,539 @@ test("stranger inbox, disabled composer and blocked identities follow the curren
   assert.ok(ui.nodes.get("contact-status").children.some(item=>item.textContent==="Bỏ chặn"));
   ui.run('state.users[1].contact="deleted"; renderThreadHeading()');
   assert.ok(ui.nodes.get("contact-status").children.some(item=>item.textContent.includes("Tài khoản này đã xóa")));
+});
+
+test("presence validates complete frames, applies consecutive deltas and ignores stale snapshots", async () => {
+  const ui = frontendFixture(() => { throw new Error("presence must not request REST data"); });
+  const snapshot = (revision, ids) => ({ type: "presence.snapshot", revision, online_user_ids: ids });
+  const changed = (revision, online, user_id = B) => ({ type: "presence.changed", revision, user_id, online });
+  assert.equal(ui.run(`presenceForUser("${B}")`), "unknown");
+  ui.socketEvent(changed(1, true));
+  assert.equal(ui.run("state.presenceReady"), false, "delta before snapshot is ignored");
+  for (const event of [snapshot(-1, [B]), snapshot(1.1, [B]), snapshot("1", [B]),
+    snapshot(Number.MAX_SAFE_INTEGER + 1, [B]), snapshot(1, null), snapshot(1, {}),
+    snapshot(1, [B, "bad-id"]), snapshot(1, [B, "00000000-0000-0000-0000-000000000000"])]) {
+    ui.socketEvent(event);
+    assert.equal(ui.run("state.presenceReady"), false);
+    assert.equal(ui.run("state.onlineUserIDs.size"), 0, "invalid snapshot must never be applied partially");
+  }
+  ui.socketEvent(snapshot(10, [A, B, B.toUpperCase()]));
+  assert.equal(ui.run("state.onlineUserIDs.size"), 2);
+  assert.equal(ui.run(`presenceForUser("${B}")`), "online");
+  assert.equal(ui.run(`presenceForUser("${OFFLINE}")`), "offline");
+  for (const event of [changed(11, "false"), changed(11, 0), changed(11, false, "bad-id"),
+    changed(11, false, "00000000-0000-0000-0000-000000000000"), changed(-1, false),
+    changed(11.1, false), changed("11", false), changed(Number.MAX_SAFE_INTEGER + 1, false),
+    snapshot(12, [A, "bad-id"])]) ui.socketEvent(event);
+  assert.equal(ui.run("state.presenceRevision"), 10);
+  assert.equal(ui.run(`presenceForUser("${B}")`), "online");
+  ui.socketEvent(changed(11, false));
+  ui.socketEvent(changed(11, true));
+  ui.socketEvent(changed(9, true));
+  ui.socketEvent(snapshot(10, [B]));
+  ui.socketEvent(snapshot(11, [B]));
+  assert.equal(ui.run("state.presenceRevision"), 11);
+  assert.equal(ui.run(`presenceForUser("${B}")`), "offline");
+  ui.socketEvent(changed(12, true));
+  assert.equal(ui.run(`presenceForUser("${B}")`), "online");
+  ui.socketEvent(snapshot(13, []));
+  assert.equal(ui.run("state.onlineUserIDs.size"), 0, "snapshot replaces the entire online set");
+  assert.equal(ui.calls.length, 0);
+  assert.equal(ui.timers.size, 0);
+  assert.equal(ui.run("state.currentCache.messages.size + state.currentCache.eventMessages.size"), 0);
+  assert.equal(ui.run("state.currentCache.summary.unread_count"), 0);
+  assert.equal([...ui.cache.keys()].some((key) => /presence|online/i.test(key)), false);
+});
+
+test("presence updates all four UI locations in place and preserves forms, read state and E2EE", async () => {
+  const ui = frontendFixture(() => { throw new Error("presence must not request REST data"); });
+  ui.context.fixtureDirect = { id: "55555555-5555-4555-8555-555555555555", kind: "direct",
+    peer: { id: B, username: "bob" }, last_seq: 3, unread_count: 2 };
+  ui.nodes.get("members-panel").hidden = false;
+  ui.run(`state.users.push({ id: "${OFFLINE}", username: "carol" });
+    state.currentCache.members = fixtureUsers; state.currentCache.lastReadSeq = 2;
+    state.currentCache.syncedSeq = 3; state.currentCache.pendingReadSeq = 2;
+    state.currentCache.draftContent = "saved draft"; contentInput.value = "unfinished draft";
+    reconcileThreadSummary(fixtureDirect); renderPeerList(); renderMembers(state.currentCache);
+    const choice = document.createElement("input"); choice.type = "checkbox"; choice.value = "${B}";
+    choice.checked = true; groupUsers.append(choice);`);
+  ui.nodes.get("group-name").value = "unfinished group";
+  ui.nodes.get("add-member-user").value = OFFLINE;
+  ui.nodes.get("history").scrollTop = 23;
+  const cache = ui.run("state.currentCache"), client = ui.run("state.e2ee");
+  const directButton = ui.nodes.get("direct-thread-list").children.find((item) => item.querySelectorAll("[data-presence-user-id]").length);
+  const newPeerButton = ui.nodes.get("peer-list").children[0];
+  const memberRows = [...ui.nodes.get("member-list").children];
+  const memberOptions = [...ui.nodes.get("add-member-user").options];
+  const directLabel = directButton.querySelectorAll("[data-presence-user-id]")[0];
+  const newPeerLabel = newPeerButton.querySelectorAll("[data-presence-user-id]")[0];
+  const memberLabels = ui.nodes.get("member-list").querySelectorAll("[data-presence-user-id]");
+  assert.equal(directLabel.textContent, "Chưa xác định");
+  assert.equal(ui.nodes.get("peer-presence").hidden, true, "group heading has no peer presence");
+  ui.socketEvent({ type: "presence.snapshot", revision: 1, online_user_ids: [A, B] });
+  assert.equal(directLabel.textContent, "Trực tuyến");
+  assert.equal(newPeerLabel.textContent, "Ngoại tuyến");
+  assert.equal(memberLabels.find((label) => label.dataset.presenceUserId === B).textContent, "Trực tuyến");
+  ui.socketEvent({ type: "presence.changed", revision: 2, user_id: B, online: false });
+  assert.equal(directLabel.textContent, "Ngoại tuyến");
+  assert.equal(memberLabels.find((label) => label.dataset.presenceUserId === B).textContent, "Ngoại tuyến");
+  assert.equal(ui.nodes.get("direct-thread-list").children.includes(directButton), true);
+  assert.equal(ui.nodes.get("peer-list").children[0], newPeerButton);
+  assert.deepEqual(ui.nodes.get("member-list").children, memberRows);
+  assert.deepEqual(ui.nodes.get("add-member-user").options, memberOptions);
+  assert.equal(ui.nodes.get("add-member-user").value, OFFLINE);
+  assert.equal(ui.nodes.get("group-users").querySelectorAll("input:checked")[0].value, B);
+  assert.equal(ui.nodes.get("group-name").value, "unfinished group");
+  assert.equal(ui.nodes.get("content").value, "unfinished draft");
+  assert.equal(cache.draftContent, "saved draft");
+  assert.equal(ui.run("state.currentCache"), cache);
+  assert.equal(ui.run("state.threadID"), T);
+  assert.equal(ui.run("state.e2ee"), client);
+  assert.equal(cache.lastReadSeq, 2);
+  assert.equal(cache.pendingReadSeq, 2);
+  assert.equal(cache.syncedSeq, 3);
+  assert.equal(ui.nodes.get("history").scrollTop, 23);
+  assert.equal(ui.calls.length, 0);
+  ui.run("state.currentCache = state.threads.get(fixtureDirect.id); state.threadID = fixtureDirect.id; renderThreadHeading();");
+  const encryptionStatus = ui.nodes.get("thread-status").textContent;
+  assert.equal(ui.nodes.get("peer-presence").hidden, false);
+  assert.equal(ui.nodes.get("peer-presence").textContent, "Ngoại tuyến");
+  ui.socketEvent({ type: "presence.changed", revision: 3, user_id: B, online: true });
+  assert.equal(ui.nodes.get("peer-presence").textContent, "Trực tuyến");
+  assert.equal(ui.nodes.get("thread-status").textContent, encryptionStatus);
+  ui.run("stopWebSocket()");
+  assert.equal(ui.nodes.get("peer-presence").textContent, "Chưa xác định");
+  assert.equal(directLabel.textContent, "Chưa xác định");
+  assert.equal(newPeerLabel.textContent, "Chưa xác định");
+});
+
+test("user refresh renders new accounts using the existing in-memory presence snapshot", async () => {
+  const ui = frontendFixture(() => apiResponse([{ id: A, username: "alice" }, { id: B, username: "bob" },
+    { id: OFFLINE, username: "new account" }]));
+  ui.socketEvent({ type: "presence.snapshot", revision: 8, online_user_ids: [A, OFFLINE] });
+  await ui.refresh();
+  const labels = ui.nodes.get("peer-list").querySelectorAll("[data-presence-user-id]");
+  assert.equal(labels.find((label) => label.dataset.presenceUserId === B).textContent, "Ngoại tuyến");
+  assert.equal(labels.find((label) => label.dataset.presenceUserId === OFFLINE).textContent, "Trực tuyến");
+  assert.equal(ui.calls.length, 1);
+  assert.equal(ui.calls[0].url, "/users");
+});
+
+function presenceSocketFixture() {
+  const ui = frontendFixture((call) => {
+    if (call.url === "/auth/ws-ticket") return apiResponse({ ticket: "test-ticket", ws_url: "wss://chat.test/ws" });
+    if (call.url.startsWith("/message-changes?")) return apiResponse({ changes: [], next_cursor: 0 });
+    assert.equal(call.url, "/threads", "only the existing reconnect summary request is expected");
+    return apiResponse([]);
+  });
+  ui.run('state.currentCache = null; state.threadID = "";');
+  ui.openSocket = async () => {
+    await ui.run("connectWebSocket()");
+    const socket = ui.sockets.at(-1);
+    socket.readyState = 1; socket.onopen();
+    await new Promise(setImmediate);
+    return socket;
+  };
+  ui.deliver = (socket, event) => socket.onmessage({ data: JSON.stringify(event) });
+  return ui;
+}
+
+test("socket disconnect becomes unknown and reconnect accepts a lower gateway revision with a full replacement", async () => {
+  const ui = presenceSocketFixture();
+  const first = await ui.openSocket();
+  assert.equal(ui.run("state.presenceReady"), false, "open must wait for snapshot");
+  ui.deliver(first, { type: "presence.snapshot", revision: 40, online_user_ids: [A, B] });
+  first.close();
+  assert.equal(ui.run(`presenceForUser("${B}")`), "unknown");
+  assert.equal(ui.run("state.onlineUserIDs.size"), 0);
+  assert.equal(ui.run("state.presenceRevision"), null);
+  assert.equal(ui.sockets.length, 1, "reconnect is delayed");
+  await ui.advance(999);
+  assert.equal(ui.sockets.length, 1);
+  await ui.advance(1);
+  const second = ui.sockets.at(-1);
+  assert.notEqual(second, first);
+  second.readyState = 1; second.onopen();
+  assert.equal(ui.run(`presenceForUser("${B}")`), "unknown");
+  ui.deliver(second, { type: "presence.snapshot", revision: 1, online_user_ids: [A, OFFLINE] });
+  assert.equal(ui.run("state.presenceRevision"), 1);
+  assert.equal(ui.run(`presenceForUser("${B}")`), "offline", "missed offline delta is repaired");
+  assert.equal(ui.run(`presenceForUser("${OFFLINE}")`), "online", "missed online delta is repaired");
+  ui.deliver(first, { type: "presence.snapshot", revision: 99, online_user_ids: [B] });
+  assert.equal(ui.run("state.presenceRevision"), 1, "late old-socket frames are ignored");
+  ui.run("stopWebSocket()");
+});
+
+test("revision gaps invalidate presence and use delayed reconnect backoff", async () => {
+  const ui = presenceSocketFixture();
+  const socket = await ui.openSocket();
+  ui.deliver(socket, { type: "presence.snapshot", revision: 1, online_user_ids: [A, B] });
+  ui.run("state.reconnectDelay = 4000");
+  const before = ui.calls.length;
+  ui.deliver(socket, { type: "presence.changed", revision: 3, user_id: B, online: false });
+  assert.equal(socket.readyState, 3);
+  assert.equal(ui.run("state.presenceReady"), false);
+  assert.equal(ui.run(`presenceForUser("${B}")`), "unknown");
+  assert.equal(ui.run("state.reconnectDelay"), 8000);
+  assert.equal(ui.calls.length, before, "gap itself does not fetch REST/history");
+  await ui.advance(3999);
+  assert.equal(ui.sockets.length, 1);
+  await ui.advance(1);
+  assert.equal(ui.sockets.length, 2);
+  const replacement = ui.sockets.at(-1);
+  replacement.readyState = 1; replacement.onopen();
+  ui.deliver(replacement, { type: "presence.snapshot", revision: 4, online_user_ids: [A] });
+  assert.equal(ui.run(`presenceForUser("${B}")`), "offline");
+  ui.run("stopWebSocket()");
+});
+
+test("logout and account replacement ignore old socket callbacks and clear presence", async () => {
+  const ui = presenceSocketFixture();
+  const old = await ui.openSocket();
+  ui.deliver(old, { type: "presence.snapshot", revision: 5, online_user_ids: [A, B] });
+  ui.run(`clearSession(); state.sessionID = "bob-session"; state.currentUserID = "${B}";`);
+  assert.equal(ui.run("state.presenceReady"), false);
+  assert.equal(ui.run("state.onlineUserIDs.size"), 0);
+  const current = await ui.openSocket();
+  ui.deliver(current, { type: "presence.snapshot", revision: 2, online_user_ids: [B] });
+  const timer = ui.run("state.socketHealthTimer");
+  old.onopen(); old.onclose();
+  ui.deliver(old, { type: "presence.changed", revision: 3, user_id: A, online: true });
+  assert.equal(ui.run("state.socket"), current);
+  assert.equal(ui.run("state.socketHealthTimer"), timer);
+  assert.equal(ui.run("state.presenceRevision"), 2);
+  assert.equal(ui.run(`presenceForUser("${A}")`), "offline");
+  // Session identity is an additional guard, even if a caller changes credentials
+  // before normal session cleanup increments the socket generation.
+  ui.run('state.sessionID = "another-session"; state.sessionVersion += 1;');
+  ui.deliver(current, { type: "presence.changed", revision: 3, user_id: A, online: true });
+  current.onclose();
+  assert.equal(ui.run("state.presenceRevision"), 2);
+  assert.equal(ui.run("state.reconnectTimer"), null);
+  ui.run("clearSession()");
+});
+
+test("an old session's pending socket ticket cannot replace a new account's socket or presence", async () => {
+  const oldTicket = deferred(), newTicket = deferred();
+  const ui = frontendFixture((call) => {
+    assert.equal(call.url, "/auth/ws-ticket");
+    return ui.calls.length === 1 ? oldTicket.promise : newTicket.promise;
+  });
+  ui.run('state.currentCache = null; state.threadID = "";');
+  const oldConnect = ui.run("connectWebSocket()");
+  ui.run(`clearSession(); state.sessionID = "bob-session"; state.currentUserID = "${B}";`);
+  const newConnect = ui.run("connectWebSocket()");
+  newTicket.resolve(apiResponse({ ticket: "new-ticket", ws_url: "wss://chat.test/ws" }));
+  await newConnect;
+  const socket = ui.sockets[0];
+  socket.readyState = 1; socket.onopen();
+  socket.onmessage({ data: JSON.stringify({ type: "presence.snapshot", revision: 2, online_user_ids: [B] }) });
+  oldTicket.resolve(apiResponse({ ticket: "obsolete-ticket", ws_url: "wss://chat.test/ws" }));
+  await oldConnect;
+  assert.equal(ui.sockets.length, 1);
+  assert.equal(ui.run("state.socket"), socket);
+  assert.equal(ui.run("state.socketConnecting"), false);
+  assert.equal(ui.run("state.presenceRevision"), 2);
+  assert.equal(ui.run(`presenceForUser("${B}")`), "online");
+  assert.equal(ui.run(`presenceForUser("${A}")`), "offline");
+  ui.run("stopWebSocket()");
+});
+
+test("hidden and idle tabs retain presence; visible resume keeps the existing heartbeat grace", async () => {
+  const ui = presenceSocketFixture();
+  const socket = await ui.openSocket();
+  ui.deliver(socket, { type: "presence.snapshot", revision: 1, online_user_ids: [A, B] });
+  ui.run('document.visibilityState = "hidden";');
+  ui.documentEvents.visibilitychange();
+  assert.equal(ui.run("state.socketHealthTimer"), null);
+  await ui.advance(60000);
+  assert.equal(socket.readyState, 1);
+  assert.equal(ui.run(`presenceForUser("${B}")`), "online");
+  ui.deliver(socket, { type: "heartbeat" });
+  assert.equal(ui.run("state.socketHealthTimer"), null);
+  ui.run('document.visibilityState = "visible"; state.socketLastActivityAt = Date.now() - 20000;');
+  ui.documentEvents.visibilitychange();
+  await ui.advance(4999);
+  assert.equal(socket.readyState, 1);
+  assert.equal(ui.run(`presenceForUser("${B}")`), "online");
+  ui.deliver(socket, { type: "heartbeat" });
+  await ui.advance(5000);
+  assert.equal(socket.readyState, 1, "queued heartbeat must cancel the stale resume deadline");
+  ui.windowEvents.online();
+  assert.equal(ui.run(`presenceForUser("${B}")`), "online");
+  await ui.advance(15000);
+  assert.equal(socket.readyState, 3, "visible heartbeat timeout must still restart the socket");
+  assert.equal(ui.run(`presenceForUser("${B}")`), "unknown");
+  ui.run("stopWebSocket()");
+});
+
+const keyFixture = Buffer.alloc(32, 7).toString("base64");
+const fileFixture = (overrides = {}) => ({ version: 1, algorithm: "AES-256-GCM", key: keyFixture,
+  iv: Buffer.alloc(12, 3).toString("base64"), name: "report.pdf", mimeType: "application/pdf", sizeBytes: 5,
+  attachmentId: "66666666-6666-4666-8666-666666666666", ...overrides });
+const M1 = "77777777-7777-4777-8777-777777777771", M2 = "77777777-7777-4777-8777-777777777772";
+const textOf = (node) => [node.textContent, ...node.querySelectorAll("*").map((child) => child.textContent)].join(" ");
+const incoming = (overrides = {}) => ({ type: "message.created", message_id: M1, thread_id: T, sender_id: B, recipient_id: A,
+  seq: 1, kind: "text", content_format: "plaintext", content: "xin chào", created_at: "2026-10-11T00:00:00Z", ...overrides });
+
+test("[message format] replies and attachments round-trip and malformed payloads stay plain text", () => {
+  const ui = frontendFixture(() => apiResponse({}));
+  const parse = (value) => { ui.context.value = value; return ui.run("JSON.stringify(parseMessage(value))"); };
+  const encode = (input) => { ui.context.input = input; return ui.run("encodeMessage(input).content"); };
+  assert.equal(encode({ text: " xin chào " }), " xin chào ", "a plain message is sent as typed");
+  assert.deepEqual(JSON.parse(parse(encode({ text: "đồng ý", replyTo: M1 }))), { type: "text", text: "đồng ý", attachments: [], replyTo: M1 });
+  const file = JSON.parse(parse(encode({ text: "", descriptor: fileFixture(), replyTo: M1 })));
+  assert.equal(file.type, "attachment"); assert.equal(file.replyTo, M1); assert.equal(file.attachments[0].name, "report.pdf");
+  const voice = { type: "voice", descriptor: fileFixture({ mimeType: "audio/webm" }), durationMs: 120000 };
+  assert.equal(JSON.parse(parse(encode(voice))).durationMs, 120000);
+  for (const invalid of ["xin chào", "{", "{}", '{"version":1,"type":"text","text":"no reply"}',
+    JSON.stringify({ version: 1, type: "text", text: "x", replyTo: "not-an-id" }),
+    JSON.stringify({ version: 1, type: "text", text: "x", replyTo: M1, attachments: [fileFixture()] }),
+    JSON.stringify({ version: 1, type: "attachment", text: "x", attachments: [] }),
+    encode({ ...voice, durationMs: 120001 }), encode({ descriptor: fileFixture({ key: "short" }) })]) {
+    assert.equal(parse(invalid), "null", invalid);
+  }
+  const summary = (value) => { ui.context.value = value; return ui.run("messageSummary(value)"); };
+  assert.equal(summary(encode({ descriptor: fileFixture() })), "Tệp: report.pdf");
+  assert.equal(summary(encode({ text: "chú thích", descriptor: fileFixture({ mimeType: "image/png" }) })), "Ảnh · chú thích");
+  assert.equal(summary(encode({ ...voice, durationMs: 65000 })), "Tin nhắn thoại · 01:05");
+});
+
+test("[reply] quotes the original by ID, survives a recall and is cleared after sending", async () => {
+  const ui = frontendFixture((call) => apiResponse(sentMessage(call, 2)));
+  ui.socketEvent(incoming());
+  ui.run(`startReply("${M1}")`);
+  assert.equal(ui.nodes.get("reply-draft").hidden, false);
+  assert.equal(ui.nodes.get("reply-draft-sender").textContent, "Đang trả lời: bob");
+  assert.equal(ui.nodes.get("reply-draft-text").textContent, "xin chào");
+  ui.nodes.get("content").value = "chào bạn";
+  await ui.submit();
+  const body = ui.calls[0].body;
+  assert.deepEqual(JSON.parse(body.content), { version: 1, type: "text", text: "chào bạn", replyTo: M1 });
+  assert.equal(body.content.includes("xin chào"), false, "a reply must not copy the original text");
+  assert.equal(ui.nodes.get("reply-draft").hidden, true);
+  assert.equal(ui.run("state.currentCache.replyTo"), "");
+  const shown = () => textOf(ui.nodes.get("history").children.at(-1));
+  assert.match(shown(), /bob.*xin chào.*chào bạn/s);
+  ui.socketEvent({ type: "message.recalled", message_id: M1, thread_id: T, recipient_id: A, recalled_at: "2026-10-11T00:01:00Z", change_seq: 1 });
+  assert.doesNotMatch(shown(), /xin chào/);
+  assert.match(shown(), /Tin nhắn đã được thu hồi/);
+  assert.match(textOf(ui.nodes.get("direct-thread-list")), /chào bạn/, "the conversation list shows text, not JSON");
+  assert.doesNotMatch(textOf(ui.nodes.get("direct-thread-list")), /version/);
+});
+
+test("[group file] uploads once, sends the attachment ID and retries the exact message", async () => {
+  let sends = 0;
+  const uploads = [];
+  const ui = frontendFixture((call) => {
+    if (call.url.endsWith("/attachments")) { uploads.push(call); return apiResponse({ attachmentId: fileFixture().attachmentId }, 201); }
+    sends += 1;
+    return sends <= 2 ? apiResponse({ error: "unavailable" }, 503) : apiResponse(sentMessage(call));
+  });
+  ui.context.Blob = Blob; ui.context.FormData = FormData; ui.context.Uint8Array = Uint8Array;
+  ui.context.file = new File(["hello"], "report.pdf", { type: "application/pdf" });
+  ui.run("showSelectedAttachment(file); updateSendButton()");
+  assert.equal(ui.nodes.get("attachment-draft").hidden, false);
+  assert.equal(ui.nodes.get("send-button").hidden, false);
+  await ui.submit();
+  assert.equal(ui.run("state.currentCache.pendingSend.inFlight"), false);
+  assert.equal(ui.nodes.get("send-button").textContent, "Gửi lại");
+  assert.equal(ui.nodes.get("remove-attachment").disabled, true, "an unconfirmed message must keep its file");
+  await ui.submit();
+  const sent = ui.calls.filter((call) => call.url.endsWith("/messages"));
+  assert.equal(uploads.length, 1);
+  assert.equal(new Set(sent.map((call) => call.raw)).size, 1, "every retry must repeat the same message");
+  assert.deepEqual(sent[0].body.attachment_ids, [fileFixture().attachmentId]);
+  assert.equal(JSON.parse(sent[0].body.content).attachments[0].name, "report.pdf");
+  assert.equal(ui.run("state.currentCache.pendingSend"), null);
+  assert.equal(ui.run("selectedAttachmentFile"), null);
+  assert.equal(ui.nodes.get("attachment-draft").hidden, true);
+});
+
+test("[group file] a failed upload leaves nothing pending and keeps the file", async () => {
+  const ui = frontendFixture((call) => {
+    assert.equal(call.url.endsWith("/attachments"), true, "no message may be sent without its file");
+    return apiResponse({ error: "forbidden" }, 403);
+  });
+  ui.context.Blob = Blob; ui.context.FormData = FormData;
+  ui.context.file = new File(["hello"], "report.pdf", { type: "application/pdf" });
+  ui.run("showSelectedAttachment(file); loadThreads = async () => {};");
+  await ui.submit();
+  assert.equal(ui.run("state.currentCache.pendingSend"), null);
+  assert.equal(ui.run("selectedAttachmentFile"), ui.context.file);
+  assert.equal(ui.nodes.get("error").textContent, "Bạn không có quyền thực hiện thao tác này.");
+});
+
+test("[draft] text, file and reply stay with their conversation", async () => {
+  const ui = frontendFixture(() => apiResponse({ messages: [], next_cursor: null }));
+  ui.context.otherThread = { ...ui.context.fixtureThread, id: OFFLINE, name: "Other" };
+  ui.run("reconcileThreadSummary(otherThread).messagesLoaded = true;");
+  ui.socketEvent(incoming());
+  ui.context.file = new File(["hello"], "report.pdf", { type: "application/pdf" });
+  ui.nodes.get("content").value = "còn dở";
+  ui.run(`showSelectedAttachment(file); startReply("${M1}");`);
+  await ui.run(`openThread("${OFFLINE}")`);
+  assert.equal(ui.nodes.get("content").value, "");
+  assert.equal(ui.nodes.get("attachment-draft").hidden, true);
+  assert.equal(ui.nodes.get("reply-draft").hidden, true);
+  await ui.run(`openThread("${T}")`);
+  assert.equal(ui.nodes.get("content").value, "còn dở");
+  assert.equal(ui.run("selectedAttachmentFile"), ui.context.file);
+  assert.equal(ui.nodes.get("reply-draft").hidden, false);
+});
+
+test("[typing] is throttled when sent and disappears by time or by the message itself", async () => {
+  const ui = frontendFixture(() => { throw new Error("typing must not load data"); });
+  const input = (value) => { ui.nodes.get("content").value = value; ui.nodes.get("content").events.input(); };
+  input("x"); input("xi"); input("xin");
+  assert.deepEqual(ui.typing, [`/threads/${T}/typing`]);
+  ui.run("state.currentCache.typingSentAt = 0");
+  input("");
+  assert.equal(ui.typing.length, 1, "clearing the box is not typing");
+  const status = ui.nodes.get("thread-status"), idle = status.textContent;
+  const event = { type: "typing", thread_id: T, sender_id: B, recipient_id: A };
+  for (const ignored of [{ ...event, sender_id: A }, { ...event, recipient_id: B }, { ...event, thread_id: OFFLINE }, { ...event, sender_id: "x" }]) ui.socketEvent(ignored);
+  assert.equal(status.textContent, idle);
+  ui.socketEvent(event);
+  assert.equal(status.textContent, "bob đang nhập…");
+  await ui.advance(3000);
+  ui.socketEvent(event);
+  await ui.advance(3000);
+  assert.equal(status.textContent, "bob đang nhập…", "a new hint extends the time");
+  await ui.advance(2000);
+  assert.equal(status.textContent, idle);
+  ui.socketEvent(event);
+  ui.socketEvent(incoming());
+  assert.equal(status.textContent, idle);
+});
+
+test("[rename] only an admin can rename, and refreshes keep a name being typed", async () => {
+  const ui = frontendFixture((call) => {
+    if (call.method === "PATCH") return apiResponse({ id: M1, thread_id: T, sender_id: A, seq: 1, kind: "system",
+      content_format: "plaintext", content: "alice đã đổi tên nhóm thành Nhóm mới", created_at: "2026-10-11T00:00:00Z" });
+    if (call.url === "/threads") return apiResponse([{ ...ui.context.fixtureThread, name: "Nhóm mới", last_seq: 1 }]);
+    return apiResponse([]);
+  });
+  const form = ui.nodes.get("rename-group-form"), name = ui.nodes.get("rename-group-name");
+  ui.nodes.get("members-panel").hidden = false;
+  ui.run("renderMembers(state.currentCache)");
+  assert.equal(form.hidden, false);
+  assert.equal(name.value, "Fixture group");
+  name.value = "Nhóm m";
+  ui.run("renderMembers(state.currentCache)");
+  assert.equal(name.value, "Nhóm m");
+  name.value = " Nhóm mới ";
+  form.events.submit({ preventDefault() {} });
+  while (ui.run("Boolean(state.currentCache.memberMutation || state.threadListRequest)")) await new Promise(setImmediate);
+  assert.deepEqual([ui.calls[0].method, ui.calls[0].url, ui.calls[0].body], ["PATCH", `/threads/${T}/group`, { name: "Nhóm mới" }]);
+  assert.equal(ui.nodes.get("peer-name").textContent, "Nhóm mới");
+  ui.run('state.currentCache.summary.role = "member"; renderMembers(state.currentCache)');
+  assert.equal(form.hidden, true);
+});
+
+test("[session] logout waits for the server and follows other tabs without touching their login", async () => {
+  let status = 503;
+  const ui = frontendFixture((call) => {
+    assert.equal(call.url, "/auth/logout");
+    return status ? apiResponse({ error: "logout was not confirmed" }, status) : apiResponse(null, 204);
+  });
+  const stored = (id) => JSON.stringify({ id, userID: A, username: "alice", vaultKey: keyFixture });
+  ui.cache.set("mini-hermes.session", stored("fixture-session"));
+  await ui.nodes.get("logout-button").events.click();
+  assert.equal(ui.run("state.sessionID"), "fixture-session", "an unconfirmed logout must not look like one");
+  assert.match(ui.nodes.get("error").textContent, /Chưa đăng xuất được/);
+  ui.redirects.length = 0;
+  ui.windowEvents.storage({ key: "something-else" });
+  ui.windowEvents.storage({ key: "mini-hermes.session" });
+  assert.equal(ui.redirects.length, 0);
+  ui.cache.set("mini-hermes.session", stored("another-tab"));
+  ui.windowEvents.storage({ key: "mini-hermes.session" });
+  assert.equal(ui.run("state.sessionID"), "");
+  assert.deepEqual(ui.redirects, ["/app"]);
+  assert.equal(ui.cache.get("mini-hermes.session"), stored("another-tab"));
+
+  const last = frontendFixture(() => apiResponse(null, 204));
+  last.windowEvents.storage({ key: null });
+  assert.equal(last.redirects.at(-1), "/login");
+});
+
+test("[session] an unreachable server keeps the saved login and is tried again", async () => {
+  let online = false;
+  const urls = [];
+  const cache = new Map([["mini-hermes.session", JSON.stringify({ id: "saved", userID: A, username: "alice", vaultKey: keyFixture })]]);
+  const ui = browserFixture(async (url) => {
+    urls.push(url);
+    return online ? apiResponse({ error: "unauthorized" }, 401) : apiResponse({ error: "internal server error" }, 500);
+  }, cache);
+  while (ui.run("state.authBusy")) await new Promise(setImmediate);
+  assert.equal(cache.has("mini-hermes.session"), true);
+  assert.equal(ui.redirects.length, 0);
+  assert.match(ui.nodes.get("notice").textContent, /Đang thử lại/);
+  online = true;
+  await ui.advance(5000);
+  while (ui.run("state.authBusy")) await new Promise(setImmediate);
+  assert.equal(urls.length, 2);
+  assert.equal(cache.has("mini-hermes.session"), false, "an expired login is removed");
+  assert.equal(ui.redirects.at(-1), "/login");
+});
+
+test("[notification] only for unseen messages of others, once, and without their text", async () => {
+  const ui = frontendFixture(() => apiResponse([]));
+  const shown = [];
+  let focused = false;
+  ui.context.Notification = class { static permission = "granted";
+    constructor(title, options) { shown.push({ title, ...options }); } close() {} };
+  ui.run("document").hasFocus = () => focused;
+  ui.socketEvent(incoming());
+  await ui.advance(1000);
+  assert.equal(shown.length, 0, "notifications are off until the user turns them on");
+  await ui.nodes.get("notification-toggle").events.click();
+  assert.equal(ui.cache.get("mini-hermes.notifications"), "on");
+  ui.socketEvent(incoming({ message_id: M2, seq: 2, content: "nội dung riêng tư" }));
+  ui.socketEvent(incoming({ message_id: M2, seq: 2, content: "nội dung riêng tư" }));
+  await ui.advance(1000);
+  assert.deepEqual(shown.map(({ title, body, tag }) => [title, body, tag]), [["Fixture group", "bob đã gửi một tin nhắn.", M2]]);
+  ui.socketEvent(incoming({ message_id: OFFLINE, seq: 3, sender_id: A }));
+  focused = true;
+  ui.socketEvent(incoming({ message_id: B, seq: 4 }));
+  await ui.advance(1000);
+  assert.equal(shown.length, 1);
+  assert.equal(ui.cache.get("mini-hermes.notification-seen"), B, "a focused tab silences the others");
+});
+
+test("[group call] an offer that arrives before its sender is announced is still answered", async () => {
+  const room = "88888888-8888-4888-8888-888888888888", own = "ffffffff-ffff-4fff-8fff-ffffffffffff", newcomer = M1;
+  const element = () => new Proxy({ classList: { toggle() {} }, append() {}, setAttribute() {}, replaceChildren() {},
+    querySelector: () => null, play: async () => {} }, { get: (target, key) => target[key] });
+  const elements = new Map(), sent = [], listeners = {};
+  const node = (id) => { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); };
+  const person = (session_id, name) => ({ session_id, name, status: "ready" });
+  const snapshot = (version, participants) => ({ id: room, thread_id: T, status: "open", media_type: "audio", created_by: A, version, participants });
+  const stream = { getTracks: () => [], getVideoTracks: () => [], getAudioTracks: () => [] };
+  class Peer {
+    async setRemoteDescription(value) { this.remoteDescription = value; }
+    async setLocalDescription(value) { this.localDescription = { toJSON: () => value }; }
+    async createAnswer() { return { type: "answer" }; }
+    async addIceCandidate() {}
+    addTrack() {} close() {}
+  }
+  const tile = Object.assign(element(), { dataset: {}, querySelector: element });
+  const window = { addEventListener: (type, listener) => { listeners[type] = listener; }, MiniHermesCallAPI: {
+    groupActive: async () => snapshot(1, []), groupCreate: async () => snapshot(1, []),
+    groupJoin: async () => ({ ...snapshot(2, [person(own, "alice")]), self_session_id: own }),
+    groupReady: async () => snapshot(3, [person(own, "alice")]),
+    groupGet: async () => snapshot(5, [person(own, "alice"), person(newcomer, "bob")]),
+    groupSignal: async (...args) => { sent.push(args); },
+  } };
+  const context = vm.createContext({ window, console, setTimeout, MediaStream: class { getVideoTracks() { return []; } }, RTCPeerConnection: Peer,
+    CSS: { escape: (value) => value }, navigator: { mediaDevices: { getUserMedia: async () => stream } }, alert: (text) => { throw new Error(text); },
+    document: { getElementById: node, createElement: (tag) => tag === "article" ? tile : element() } });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "group-call-manager.js"), "utf8"), context);
+  listeners.DOMContentLoaded();
+  await window.MiniHermesGroupCalls.start({ id: T, kind: "group", name: "Nhóm" }, "audio", A);
+  window.MiniHermesGroupCalls.handleEvent({ type: "group-call.offer", call_id: room, from_session_id: newcomer, target_session_id: own, payload: { type: "offer" } });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(sent.map(([, type, source, target]) => [type, source, target]), [["group-call.answer", own, newcomer]]);
 });
 
 test("real HTTP/Redis/WebSocket round trip and password-only history recovery", {

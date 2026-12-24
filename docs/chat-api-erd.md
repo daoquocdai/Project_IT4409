@@ -102,6 +102,8 @@ UUID message do client sinh để retry; system message dùng UUID mặc định
 
 Membership là khoảng `joined_seq..left_seq`, gồm cả system message thêm/rời; `left_seq=NULL` nghĩa là còn tham gia. Tham gia lại tạo dòng mới, giữ khoảng cũ để giới hạn lịch sử và khởi tạo marker riêng. Nội dung vault/backup và mật mã nằm tại [luồng E2EE](project-flows.md#e2ee-phiên-cố-định-và-khôi-phục).
 
+`revoked_sessions(id uuid PK, expires_at timestamptz)` ghi ID (`jti`) của token đã đăng xuất. Bảng không liên kết với bảng khác; dòng chỉ còn cần tới `expires_at`, vì sau đó token tự hết hạn.
+
 ## Ràng buộc PostgreSQL
 
 - User/thread/message có `external_id UNIQUE`; `users.username` duy nhất, dài tối đa 50 ký tự. Credential hash và message content không rỗng. KDF/bundle/vault/metadata/backup phải là JSON object; `metadata` mặc định `{}` và vẫn là cột schema dù các đường ghi hiện tại không thêm metadata nghiệp vụ.
@@ -114,7 +116,7 @@ Membership là khoảng `joined_seq..left_seq`, gồm cả system message thêm/
 
 ## Kiểm tra trong runtime
 
-Database không tự bảo đảm direct có đúng hai thành viên, format đúng theo loại thread, epoch thuộc direct hoặc người claim/backup thuộc hai bên. Service/repository kiểm tra những điều này. Giới hạn nhóm 100 thành viên, tên nhóm 1–100 ký tự, tin nhóm 1–1000 ký tự, quyền admin, chuyển admin và public bundle hợp lệ cũng nằm ở runtime.
+Database không tự bảo đảm direct có đúng hai thành viên, format đúng theo loại thread, epoch thuộc direct hoặc người claim/backup thuộc hai bên. Service/repository kiểm tra những điều này. Giới hạn nhóm 100 thành viên, tên nhóm 1–100 ký tự, tin nhóm 1–4000 ký tự (giao diện giới hạn 1000 ký tự chữ, phần còn lại dành cho thông tin tệp và trả lời), quyền admin, chuyển admin và public bundle hợp lệ cũng nằm ở runtime.
 
 `CreateOrGetDirect` khóa hai user theo ID tăng dần rồi tra participants, chống trùng cặp trong đường ghi này. Gửi tin và thay đổi membership khóa thread, tăng sequence và commit cùng transaction. `MarkRead` dùng `GREATEST` và kiểm tra `joined_seq-1 <= N <= threads.last_seq`; tính monotonic và trần `threads.last_seq` không phải CHECK độc lập trong database.
 

@@ -41,7 +41,7 @@ function displayAvatar(node, person) {
   if (!version) { node.style.backgroundImage = ""; return; }
   if (!avatarImages.has(version)) {
     const request = fetch("/avatars/"+encodeURIComponent(version), {
-      headers:{Authorization:"Bearer "+state.token}, signal:state.sessionAbort.signal
+      headers:sessionHeaders(), signal:state.sessionAbort.signal
     }).then(async response => response.ok ? URL.createObjectURL(await response.blob()) : null)
       .catch(() => null);
     avatarImages.set(version,request);
@@ -137,6 +137,7 @@ function renderContacts() {
     const label = document.createElement("span");
     label.className = "contact-name";
     label.textContent = p.username;
+    if (contactView === "friends") label.append(createPresenceLabel(p.id));
     const description = {friends:"Bạn bè", incoming:"Lời mời kết bạn", outgoing:"Đã gửi lời mời", blocked:"Đã chặn"}[p.contact];
     if (description) {
       const detail = document.createElement("small");
@@ -188,11 +189,13 @@ document.querySelector("#delete-account").addEventListener("click",async () => {
   if (!window.confirm("Xóa tài khoản của bạn? Đăng nhập lại trong 30 ngày để hủy. Sau thời hạn này tài khoản sẽ bị xóa vĩnh viễn.")) return;
   try {
     await apiRequest("/account",{method:"DELETE"});
+    // The account is already unusable; this only removes the login cookie.
+    await apiRequest("/auth/logout",{method:"POST"}).catch(() => {});
     clearSession();
     location.replace("/login");
   } catch(error) { window.alert(error.message); }
 });
 
 setInterval(() => {
-  if (state.token && !document.hidden) refreshContacts().catch(showError);
+  if (state.sessionID && !document.hidden) refreshContacts().catch(showError);
 }, 8000);

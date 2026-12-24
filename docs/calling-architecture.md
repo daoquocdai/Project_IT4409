@@ -61,7 +61,7 @@ Không dùng thư viện WebRTC phía thứ ba; media sử dụng API chuẩn c�
 | `internal/module/call/group_http.go` | API nhóm và device binding. |
 | `internal/gateway/consumer.go` | Decode call events từ Redis. |
 | `internal/gateway/hub.go` | Dispatch tới connection của recipient. |
-| `web/call-api.js` | REST client có JWT và `X-Device-ID`. |
+| `web/call-api.js` | REST client dùng cookie phiên, có `X-Session-User` và `X-Device-ID`. |
 | `web/call-manager.js` | Peer 1–1 và UI cuộc gọi. |
 | `web/group-call-manager.js` | Mesh peers, snapshot/version và grid. |
 | `db/migrations/20261021100000_create_calls.sql` | Schema 1–1. |
@@ -273,13 +273,13 @@ API gắn `from_session_id`, `target_session_id` và recipient rồi ghi Redis. 
 
 ## 6. ICE, STUN và TURN
 
-ICE có ba loại candidate: host, server-reflexive qua STUN và relay qua TURN. Cấu hình hiện tại chỉ trả:
+ICE có ba loại candidate: host, server-reflexive qua STUN và relay qua TURN. Khi chưa cấu hình TURN, API chỉ trả:
 
 ```json
 {"iceServers":[{"urls":["stun:stun.l.google.com:19302"]}]}
 ```
 
-STUN không vượt được mọi NAT/firewall. Production cần TURN, ưu tiên credential ngắn hạn:
+STUN không vượt được mọi NAT/firewall. Production cần TURN: đặt `MINI_HERMES_TURN_URLS` và `MINI_HERMES_TURN_SECRET` (trùng `static-auth-secret` của coturn). Mỗi người nhận credential riêng, hết hạn sau 12 giờ:
 
 ```json
 {
@@ -382,8 +382,8 @@ API nhóm liên quan session yêu cầu `X-Device-ID: <UUID của tab>`.
 - Chưa có SFU, screen sharing, recording hoặc nâng audio thành video giữa phiên.
 - Chưa dùng perfect negotiation cho renegotiation và ICE restart nâng cao.
 - Trạng thái mic/camera remote chưa được đồng bộ thành event riêng.
-- Compose mặc định chưa có TURN.
-- Một tài khoản chỉ có một device session hoạt động trong phòng.
+- Compose nhận cấu hình TURN qua biến môi trường nhưng không chạy sẵn TURN server.
+- Một tài khoản chỉ có một device session hoạt động trong phòng. Đóng trình duyệt mà không bấm **Rời cuộc gọi** để lại session đó tới khi người tạo kết thúc phòng; tài khoản không gọi được từ thiết bị khác trong lúc này.
 - Scale nhiều Gateway cần định tuyến session/device xuyên instance.
 
-Thứ tự mở rộng đề xuất: coturn → credential TURN ngắn hạn → heartbeat session → perfect negotiation/ICE restart → metrics `getStats()` → SFU cho phòng lớn.
+Thứ tự mở rộng đề xuất: chạy coturn → heartbeat session → perfect negotiation/ICE restart → metrics `getStats()` → SFU cho phòng lớn.

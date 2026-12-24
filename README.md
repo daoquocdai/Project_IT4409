@@ -1,6 +1,6 @@
 # Mini Hermes
 
-Mini Hermes là ứng dụng nhắn tin thời gian thực gồm chat cá nhân, chat nhóm, gửi tệp, thu hồi tin nhắn và gọi thoại/video 1–1 hoặc theo nhóm. Backend viết bằng Go; PostgreSQL lưu dữ liệu nghiệp vụ; Redis Streams vận chuyển sự kiện tới WebSocket Gateway; giao diện dùng HTML, CSS và JavaScript thuần. Chat cá nhân và tệp đính kèm sử dụng mã hóa đầu cuối tại trình duyệt qua Go WebAssembly.
+Mini Hermes là ứng dụng nhắn tin thời gian thực gồm chat cá nhân, chat nhóm, gửi tệp/ảnh/tin nhắn thoại, trả lời và thu hồi tin nhắn, trạng thái trực tuyến, “đang nhập” và gọi thoại/video 1–1 hoặc theo nhóm. Backend viết bằng Go; PostgreSQL lưu dữ liệu nghiệp vụ; Redis Streams vận chuyển sự kiện tới WebSocket Gateway; giao diện dùng HTML, CSS và JavaScript thuần. Chat cá nhân và tệp đính kèm sử dụng mã hóa đầu cuối tại trình duyệt qua Go WebAssembly.
 
 ## Kiến trúc hệ thống
 
@@ -12,7 +12,7 @@ flowchart LR
     DB[("PostgreSQL 16<br/>nghiệp vụ + outbox")]
     R[("Redis 7<br/>Streams + ticket + cache")]
     FS[("attachment_data<br/>ciphertext tệp")]
-    B -->|"JWT + REST"| API
+    B -->|"cookie phiên + REST"| API
     B <-->|"vé một lần + WebSocket"| GW
     API --> DB
     API --> FS
@@ -61,9 +61,13 @@ sequenceDiagram
 
 - Mật khẩu gốc không gửi tới backend. Browser dùng Argon2id và HKDF để tạo credential cùng khóa mở vault.
 - Server lưu hash credential; JWT xác định actor bằng claim `sub`, không tin `sender_id` trong body.
+- Trình duyệt giữ đăng nhập bằng cookie `mini_hermes_session` (`HttpOnly`, `SameSite=Strict`, thêm `Secure` khi dùng HTTPS), mặc định 7 ngày theo `auth.jwt_ttl`. JavaScript không đọc được token. API từ chối request ghi đến từ origin khác.
+- Khóa mở vault E2EE nằm trong `localStorage`, không nằm trong cookie, vì cookie được gửi tới server ở mọi request. Mỗi profile trình duyệt giữ một tài khoản; đăng xuất ở một tab áp dụng cho mọi tab.
+- Đăng xuất thu hồi token ở server (`revoked_sessions`) và đóng WebSocket của phiên đó trong vài giây.
+- Đăng nhập sai bị giới hạn 10 lần/15 phút cho mỗi cặp IP + tên đăng nhập và 100 lần/15 phút cho mỗi IP; vượt mức trả `429` kèm `Retry-After`.
 - WebSocket dùng vé một lần, mặc định hết hạn sau 30 giây và được tiêu thụ nguyên tử trong Redis.
 - Chat cá nhân dùng X3DH và AES-256-GCM. Private key nằm trong vault mã hóa; khóa phiên có backup mã hóa.
-- Tệp direct được mã hóa tại browser; server và volume chỉ nhận ciphertext.
+- Tệp được mã hóa tại browser; volume chỉ chứa ciphertext. Ở chat cá nhân, khóa tệp nằm trong tin nhắn E2EE. Ở nhóm, khóa tệp nằm trong tin nhắn plaintext nên tệp nhóm **không** được mã hóa đầu cuối.
 - Download luôn kiểm tra membership, thu hồi, hạn dùng và trạng thái xóa.
 - Signaling cuộc gọi đi qua API có JWT; backend kiểm tra người gọi, phòng và session nguồn/đích.
 - Production phải thay secret mặc định, dùng HTTPS/WSS và cấu hình TURN.
@@ -73,6 +77,7 @@ sequenceDiagram
 | Nhóm | Bảng/chỗ lưu | Nội dung |
 | --- | --- | --- |
 | Tài khoản | `users`, `prekeys` | Username, credential hash, KDF, public bundle, vault mã hóa và prekey. |
+| Phiên đã đăng xuất | `revoked_sessions` | ID token bị thu hồi, giữ tới khi token hết hạn. |
 | Hội thoại | `threads`, `participants` | Direct/group, role, khoảng membership, read marker và sequence. |
 | Tin nhắn | `messages`, `message_change_events` | Text/system, envelope E2EE, metadata, recall và cursor thay đổi. |
 | Tệp | `attachments` + volume `attachment_data` | Metadata/quyền trong DB; ciphertext vật lý trong volume. |
@@ -96,7 +101,7 @@ Project_IT4409/
 │   ├── database/sqlc/             # mã truy vấn được sinh
 │   ├── e2ee/                      # X3DH, AES-GCM, vault, epoch
 │   ├── gateway/                   # Redis consumer và WebSocket hub
-│   ├── middleware/                # Bearer JWT
+│   ├── middleware/                # xác thực bằng cookie hoặc Bearer JWT
 │   ├── module/
 │   │   ├── attachment/            # upload/download/cleanup
 │   │   ├── call/                  # gọi 1–1 và nhóm
@@ -105,6 +110,7 @@ Project_IT4409/
 │   │   ├── thread/                # direct/group/membership/read
 │   │   └── user/                  # đăng ký/đăng nhập
 │   ├── route/                     # Gin router và integration test
+│   ├── session/                   # cookie phiên, thu hồi và giới hạn đăng nhập
 │   ├── token/                     # JWT HS256
 │   └── wsticket/                  # vé WebSocket một lần
 ├── web/                           # UI, realtime, E2EE và WebRTC
@@ -145,12 +151,19 @@ docker compose up -d --build
 - Trong menu tài khoản, chọn **Đổi ảnh đại diện** để tải ảnh JPEG hoặc PNG, tối đa 2 MB và 4096 × 4096 pixel.
 - Chọn **Xóa tài khoản** để bắt đầu thời hạn 30 ngày. Đăng nhập đúng trong thời hạn này sẽ kích hoạt lại tài khoản. Khi hết hạn, hệ thống từ chối đăng nhập và dọn thông tin xác thực, ảnh cùng khóa riêng đã sao lưu. Định danh nội bộ được giữ để hiển thị các cuộc trò chuyện cũ.
 
+### Nhắn tin
+
+- Bấm **…** cạnh một tin để **Trả lời** hoặc **Thu hồi**. Bấm vào phần trích dẫn để tới tin gốc. Tin trả lời chỉ lưu ID của tin gốc, nên khi tin gốc bị thu hồi thì phần trích dẫn cũng mất nội dung.
+- Ảnh, tệp và tin nhắn thoại gửi được ở cả chat cá nhân và nhóm, tối đa 20 MiB. Ảnh từ 10 MiB trở xuống tự hiện trong khung chat; bấm vào để xem lớn hoặc tải về.
+- Dòng “đang nhập…” không được lưu lại và tự mất sau 5 giây.
+- Trong menu tài khoản, chọn **Bật thông báo tin nhắn** để trình duyệt báo tin mới khi bạn không xem trang. Thông báo chỉ có tên người gửi hoặc tên nhóm, không có nội dung tin.
+
 ### Quản lý nhóm
 
 Trong **Danh bạ → Đã gửi**, chọn **Thu hồi lời mời** để hủy yêu cầu kết bạn còn chờ.
 Khi tạo nhóm hoặc thêm thành viên, danh sách tìm kiếm chỉ hiện bạn bè và những người đã chấp nhận cuộc trò chuyện riêng với người mời.
 
-Trong nhóm, mở **… → Thành viên**. Quản trị viên có thể mở menu cạnh tên một thành viên để chuyển quyền quản trị. Người chuyển quyền trở thành thành viên thường. **Giải tán nhóm** kết thúc tư cách thành viên của tất cả mọi người và đóng cuộc gọi nhóm đang mở.
+Trong nhóm, mở **… → Thành viên**. Quản trị viên có thể đổi tên nhóm. Quản trị viên có thể mở menu cạnh tên một thành viên để chuyển quyền quản trị. Người chuyển quyền trở thành thành viên thường. **Giải tán nhóm** kết thúc tư cách thành viên của tất cả mọi người và đóng cuộc gọi nhóm đang mở.
 
 ### Tài khoản mẫu cho môi trường local
 
@@ -205,11 +218,27 @@ $env:MINI_HERMES_JWT_SECRET = 'mot-secret-ngau-nhien-dai-va-khong-cong-khai'
 docker compose up -d --build
 ```
 
-API và Gateway phải dùng cùng secret. Ngoài localhost cần HTTPS, WSS, origin phù hợp và TURN server.
+API và Gateway phải dùng cùng secret. Đổi secret sẽ đăng xuất tất cả mọi người.
+
+### Chạy ngoài localhost
+
+Cần HTTPS, WSS, origin phù hợp và TURN server. Đặt các biến sau trước khi chạy Compose; danh sách nhiều giá trị cách nhau bằng dấu phẩy. Biến để trống giữ giá trị trong `config/config.yml.example`.
+
+| Biến | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| `MINI_HERMES_WS_PUBLIC_URL` | Địa chỉ WebSocket mà trình duyệt kết nối | `wss://chat.example.com/ws` |
+| `MINI_HERMES_WS_ALLOWED_ORIGINS` | Host của trang web được mở WebSocket | `chat.example.com` |
+| `MINI_HERMES_TRUSTED_PROXIES` | IP/CIDR của reverse proxy được phép báo IP và giao thức gốc | `10.0.0.2` |
+| `MINI_HERMES_STUN_URLS` | STUN server | `stun:turn.example.com:3478` |
+| `MINI_HERMES_TURN_URLS` | TURN server | `turn:turn.example.com:3478,turns:turn.example.com:5349?transport=tcp` |
+| `MINI_HERMES_TURN_SECRET` | `static-auth-secret` của coturn; API cấp credential 12 giờ cho từng người | |
+| `MINI_HERMES_TURN_USERNAME`, `MINI_HERMES_TURN_CREDENTIAL` | Dùng thay cho secret khi dịch vụ TURN chỉ cấp tài khoản cố định | |
+
+Reverse proxy phải gửi `X-Forwarded-For` và `X-Forwarded-Proto`. Nếu không khai báo `MINI_HERMES_TRUSTED_PROXIES`, mọi người dùng sau proxy bị tính chung một IP khi giới hạn đăng nhập và cookie không có cờ `Secure`.
 
 ## HTTP API
 
-Trừ health và auth, endpoint nghiệp vụ yêu cầu `Authorization: Bearer <access_token>`.
+Trừ health và auth, endpoint nghiệp vụ yêu cầu cookie phiên hoặc `Authorization: Bearer <access_token>`. Client web còn gửi `X-Session-User` với UUID người dùng của tab; nếu cookie thuộc tài khoản khác, API trả `401`.
 
 ### Xác thực và realtime
 
@@ -218,7 +247,8 @@ Trừ health và auth, endpoint nghiệp vụ yêu cầu `Authorization: Bearer 
 | `GET` | `/health` | Health check. |
 | `GET` | `/auth/params?username=...` | KDF profile công khai. |
 | `POST` | `/auth/register` | Đăng ký cùng credential, bundle và vault. |
-| `POST` | `/auth/login` | Đăng nhập và trả JWT. |
+| `POST` | `/auth/login` | Đăng nhập, đặt cookie phiên và trả JWT; `429` khi thử quá nhiều. |
+| `POST` | `/auth/logout` | Thu hồi token và xóa cookie. |
 | `POST` | `/auth/ws-ticket` | Vé WebSocket dùng một lần. |
 | `GET` | `/users` | Danh sách người dùng. |
 
@@ -229,11 +259,13 @@ Trừ health và auth, endpoint nghiệp vụ yêu cầu `Authorization: Bearer 
 | `POST` | `/threads/direct` | Tạo/mở chat cá nhân. |
 | `POST` | `/threads/group` | Tạo nhóm. |
 | `GET` | `/threads` | Danh sách hội thoại và unread. |
+| `PATCH` | `/threads/:id/group` | Quản trị viên đổi tên nhóm. |
 | `GET/POST` | `/threads/:id/members` | Xem/thêm thành viên. |
 | `DELETE` | `/threads/:id/members/:user_id` | Xóa thành viên. |
 | `POST` | `/threads/:id/leave` | Rời nhóm. |
 | `GET/POST` | `/threads/:id/messages` | Lịch sử/gửi tin. |
 | `PUT` | `/threads/:id/read` | Cập nhật read marker. |
+| `POST` | `/threads/:id/typing` | Báo đang nhập. |
 | `POST` | `/messages/:id/recall` | Thu hồi tin của actor. |
 | `GET` | `/message-changes` | Đồng bộ thay đổi theo cursor. |
 | `POST` | `/threads/:id/attachments` | Upload ciphertext tối đa 20 MiB + tag. |
@@ -292,6 +324,8 @@ node --test web/e2ee-client.test.cjs
 
 Kết quả health mong đợi: `{"status":"ok"}`.
 
+GitHub Actions (`.github/workflows/ci.yml`) chạy các kiểm tra này cùng bài tích hợp với PostgreSQL và Redis thật cho mỗi lần push và pull request.
+
 `Dockerfile` chạy `go test ./...` trước khi build binary. Chạy lại toàn bộ test bằng:
 
 ```powershell
@@ -325,7 +359,8 @@ Kiểm tra nhanh trên giao diện:
 5. Đăng ký C sau khi A đã mở web, dùng nút “Làm mới danh sách” để thấy C. Với nhóm, thử tin bị từ chối rồi sửa và gửi; lỗi mạng giữ bản gửi lại cho đến khi được xác nhận.
 6. Kiểm tra nhãn presence của A/B trong sidebar, danh sách mở chat, header direct và panel thành viên nhóm. Mở hai tab B, đóng/đăng xuất một tab: B vẫn trực tuyến; đóng tab cuối: A thấy B ngoại tuyến. Chuyển tab hoặc thu nhỏ cửa sổ không làm B ngoại tuyến.
 7. Ngắt mạng ở phía người xem: các nhãn chuyển thành “Chưa xác định”. Khi nối lại, snapshot phải sửa các thay đổi đã bỏ lỡ. Với mất mạng im lặng của B, theo dõi A phát hiện offline sau chu kỳ Ping/Pong (thường khoảng 15 giây); restart gateway rồi xác nhận snapshot mới vẫn được nhận dù revision thấp hơn trước. Trong lúc thử, giữ draft và lựa chọn thành viên để kiểm tra chúng không bị mất.
-8. Gọi 1–1 hai chiều rồi kết thúc; kiểm tra system message. Với gọi nhóm, cho 2–4 người tham gia, một người rời rồi vào lại và kiểm tra giới hạn người thứ năm.
+8. Đăng nhập, đóng tab rồi mở lại `/app`: vẫn còn đăng nhập. Đăng xuất ở một tab: tab còn lại cũng về trang đăng nhập.
+9. Gọi 1–1 hai chiều rồi kết thúc; kiểm tra system message. Với gọi nhóm, cho 2–4 người tham gia, một người rời rồi vào lại và kiểm tra giới hạn người thứ năm.
 
 ## Tài liệu
 
@@ -340,9 +375,10 @@ Kiểm tra nhanh trên giao diện:
 ## Giới hạn và lưu ý
 
 - Gọi nhóm dùng Mesh tối đa 4 người; phòng lớn cần SFU như LiveKit, Janus hoặc mediasoup.
-- Cấu hình hiện tại chỉ có STUN công cộng; production cần TURN với credential ngắn hạn.
+- Mặc định chỉ có STUN công cộng. Gọi giữa một số mạng (nhất là 4G) cần TURN server riêng, cấu hình bằng `MINI_HERMES_TURN_*`.
 - Gateway hiện phù hợp một consumer ổn định; scale ngang cần định tuyến connection ownership.
-- Chat nhóm hiện là plaintext; E2EE áp dụng cho direct chat và attachment direct.
+- Chat nhóm và tệp trong nhóm không có E2EE; E2EE áp dụng cho direct chat và attachment direct.
+- Bộ đếm giới hạn đăng nhập nằm trong Redis. Khi Redis lỗi, đăng nhập vẫn hoạt động nhưng không bị giới hạn.
 - Redis không phải nơi lưu lịch sử; PostgreSQL luôn là nguồn dữ liệu chuẩn.
 - Secret mặc định trong Compose chỉ dành cho local.
 - WebRTC cần secure context: localhost được phép, production phải dùng HTTPS/WSS.

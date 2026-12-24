@@ -35,7 +35,7 @@ flowchart TD
     end
 ```
 
-Trong API, yêu cầu đi qua **handler → service → repository → PostgreSQL**: đọc request → kiểm tra nghiệp vụ → lưu dữ liệu. Request gửi kèm JWT, token xác nhận tài khoản đã đăng nhập. Gateway chạy việc đọc Redis và phục vụ WebSocket song song.
+Trong API, yêu cầu đi qua **handler → service → repository → PostgreSQL**: đọc request → kiểm tra nghiệp vụ → lưu dữ liệu. Request gửi kèm JWT (trình duyệt gửi trong cookie `HttpOnly`), token xác nhận tài khoản đã đăng nhập. Gateway chạy việc đọc Redis và phục vụ WebSocket song song.
 
 Hệ thống đã sẵn sàng. Bây giờ theo dõi A gửi một tin vào nhóm có A, B và C.
 
@@ -116,7 +116,10 @@ sequenceDiagram
 ```
 
 - Lỗi mạng/timeout/5xx có thể xảy ra sau commit: giữ bản gửi lại. UUID cũ với payload khác bị từ chối `409`.
-- Tin nhóm bị từ chối `400/413`: bỏ pending, giữ draft để sửa và gửi tin mới. Tin nhóm được kiểm tra trước khi tạo UUID: sau trim có 1–1000 ký tự Unicode, không NUL.
+- Tin nhóm bị từ chối `400/413`: bỏ pending, giữ draft để sửa và gửi tin mới. Tin nhóm được kiểm tra trước khi tạo UUID: sau trim có 1–1000 ký tự Unicode, không NUL. Tin chỉ có tệp hoặc tin thoại không cần chữ.
+- Tin chỉ có chữ được gửi nguyên văn. Tin có tệp, tin thoại hoặc trả lời là chuỗi JSON `{version: 1, type, text, attachments, durationMs, replyTo}` trong cùng trường `content`: ở direct chuỗi này được mã hóa; ở nhóm server coi là nội dung thường và giới hạn 4000 ký tự. `replyTo` chỉ là UUID tin gốc, không chép nội dung. Chuỗi không đúng định dạng được hiển thị như chữ.
+- Tệp được tải lên trước, một lần; ID nằm trong `attachment_ids` của tin. Tải lên lỗi thì không có tin nào ở trạng thái chờ.
+- “Đang nhập”: client gọi `POST /threads/:id/typing` tối đa mỗi 3 giây. API kiểm tra quyền rồi phát qua Redis Pub/Sub, không ghi database hay Stream; gateway gửi frame `typing` cho thành viên còn lại, client tự ẩn sau 5 giây hoặc khi tin tới.
 
 Gửi lại giải quyết phía A. Còn nếu B offline và không nhận WebSocket, B cần lấy tin từ lịch sử.
 
@@ -185,7 +188,7 @@ Hub chỉ tăng `revision` và phát delta khi số socket của một user chuy
 
 Nếu B mở hai tab, đóng hoặc đăng xuất một tab vẫn để B online ở phía A. Chỉ khi gateway cleanup socket cuối của B mới phát offline, đúng một lần dù cleanup được gọi lại. Chuyển tab, thu nhỏ cửa sổ hoặc không thao tác không quyết định presence.
 
-Phía người xem hiển thị **Chưa xác định** trước snapshot hoặc khi socket mất kết nối/restart; `onopen` chưa đủ để coi dữ liệu sẵn sàng. Reconnect nhận snapshot hiện tại để sửa mọi delta bỏ lỡ. Logout/đổi tài khoản xóa cache; kiểm tra generation và session bỏ event từ socket hoặc tài khoản cũ. Tập online và revision chỉ ở RAM của tab, không ghi vào `localStorage` hay `sessionStorage`.
+Phía người xem hiển thị **Chưa xác định** trước snapshot hoặc khi socket mất kết nối/restart; `onopen` chưa đủ để coi dữ liệu sẵn sàng. Reconnect nhận snapshot hiện tại để sửa mọi delta bỏ lỡ. Logout/đổi tài khoản xóa cache; kiểm tra generation và session bỏ event từ socket hoặc tài khoản cũ. Tập online và revision chỉ ở RAM của tab, không ghi vào `localStorage`.
 
 Nhãn “Trực tuyến”, “Ngoại tuyến”, “Chưa xác định” xuất hiện ở peer direct trong sidebar, danh sách mở chat, header direct và từng thành viên nhóm. Nhãn có text bên cạnh dấu trạng thái để không phụ thuộc riêng màu sắc. Header direct dùng vùng presence riêng; `thread-status` vẫn phục vụ E2EE/nhóm. Presence update chỉ cập nhật phần DOM liên quan, giữ draft, thread đang mở, lựa chọn thành viên, vị trí đọc và E2EE. Nó không gọi `/users`, tải thread/lịch sử, tạo message hoặc tăng unread; làm mới `/users` theo thao tác sẽ gắn nhãn từ cache hiện tại. Các request lấy bù vốn có của reconnect vẫn được giữ.
 
@@ -262,7 +265,7 @@ flowchart TD
 | Mã hóa nội dung | AES-256-GCM `Seal(MK, nonce, P, AAD)`; nonce ngẫu nhiên 12 byte | C gồm bản mã và tag xác thực 16 byte |
 | Gửi dữ liệu | Body `{message_id, content_format: "e2ee_v2", content}`; `content` là chuỗi JSON envelope | Server lưu/phát bản mã và metadata |
 
-Envelope gồm `{version: 2, epoch_id, recipient_id, nonce, ciphertext}`; nonce và ciphertext được biểu diễn bằng **Base64**. Base64 giúp đưa byte vào JSON; AES-GCM thực hiện mã hóa. `P` được trim, kiểm tra 1–1000 ký tự Unicode và không NUL trước khi mã hóa.
+Envelope gồm `{version: 2, epoch_id, recipient_id, nonce, ciphertext}`; nonce và ciphertext được biểu diễn bằng **Base64**. Base64 giúp đưa byte vào JSON; AES-GCM thực hiện mã hóa. `P` không rỗng, tối đa 6000 byte và không NUL; phần chữ người dùng nhập được trim và kiểm tra 1–1000 ký tự Unicode trước đó.
 
 `seq` được server cấp khi lưu, chỉ phục vụ thứ tự tin. Nonce dùng cho AES-GCM; UUID/context tham gia tạo MK. SK và MK được dùng tại client. Nếu cần gửi lại, client dùng đúng UUID và envelope đã giữ trong outbox.
 
@@ -371,7 +374,7 @@ sequenceDiagram
 
 Server chỉ trả backup của **chính tài khoản gọi API**. Sơ đồ mô tả trường hợp B đã có backup. Nếu chưa có, B là recipient của epoch nên dùng private keys trong vault và bootstrap để tính SK như mục 3, lưu backup, rồi mở bản server trả về trước khi sử dụng. Bên khởi tạo cần backup để khôi phục vì private key tạm thời đã xóa.
 
-Client khôi phục SK khi cần đọc/gửi từng cuộc trò chuyện; lịch sử có thể được tải trước khi khóa được mở. Private keys và SK nằm trong RAM của tab; VK còn được giữ trong `sessionStorage` để reload cùng phiên. Việc lưu dữ liệu trình duyệt được trình bày ở phần đăng nhập bên dưới.
+Client khôi phục SK khi cần đọc/gửi từng cuộc trò chuyện; lịch sử có thể được tải trước khi khóa được mở. Private keys và SK nằm trong RAM của tab; VK còn được giữ trong `localStorage` để mở lại trình duyệt mà không phải đăng nhập. Việc lưu dữ liệu trình duyệt được trình bày ở phần đăng nhập bên dưới.
 
 ### Quy tắc của thiết kế hiện tại
 
@@ -571,8 +574,8 @@ sequenceDiagram
     B->>B: Mật khẩu tạo lại credential và khóa mở vault
     B->>API: Đăng nhập bằng credential
     API->>API: Kiểm tra bcrypt hash
-    API-->>B: JWT xác thực tài khoản
-    B->>API: Dùng JWT tải vault mã hóa
+    API-->>B: Cookie HttpOnly chứa JWT
+    B->>API: Dùng cookie tải vault mã hóa
     API-->>B: Vault và bộ khóa công khai gốc
     B->>B: Mở vault, khôi phục bộ khóa riêng
     B->>API: Tải danh sách cuộc trò chuyện
@@ -586,12 +589,13 @@ sequenceDiagram
     Note over B: Khi đọc/gửi direct, tải backup và khôi phục SK nếu cần
 ```
 
-JWT xác thực các request HTTP. Vé WebSocket dùng một lần, mặc định hết hạn sau 30 giây; browser xin vé mới mỗi lần kết nối lại. Các bước đã đủ để B tham gia luồng gửi/nhận và khôi phục lịch sử bằng cùng tài khoản trên nhiều thiết bị.
+JWT xác thực các request HTTP. Đăng xuất ghi ID của token vào `revoked_sessions`; API từ chối token đó ngay, gateway đóng socket của phiên trong vài giây. Vé WebSocket dùng một lần, mặc định hết hạn sau 30 giây; browser xin vé mới mỗi lần kết nối lại. Các bước đã đủ để B tham gia luồng gửi/nhận và khôi phục lịch sử bằng cùng tài khoản trên nhiều thiết bị.
 
 | Dữ liệu phía client | Nơi lưu |
 | --- | --- |
 | Private keys đã mở, SK, plaintext, cache tin và presence | RAM của tab |
-| JWT, username, user UUID, khóa mở vault để reload cùng phiên | `sessionStorage`, xóa khi đăng xuất |
+| JWT | Cookie `mini_hermes_session`, JavaScript không đọc được; server xóa khi đăng xuất |
+| Username, user UUID, khóa mở vault | `localStorage` (`mini-hermes.session`), xóa khi đăng xuất |
 | UUID/context/envelope/body của tin direct chưa xác nhận | Outbox trong `localStorage`, fallback RAM nếu storage lỗi |
 
 Quên mật khẩu và mất mọi khóa đã mở thì không phục hồi được. Vault và backup phải còn trên server; giữ archive khóa để đọc lịch sử là đánh đổi được nêu trong [ADR 005](adr/005-recoverable-e2ee-sessions.md).
@@ -604,7 +608,7 @@ Quên mật khẩu và mất mọi khóa đã mở thì không phục hồi đư
 | Khởi động API / gateway | [`run`](../cmd/main.go), [`run/serve`](../cmd/ws-gateway/main.go) |
 | Handler → service → repository | [router](../internal/route/router.go), [`Send`](../internal/module/message/service/service.go), [transaction gửi tin](../internal/module/message/repository/postgres.go) |
 | Publish, queue, ACK | [`PublishMessage`](../internal/module/message/service/publish.go), [`handleStreams`](../internal/gateway/consumer.go), [`Dispatch/writeLoop`](../internal/gateway/hub.go) |
-| Presence và vòng đời socket | [payload presence](../internal/gateway/presence.go), [`add/remove/writeLoop`](../internal/gateway/hub.go), [client presence](../web/app.js) |
+| Presence và vòng đời socket | [payload presence](../internal/gateway/presence.go), [`add/remove/writeLoop`](../internal/gateway/hub.go), [client presence](../web/presence.js) |
 | Nhóm và membership | [`CreateGroup/ChangeMember`](../internal/module/thread/repository/groups.go), [queries](../db/queries/groups.sql) |
 | Cache thành viên | [`messageRecipients`](../internal/module/message/service/publish.go), [queries tại sequence](../db/queries/messages.sql), [`Redis.Get/Put`](../internal/module/thread/membership/redis.go) |
 | Gộp tin, catch-up và read marker | [realtime core](../web/realtime-core.js), [`loadThreads/flushReadMarker`](../web/app.js), [`MarkRead`](../internal/module/thread/service/service.go) |

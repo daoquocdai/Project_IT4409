@@ -8,7 +8,7 @@ HTTP API xử lý transaction ngắn, WebSocket giữ kết nối dài hạn. Ha
 
 ## Quyết định
 
-- API kết nối PostgreSQL/Redis; gateway chỉ dùng Redis, ticket/JWT và Hub, không truy vấn database.
+- API kết nối PostgreSQL/Redis; gateway dùng Redis, ticket/JWT và Hub. Gateway chỉ đọc database để kiểm tra tài khoản và phiên còn hiệu lực, lúc mở socket và mỗi 5 giây.
 - Sau commit, API ghi cùng Redis Stream hai event: `message.created` mang snapshot thành viên tại message seq (gồm sender), `thread.updated` yêu cầu các kết nối tải lại summary sau read marker.
 - Gateway gửi tới mọi socket của recipient, dùng một instance, group `ws-gateway` và consumer cố định `gateway-1`. Đọc pending `0` trước entry mới `>`, rồi `XACK` sau xử lý/queue; recipient offline vẫn ACK.
 - Queue socket có giới hạn; kết nối chậm bị đóng. Client gộp UUID và lấy bù REST khi reconnect/gap.

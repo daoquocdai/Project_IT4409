@@ -267,8 +267,8 @@
       assert(Array.isArray(attachmentIDs) && attachmentIDs.length <= 5 && attachmentIDs.every(uuid) &&
         new Set(attachmentIDs).size === attachmentIDs.length, "Danh sách tệp đính kèm không hợp lệ.");
       const text = String(plaintext).trim();
-      assert([...text].length > 0 && [...text].length <= 1000 && !text.includes("\0"),
-        "Tin nhắn cần 1–1000 ký tự và không chứa NUL.");
+      const bytes = new TextEncoder().encode(text).length;
+      assert(bytes > 0 && bytes <= 6000 && !text.includes("\0"), "Tin nhắn trống, quá dài hoặc chứa NUL.");
       // Clicking Send again with an unconfirmed draft retries its exact UUID/envelope.
       for (const pending of this.outbox.values().filter((item) => item.context?.thread_id === thread.id)) {
         this._pending(pending);

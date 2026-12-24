@@ -1,22 +1,12 @@
 (() => {
   "use strict";
 
-  const tokenKey = "mini-hermes.access-token";
-  const usernameKey = "mini-hermes.username";
-  const vaultKey = "mini-hermes.vault-key.v2"; 
-  const vaultUserKey = "mini-hermes.vault-user.v2";
   const page = document.body.dataset.authPage;
   const form = document.querySelector(page === "register" ? "#register-form" : "#login-form");
   const button = document.querySelector(page === "register" ? "#register-button" : "#login-button");
   const notice = document.querySelector("#notice");
   const error = document.querySelector("#error");
 
-  function decodeSubject(token) {
-    try {
-      const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-      return JSON.parse(atob(part.padEnd(Math.ceil(part.length / 4) * 4, "="))).sub || "";
-    } catch (_) { return ""; }
-  }
   function show(element, message) {
     element.textContent = message;
     element.hidden = !message;
@@ -27,6 +17,7 @@
     if (detail === "username already exists") return "Tên tài khoản đã được sử dụng.";
     if (detail === "user not found") return "Không tìm thấy tài khoản này.";
     if (value?.status === 413) return "Thông tin quá dài. Vui lòng rút ngắn rồi thử lại.";
+    if (value?.status === 429) return `Bạn đã thử đăng nhập quá nhiều lần. Hãy thử lại sau ${Math.max(1, Math.ceil(value.retryAfter / 60))} phút.`;
     if (value?.status >= 500) return "Máy chủ đang bận. Vui lòng thử lại sau.";
     return value?.message || "Chưa thể hoàn tất. Vui lòng kiểm tra thông tin và thử lại.";
   }
@@ -37,19 +28,17 @@
       const failure = new Error(body.error || "Yêu cầu không thành công.");
       failure.status = response.status;
       failure.details = body;
+      failure.retryAfter = Number(response.headers.get("Retry-After")) || 0;
       throw failure;
     }
     return body;
   }
   function saveSession(response, username, credential) {
-    const userID = decodeSubject(response.access_token);
-    if (!userID || response.user_id !== userID || !MiniHermesE2EEClient.validKey(credential.vault_key)) {
+    if (!response.user_id || !MiniHermesE2EEClient.validKey(credential.vault_key)) {
       throw new Error("Thông tin đăng nhập không hợp lệ.");
     }
-    sessionStorage.setItem(tokenKey, response.access_token);
-    sessionStorage.setItem(usernameKey, username);
-    sessionStorage.setItem(vaultKey, credential.vault_key);
-    sessionStorage.setItem(vaultUserKey, userID);
+    // The server has set the login cookie together with this response.
+    MiniHermesSession.save({ userID: response.user_id, username, vaultKey: credential.vault_key });
   }
   async function login(username, credential) {
     const response = await request("/auth/login", {
@@ -67,6 +56,8 @@
 
   const query = new URLSearchParams(location.search);
   if (query.get("logged_out") === "1") show(notice, "Bạn đã đăng xuất an toàn.");
+  // Still logged in. An expired login is cleared by /app, which then returns here.
+  if (MiniHermesSession.load()) location.replace("/app");
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
