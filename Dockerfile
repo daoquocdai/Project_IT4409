@@ -40,8 +40,13 @@ COPY --from=builder /src/config/config.yml.example ./config/config.yml
 
 RUN mkdir -p /data/attachments && chown -R app:app /data/attachments
 
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+
+RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
+    && chmod +x /usr/local/bin/docker-entrypoint.sh
+
 USER app
 
 EXPOSE 8080 8081
 
-CMD ["mini-hermes-api"]
+CMD ["/usr/local/bin/docker-entrypoint.sh"]
