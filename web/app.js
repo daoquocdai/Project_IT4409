@@ -25,12 +25,12 @@ const groupThreadList = document.querySelector("#group-thread-list");
 const newDirectSection = document.querySelector("#new-direct-section");
 const refreshUsersButton = document.querySelector("#refresh-users-button");
 const peerName = document.querySelector("#peer-name");
-const peerPresence = document.querySelector("#peer-presence");
 const threadStatus = document.querySelector("#thread-status");
 const historyElement = document.querySelector("#history");
 const messageForm = document.querySelector("#message-form");
 const contentInput = document.querySelector("#content");
 const sendButton = document.querySelector("#send-button");
+const sendLabel = document.querySelector("#send-label");
 const emojiWrapper = document.querySelector("#emoji-wrapper");
 const emojiToggle = document.querySelector("#emoji-toggle");
 const emojiPicker = document.querySelector("#emoji-picker");
@@ -40,6 +40,13 @@ const attachmentDraft = document.querySelector("#attachment-draft");
 const attachmentName = document.querySelector("#attachment-name");
 const attachmentSize = document.querySelector("#attachment-size");
 const removeAttachmentButton = document.querySelector("#remove-attachment");
+const voiceButton = document.querySelector("#voice-button");
+const voiceRecording = document.querySelector("#voice-recording");
+const voiceCancel = document.querySelector("#voice-cancel");
+const voiceStop = document.querySelector("#voice-stop");
+const voiceStatus = document.querySelector("#voice-status");
+const voiceTime = document.querySelector("#voice-time");
+const voicePreview = document.querySelector("#voice-preview");
 const loadOlderButton = document.querySelector("#load-older-button");
 const noticeElement = document.querySelector("#notice");
 const errorElement = document.querySelector("#error");
@@ -69,11 +76,13 @@ const conversationFilters = document.querySelector("#conversation-filters");
 const newConversationButton = document.querySelector("#new-conversation-button");
 const emptyNewConversation = document.querySelector("#empty-new-conversation");
 const composeDialog = document.querySelector("#new-conversation-dialog");
+const composeError = document.querySelector("#compose-error");
 const closeComposeDialog = document.querySelector("#close-compose-dialog");
 const directTab = document.querySelector("#direct-tab");
 const groupTab = document.querySelector("#group-tab");
 const directComposePanel = document.querySelector("#direct-compose-panel");
 const peopleSearch = document.querySelector("#people-search");
+const peopleEmpty = document.querySelector("#people-empty");
 const groupUserSearch = document.querySelector("#group-user-search");
 const selectedMembers = document.querySelector("#selected-members");
 const callButton = document.querySelector("#call-button");
@@ -90,6 +99,12 @@ const emojiOnlyPattern = /^(?:(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|
 const maximumAttachmentBytes = 20 * 1024 * 1024;
 const previewImageTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
 let selectedAttachmentFile = null;
+const voiceLimitSeconds = 300;
+const audioTypes = new Set(["audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav", "audio/aac", "audio/x-m4a"]);
+let recording = null;
+let previewURL = "";
+let voiceDuration = 0;
+let activeAudio = null;
 const attachmentObjectURLs = new Set();
 const e2eeLabels = {
   initializing: "Đang chuẩn bị chat...", ready: "Đã mã hóa đầu cuối.",
@@ -180,7 +195,7 @@ function renderE2EEPanel() {
     button.addEventListener("click", () => runE2EEAction((client) => retryE2EE(client, item.message_id)));
     e2eePendingList.append(button);
   }
-  renderPeerList();
+  for (const option of peerList.children) option.disabled = !state.e2ee?.canRead();
 }
 async function startE2EE() {
   const sessionVersion = state.sessionVersion, token = state.token, userID = state.currentUserID;
@@ -205,16 +220,44 @@ async function startE2EE() {
   renderE2EEPanel();
   await client.start();
 }
+function updateDraftAvailability() {
+  const cache = state.currentCache;
+  const direct = cache?.summary?.kind === "direct";
+  const empty = direct ? !contentInput.value.trim() && !selectedAttachmentFile
+    : /^\p{White_Space}*$/u.test(contentInput.value);
+  const pending = cache?.pendingSend;
+  sendButton.disabled = Boolean(recording) || contentInput.disabled || empty || Boolean(cache?.e2eeSending) ||
+    Boolean(pending && (pending.inFlight || pending.content !== contentInput.value));
+  voiceButton.hidden = !direct;
+  voiceButton.disabled = contentInput.disabled || Boolean(recording || selectedAttachmentFile || cache?.e2eeSending);
+}
+
+function resizeComposer() {
+  if (!contentInput.style) return;
+  const pinned = atConversationBottom();
+  contentInput.style.height = "auto";
+  if (contentInput.value) contentInput.style.height = `${contentInput.scrollHeight + 2}px`;
+  if (pinned) historyElement.scrollTop = historyElement.scrollHeight;
+}
+
 function updateSendButton() {
   const cache = state.currentCache;
   const pending = cache?.pendingSend;
   const encrypted = cache?.summary?.kind === "direct";
   const allowed = encrypted ? canSendE2EE(cache) : canSendPlaintext(cache);
-  sendButton.textContent = !encrypted && pending ? "Gửi lại" : "Gửi";
-  sendButton.disabled = !allowed || Boolean(pending?.inFlight) || Boolean(cache?.e2eeSending);
-  contentInput.disabled = !allowed || Boolean(cache?.e2eeSending);
-  emojiToggle.disabled = contentInput.disabled;
-  attachmentButton.disabled = !allowed || Boolean(cache?.e2eeSending);
+  if (recording && (!encrypted || !allowed || recording.cache !== cache)) releaseRecording();
+  const busy = Boolean(pending?.inFlight || cache?.e2eeSending);
+  const label = busy ? "Đang gửi…" : !encrypted && pending ? "Gửi lại" : "Gửi";
+  sendLabel.textContent = label;
+  sendButton.setAttribute("aria-label", busy ? label : `${label} tin nhắn`);
+  sendButton.setAttribute("aria-busy", String(busy));
+  sendButton.title = busy ? label : `${label} (Enter)`;
+  contentInput.disabled = !allowed;
+  contentInput.readOnly = Boolean(cache?.e2eeSending || recording);
+  updateDraftAvailability();
+  emojiToggle.disabled = !allowed || contentInput.readOnly;
+  attachmentButton.disabled = !allowed || !encrypted || busy || Boolean(recording || voiceDuration);
+  removeAttachmentButton.disabled = busy;
   attachmentButton.title = cache?.summary?.kind === "group"
     ? "Tệp E2EE cho nhóm chưa được hỗ trợ" : "Đính kèm tệp (tối đa 20 MiB)";
   if (emojiToggle.disabled) closeEmojiPicker();
@@ -277,13 +320,23 @@ function parseAttachmentMessage(value) {
   } catch { return null; }
 }
 function clearSelectedAttachment() {
+  voiceDuration = 0;
+  if (previewURL) {
+    voicePreview.pause();
+    voicePreview.removeAttribute("src");
+    voicePreview.load();
+    URL.revokeObjectURL(previewURL);
+    previewURL = "";
+    voicePreview.hidden = true;
+  }
   selectedAttachmentFile = null;
   attachmentInput.value = "";
   attachmentDraft.hidden = true;
   attachmentName.textContent = "";
   attachmentSize.textContent = "";
 }
-function revokeAttachmentURLs() {
+function revokeAttachmentURLs(messageID) {
+  if (!messageID || activeAudio?.messageID === messageID) clearActiveAudio();
   for (const url of attachmentObjectURLs) URL.revokeObjectURL(url);
   attachmentObjectURLs.clear();
 }
@@ -304,7 +357,6 @@ function renderThreadHeading() {
   peerName.textContent = thread ? threadTitle(thread) : "Chọn cuộc trò chuyện";
   conversationAvatar.textContent = avatarInitial(threadTitle(thread));
   const group = thread?.kind === "group";
-  renderPeerPresence();
   threadStatus.textContent = group
     ? !cache.active ? "Bạn không còn trong nhóm này."
       : cache.permissionsPending ? "Đang cập nhật nhóm..."
@@ -368,11 +420,11 @@ async function sendMessageWithRetry(snapshot, messageID, content) {
   }
 }
 function resetConversation() {
+  releaseRecording();
   revokeAttachmentURLs();
   clearSelectedAttachment();
   state.threadID = "";
   state.currentCache = null;
-  renderPeerPresence();
   state.conversationVersion += 1;
   peerName.textContent = "Chọn cuộc trò chuyện";
   threadStatus.textContent = "";
@@ -382,6 +434,7 @@ function resetConversation() {
   empty.textContent = "Chọn tài khoản hoặc nhóm để bắt đầu chat.";
   historyElement.append(empty);
   contentInput.value = "";
+  resizeComposer();
   membersPanel.hidden = true;
   emptyConversation.hidden = false;
   activeConversation.hidden = true;
@@ -550,10 +603,12 @@ function renderPeerList() {
     empty.textContent = query || state.conversationFilter !== "all" ? "Không tìm thấy cuộc trò chuyện phù hợp." : "Chưa có cuộc trò chuyện nào.";
     directThreadList.append(empty);
   }
+}
+function renderPeople() {
   peerList.replaceChildren();
-  const newPeers = state.users.filter((user) => user.id !== state.currentUserID && !directThreadForPeer(user.id));
-  newDirectSection.hidden = newPeers.length === 0;
-  for (const user of newPeers) {
+  const peers = state.users.filter((user) => user.id !== state.currentUserID);
+  newDirectSection.hidden = peers.length === 0;
+  for (const user of peers) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "person-option";
@@ -565,6 +620,7 @@ function renderPeerList() {
     button.addEventListener("click", () => openDirect(user.id));
     peerList.append(button);
   }
+  filterPeople();
 }
 async function loadUsers() {
   if (state.usersRequest) return state.usersRequest.promise;
@@ -592,6 +648,7 @@ async function loadUsers() {
         label.append(checkbox, name); groupUsers.append(label);
       }
       renderSelectedMembers();
+      renderPeople();
       renderPeerList();
       if (state.currentCache) renderMembers(state.currentCache);
     } finally {
@@ -881,7 +938,86 @@ async function downloadAndDecryptAttachment(descriptor) {
   return new Blob([plaintext], { type: descriptor.mimeType });
 }
 
-function attachmentCard(descriptor) {
+function clearActiveAudio() {
+  if (!activeAudio) return;
+  const { player, url, button, wrapper } = activeAudio;
+  activeAudio = null;
+  player.pause();
+  player.removeAttribute("src");
+  player.load();
+  if (url) URL.revokeObjectURL(url);
+  if (wrapper.isConnected) wrapper.replaceWith(button);
+}
+
+function audioCard(descriptor, messageID) {
+  if (activeAudio?.messageID === messageID && activeAudio.id === descriptor.attachmentId) {
+    return activeAudio.wrapper;
+  }
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "attachment-card";
+  const duration = descriptor.durationSeconds;
+  const voice = Number.isInteger(duration) && duration > 0 && duration <= voiceLimitSeconds;
+  const label = voice ? `Tin nhắn thoại · ${voiceClock(duration)}` : safeAttachmentName(descriptor.name);
+  button.setAttribute("aria-label", `Phát ${label}`);
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  icon.setAttribute("aria-hidden", "true");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  const path = document.createElementNS(icon.namespaceURI, "path");
+  path.setAttribute("d", "M8 5v14l11-7Z");
+  icon.append(path);
+  const text = document.createElement("span");
+  const name = document.createElement("strong");
+  name.textContent = label;
+  const hint = document.createElement("small");
+  hint.textContent = `Nhấn để nghe · ${formatBytes(descriptor.sizeBytes)}`;
+  text.append(name, hint);
+  button.append(icon, text);
+  button.addEventListener("click", async () => {
+    if (recording || !button.isConnected) return;
+    clearActiveAudio();
+    const wrapper = document.createElement("div");
+    const player = document.createElement("audio");
+    const entry = { messageID, id: descriptor.attachmentId, wrapper, player, button };
+    activeAudio = entry;
+    button.replaceWith(wrapper);
+    wrapper.textContent = "Đang giải mã…";
+    try {
+      const blob = await downloadAndDecryptAttachment(descriptor);
+      if (entry !== activeAudio) return;
+      entry.url = URL.createObjectURL(blob);
+      player.controls = true;
+      player.className = "voice-player";
+      player.setAttribute("aria-label", label);
+      player.addEventListener("play", () => {
+        if (previewURL) voicePreview.pause();
+        if (recording) player.pause();
+      });
+      player.addEventListener("error", () => {
+        if (entry !== activeAudio) return;
+        const link = document.createElement("a");
+        link.href = entry.url;
+        link.download = safeAttachmentName(descriptor.name);
+        link.className = "voice-download";
+        link.textContent = "Không phát được. Tải tệp âm thanh";
+        wrapper.replaceChildren(link);
+      });
+      player.src = entry.url;
+      wrapper.replaceChildren(player);
+      // Some browsers require a second tap after an asynchronous download.
+      if (!recording && document.visibilityState === "visible") await player.play().catch(() => {});
+    } catch (error) {
+      if (entry !== activeAudio) return;
+      clearActiveAudio();
+      hint.textContent = "Nhấn để thử lại";
+      showError(error);
+    }
+  });
+  return button;
+}
+
+function attachmentCard(descriptor, messageID) {
+  if (isAudio(descriptor.mimeType)) return audioCard(descriptor, messageID);
   const button = document.createElement("button");
   button.type = "button";
   button.className = "attachment-card";
@@ -938,7 +1074,7 @@ function applyRecall(change, render = true) {
   }
   const changeSeq = Number(change.change_seq || 0);
   if (Number.isSafeInteger(changeSeq)) state.recallCursor = Math.max(state.recallCursor, changeSeq);
-  revokeAttachmentURLs();
+  revokeAttachmentURLs(messageID);
   renderPeerList();
   if (render && state.currentCache === cache && cache.messagesLoaded) renderMessages("preserve");
   if (!message || !cache.summary) scheduleThreadSummaryRefresh();
@@ -1050,7 +1186,7 @@ function renderMessages(scrollMode = "preserve") {
         const sender = document.createElement("strong"); sender.className = "message-sender"; sender.textContent = displayName(message.sender_id); item.append(sender);
       }
       item.append(content);
-      if (attachmentMessage) for (const attachment of attachmentMessage.attachments) item.append(attachmentCard(attachment));
+      if (attachmentMessage) for (const attachment of attachmentMessage.attachments) item.append(attachmentCard(attachment, message.id));
       item.append(meta);
       if (sent && message.kind === "text" && !recalled) {
         const menu = document.createElement("details"); menu.className = "message-menu";
@@ -1065,6 +1201,7 @@ function renderMessages(scrollMode = "preserve") {
     }
   }
 
+  if (activeAudio && !activeAudio.wrapper.isConnected) clearActiveAudio();
   if (scrollMode === "initial" || scrollMode === "bottom" || (scrollMode === "new" && wasAtBottom)) {
     historyElement.scrollTop = historyElement.scrollHeight;
   } else if (scrollMode === "older") {
@@ -1072,7 +1209,11 @@ function renderMessages(scrollMode = "preserve") {
   } else {
     historyElement.scrollTop = previousTop;
   }
-  newMessagesButton.hidden = !(scrollMode === "new" && !wasAtBottom);
+  if (scrollMode === "initial" || scrollMode === "bottom" || atConversationBottom()) {
+    newMessagesButton.hidden = true;
+  } else if (scrollMode === "new") {
+    newMessagesButton.hidden = false;
+  }
   loadOlderButton.hidden = cache.nextCursor === null;
   loadOlderButton.disabled = !cache.messagesLoaded || cache.nextCursor === null || Boolean(cache.olderRequest);
   renderThreadHeading();
@@ -1190,7 +1331,6 @@ function stopWebSocket(resetBackoff = true) {
   state.socket = null;
   state.socketConnecting = false;
   state.socketLastActivityAt = 0;
-  invalidatePresence();
   if (resetBackoff) {
     state.reconnectDelay = 1000;
     state.socketSummaryStale = false;
@@ -1318,7 +1458,6 @@ async function connectWebSocket() {
   if (!state.token || state.socket || state.socketConnecting) {
     return;
   }
-  invalidatePresence();
   const sessionVersion = state.sessionVersion;
   const token = state.token;
   const generation = state.socketGeneration;
@@ -1391,7 +1530,6 @@ async function connectWebSocket() {
       state.socket = null;
       state.socketConnecting = false;
       state.socketSummaryStale = true;
-      invalidatePresence();
       scheduleReconnect(generation, sessionVersion, token);
     };
   } catch (error) {
@@ -1495,10 +1633,12 @@ function scheduleReadMarker() {
 
 async function sendE2EEFromForm() {
   const cache = state.currentCache, client = state.e2ee;
-  if (!canSendE2EE(cache) || cache.e2eeSending) return;
+  if (!canSendE2EE(cache) || cache.e2eeSending || recording) return;
   const snapshot = conversationSnapshot();
   const content = contentInput.value;
   const file = selectedAttachmentFile;
+  const duration = voiceDuration;
+  if (previewURL) voicePreview.pause();
   if (!content.trim() && !file) { showError("Hãy nhập tin nhắn hoặc chọn một tệp."); return; }
   cache.draftContent = content;
   cache.e2eeSending = true;
@@ -1510,12 +1650,21 @@ async function sendE2EEFromForm() {
       let prepared = cache.preparedAttachment;
       if (!prepared || prepared.file !== file || prepared.text !== content) {
         const encrypted = await encryptAttachment(file);
+        if (duration) encrypted.descriptor.durationSeconds = duration;
+        if (!membershipSnapshotMatches(snapshot) || state.e2ee !== client) return;
+        // Account for the server-assigned UUID before uploading any bytes.
+        const envelope = { version: 1, type: "attachment", text: content.trim(), attachments: [encrypted.descriptor] };
+        encrypted.descriptor.attachmentId = "0".repeat(36);
+        if ([...JSON.stringify(envelope)].length > 1000) {
+          if (state.currentCache === cache) showError("Nội dung kèm tệp quá dài. Hãy rút ngắn tin nhắn rồi gửi lại.");
+          return;
+        }
         const form = new FormData();
         form.append("file", encrypted.blob, "attachment.bin");
         const uploaded = await apiRequest(`/threads/${encodeURIComponent(cache.threadID)}/attachments`, { method: "POST", body: form });
+        if (!membershipSnapshotMatches(snapshot) || state.e2ee !== client) return;
         encrypted.descriptor.attachmentId = uploaded.attachmentId;
-        plaintext = JSON.stringify({ version: 1, type: "attachment", text: content.trim(), attachments: [encrypted.descriptor] });
-        if ([...plaintext].length > 1000) throw new Error("Tên tệp hoặc nội dung quá dài để gửi an toàn.");
+        plaintext = JSON.stringify(envelope);
         prepared = { file, text: content, plaintext, attachmentIDs: [uploaded.attachmentId] };
         cache.preparedAttachment = prepared;
       }
@@ -1529,13 +1678,18 @@ async function sendE2EEFromForm() {
     if (cache.draftContent === content) cache.draftContent = "";
     cache.preparedAttachment = null;
     if (state.currentCache === cache) {
-      if (contentInput.value === content) contentInput.value = "";
+      if (contentInput.value === content) {
+        contentInput.value = "";
+        resizeComposer();
+      }
       if (selectedAttachmentFile === file) clearSelectedAttachment();
       renderMessages(currentConversationMatches(snapshot) ? "bottom" : "new");
     }
   } catch (error) {
     if (membershipSnapshotMatches(snapshot) && state.currentCache === cache && state.e2ee === client) {
-      showError(`${errorMessage(error)} Dùng Gửi lại trong danh sách tin chưa xác nhận.`);
+      const pending = client.snapshot().pending.some(item => item.thread_id === cache.threadID);
+      showError(pending ? `${errorMessage(error)} Dùng Gửi lại trong danh sách tin chưa xác nhận.`
+        : duration ? "Chưa gửi được bản ghi. Bạn có thể nghe lại và bấm Gửi để thử lại." : errorMessage(error));
     }
   } finally {
     cache.e2eeSending = false;
@@ -1635,8 +1789,11 @@ async function openThread(threadID) {
   if (!cache?.summary) return;
   if (state.currentCache) state.currentCache.draftContent = contentInput.value;
   if (state.threadID !== threadID) {
+    releaseRecording();
     clearSelectedAttachment();
     revokeAttachmentURLs();
+    closeEmojiPicker();
+    newMessagesButton.hidden = true;
   }
   state.conversationVersion += 1;
   state.threadID = threadID;
@@ -1647,17 +1804,19 @@ async function openThread(threadID) {
   if (composeDialog.open) composeDialog.close();
   renderPeerList();
   renderThreadHeading();
+  resizeComposer();
+  showNotice("");
   showError("");
+  if (!contentInput.disabled && !window.matchMedia?.("(pointer: coarse)").matches) {
+    contentInput.focus({ preventScroll: true });
+  }
   if (cache.messagesLoaded) renderMessages("initial");
   else {
     historyElement.replaceChildren();
     loadOlderButton.hidden = true;
     await loadInitialHistory(cache);
   }
-  if (state.currentCache === cache) {
-    void flushReadMarker();
-    if (canUseThread(cache)) contentInput.focus();
-  }
+  if (state.currentCache === cache) void flushReadMarker();
 }
 
 async function openDirect(peerID) {
@@ -1667,12 +1826,10 @@ async function openDirect(peerID) {
     showError("Đang chuẩn bị cuộc trò chuyện. Vui lòng đợi một chút.");
     return;
   }
-  if (state.currentCache) state.currentCache.draftContent = contentInput.value;
+  const dialogOpen = composeDialog.open;
+  composeError.hidden = true;
   const version = ++state.conversationVersion;
   const sessionVersion = state.sessionVersion, token = state.token;
-  state.currentCache = null;
-  state.threadID = "";
-  renderThreadHeading();
   try {
     let request = state.directRequestsByPeer.get(peerID);
     if (!request) {
@@ -1687,10 +1844,9 @@ async function openDirect(peerID) {
     if (!currentSessionMatches(sessionVersion, token)) return;
     reconcileThreadSummary(thread);
     renderPeerList();
-    if (composeDialog.open) composeDialog.close();
-    if (version === state.conversationVersion) await openThread(thread.id);
+    if (version === state.conversationVersion && (!dialogOpen || composeDialog.open)) await openThread(thread.id);
   } catch (error) {
-    if (version === state.conversationVersion && currentSessionMatches(sessionVersion, token)) showError(error);
+    if (version === state.conversationVersion && currentSessionMatches(sessionVersion, token)) showComposeError(error);
   }
 }
 
@@ -1702,7 +1858,6 @@ function renderMembers(cache) {
     const item = document.createElement("li");
     const label = document.createElement("span");
     label.textContent = `${member.username} · ${member.role === "admin" ? "Quản trị viên" : "Thành viên"}`;
-    label.append(createPresenceLabel(member.id));
     item.append(label);
     if (admin && member.id !== state.currentUserID) {
       const remove = document.createElement("button");
@@ -1820,12 +1975,21 @@ async function recoverCreatedGroup(creation) {
   }
 }
 
+function showComposeError(error) {
+  if (!composeDialog.open) return showError(error);
+  composeError.textContent = errorMessage(error);
+  composeError.hidden = false;
+}
 function openComposeDialog(mode = "direct") {
+  if (recording) stopRecording();
+  peopleSearch.value = "";
+  renderPeople();
   setComposeMode(mode);
   if (!composeDialog.open) composeDialog.showModal();
   requestAnimationFrame(() => (mode === "group" ? groupForm.elements.name : peopleSearch).focus());
 }
 function setComposeMode(mode) {
+  composeError.hidden = true;
   const group = mode === "group";
   directTab.setAttribute("aria-selected", String(!group));
   groupTab.setAttribute("aria-selected", String(group));
@@ -1868,10 +2032,23 @@ conversationFilters.addEventListener("click", (event) => {
   }
   renderPeerList();
 });
-peopleSearch.addEventListener("input", () => {
+function filterPeople() {
   const query = peopleSearch.value.trim().toLocaleLowerCase("vi-VN");
-  for (const option of peerList.querySelectorAll(".person-option")) option.hidden = Boolean(query) && !option.dataset.name.includes(query);
-});
+  let found = false;
+  for (const option of peerList.children) {
+    option.hidden = !option.dataset.name.includes(query);
+    if (!option.hidden) found = true;
+  }
+  peopleEmpty.hidden = found;
+}
+peopleSearch.addEventListener("input", filterPeople);
+for (const [search, list] of [[peopleSearch, peerList], [conversationSearch, directThreadList]]) {
+  search.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.repeat) return;
+    event.preventDefault();
+    list.querySelector("button:not([hidden]):enabled")?.click();
+  });
+}
 groupUserSearch.addEventListener("input", () => {
   const query = groupUserSearch.value.trim().toLocaleLowerCase("vi-VN");
   for (const option of groupUsers.querySelectorAll("label")) option.hidden = Boolean(query) && !option.dataset.name.includes(query);
@@ -1886,8 +2063,9 @@ newMessagesButton.addEventListener("click", () => {
   scheduleReadMarker();
 });
 backToListButton.addEventListener("click", () => {
-  membersPanel.hidden = true;
-  chatView.hidden = true;
+  if (state.currentCache) state.currentCache.draftContent = contentInput.value;
+  resetConversation();
+  renderPeerList();
 });
 
 groupForm.addEventListener("submit", async (event) => {
@@ -1897,6 +2075,7 @@ groupForm.addEventListener("submit", async (event) => {
   const creation = { threadID: "", conversationVersion: state.conversationVersion };
   state.groupCreation = creation;
   createGroupButton.disabled = true;
+  composeError.hidden = true;
   showError(""); showNotice("");
   const memberIDs = [...groupUsers.querySelectorAll("input:checked")].map((input) => input.value);
   try {
@@ -1923,7 +2102,7 @@ groupForm.addEventListener("submit", async (event) => {
     } else {
       state.groupCreation = null;
       createGroupButton.disabled = false;
-      showError(error);
+      showComposeError(error);
     }
   }
 });
@@ -2058,6 +2237,7 @@ loginForm.addEventListener("submit", async (event) => {
 
 messageForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (event.submitter === sendButton) contentInput.focus({ preventScroll: true });
   if (state.currentCache?.summary?.kind === "direct") {
     await sendE2EEFromForm();
     return;
@@ -2105,6 +2285,7 @@ messageForm.addEventListener("submit", async (event) => {
     if (state.currentCache === cache) {
       if (contentInput.value === pending.content) {
         contentInput.value = "";
+        resizeComposer();
       } else {
         cache.draftContent = contentInput.value;
         showNotice("Tin trước đã gửi; nội dung đã sửa vẫn ở ô nhập. Bấm Gửi để gửi thành tin mới.");
@@ -2130,10 +2311,8 @@ messageForm.addEventListener("submit", async (event) => {
 });
 
 contentInput.addEventListener("input", () => {
-  if (contentInput.style) {
-    contentInput.style.height = "auto";
-    contentInput.style.height = `${Math.min(contentInput.scrollHeight, 144)}px`;
-  }
+  resizeComposer();
+  updateDraftAvailability();
   const cache = state.currentCache;
   if (!cache) return;
   cache.draftContent = contentInput.value;
@@ -2146,9 +2325,9 @@ contentInput.addEventListener("input", () => {
   }
 });
 contentInput.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault();
-    if (!sendButton.disabled) messageForm.requestSubmit();
+    if (!event.repeat && !sendButton.disabled) messageForm.requestSubmit(sendButton);
   }
 });
 
@@ -2173,38 +2352,186 @@ emojiToggle.addEventListener("click", () => {
 });
 document.addEventListener("click", (event) => {
   if (!emojiWrapper.contains(event.target)) closeEmojiPicker();
+  for (const menu of document.querySelectorAll(".message-menu[open], .account-menu[open]")) {
+    if (!menu.contains(event.target)) menu.open = false;
+  }
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !emojiPicker.hidden) {
-    event.preventDefault();
+  if (event.key !== "Escape" || composeDialog.open || event.isComposing) return;
+  const menu = document.querySelector(".message-menu[open], .account-menu[open]");
+  if (recording) {
+    cancelRecording();
+  } else if (!emojiPicker.hidden) {
     closeEmojiPicker({ restoreFocus: true });
-  }
-});
-
-attachmentButton.addEventListener("click", () => {
-  if (state.currentCache?.summary?.kind !== "direct") {
-    showNotice("Tệp mã hóa đầu cuối hiện chỉ hỗ trợ chat cá nhân; chat nhóm chưa có E2EE.");
+  } else if (menu) {
+    menu.open = false;
+    menu.querySelector("summary").focus();
+  } else if (!membersPanel.hidden) {
+    membersPanel.hidden = true;
+    membersButton.focus();
+  } else {
     return;
   }
-  attachmentInput.click();
+  event.preventDefault();
 });
-attachmentInput.addEventListener("change", () => {
-  const file = attachmentInput.files?.[0] || null;
-  if (!file) { clearSelectedAttachment(); return; }
+
+function voiceClock(seconds) {
+  return [Math.floor(seconds / 60), seconds % 60].map(value => String(value).padStart(2, "0")).join(":");
+}
+
+function isAudio(type) {
+  return audioTypes.has(type?.split(";")[0].toLowerCase());
+}
+
+function releaseRecording() {
+  const session = recording;
+  if (!session) return;
+  // Invalidate before stopping. Permission and recorder events may arrive after a thread switch.
+  recording = null;
+  clearTimeout(session.timer);
+  if (session.recorder?.state === "recording") session.recorder.stop();
+  session.stream?.getTracks().forEach(track => track.stop());
+  voiceRecording.hidden = true;
+  messageForm.dataset.recording = "false";
+}
+
+function cancelRecording(error = "") {
+  releaseRecording();
+  updateSendButton();
+  if (error) showError(error);
+  if (!composeDialog.open) voiceButton.focus({ preventScroll: true });
+}
+
+function stopRecording() {
+  const session = recording;
+  if (!session) return;
+  if (!session.recorder) return cancelRecording();
+  if (session.recorder.state !== "recording") return;
+  clearTimeout(session.timer);
+  session.duration = Math.min(voiceLimitSeconds, Math.ceil((performance.now() - session.started) / 1000));
+  voiceStop.disabled = true;
+  voiceStatus.textContent = "Đang lưu…";
+  session.recorder.stop();
+  session.stream.getTracks().forEach(track => track.stop());
+}
+
+function updateRecordingTime(session) {
+  if (recording !== session) return;
+  const seconds = Math.floor((performance.now() - session.started) / 1000);
+  voiceTime.textContent = voiceClock(seconds);
+  if (seconds >= voiceLimitSeconds) return stopRecording();
+  session.timer = setTimeout(() => updateRecordingTime(session), 250);
+}
+
+function finishRecording(session) {
+  if (recording !== session) return;
+  if (!session.duration || !session.bytes) return cancelRecording("Chưa thu được âm thanh. Hãy ghi lại.");
+  const type = session.chunks[0].type || session.recorder.mimeType;
+  const extension = { "audio/mp4": "m4a", "audio/webm": "webm", "audio/ogg": "ogg" }[type.split(";")[0]];
+  if (!extension) return cancelRecording("Trình duyệt không hỗ trợ định dạng ghi âm này.");
+  const file = new File(session.chunks, `Ghi-am-${Date.now()}.${extension}`, { type });
+  releaseRecording();
+  updateSendButton();
+  selectAttachment(file, session.duration);
+}
+
+async function startRecording() {
+  if (recording || voiceButton.disabled || !canSendE2EE(state.currentCache)) return;
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    showError("Hãy mở trang bằng HTTPS hoặc localhost trên trình duyệt hỗ trợ ghi âm.");
+    return;
+  }
+  const session = { cache: state.currentCache, chunks: [], bytes: 0 };
+  recording = session;
+  activeAudio?.player.pause();
+  showError("");
+  voiceRecording.hidden = false;
+  messageForm.dataset.recording = "true";
+  voiceStatus.textContent = "Đang chờ micro…";
+  voiceTime.textContent = "";
+  voiceStop.hidden = true;
+  updateSendButton();
+  voiceCancel.focus();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (recording !== session) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    session.stream = stream;
+    const mimeType = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus", "audio/webm"]
+      .find(type => MediaRecorder.isTypeSupported(type));
+    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : {});
+    session.recorder = recorder;
+    recorder.ondataavailable = ({ data }) => {
+      if (recording !== session || !data.size) return;
+      session.bytes += data.size;
+      if (session.bytes > maximumAttachmentBytes) return cancelRecording("Bản ghi vượt quá 20 MiB. Hãy ghi đoạn ngắn hơn.");
+      session.chunks.push(data);
+    };
+    recorder.onerror = () => {
+      if (recording === session) cancelRecording("Ghi âm bị gián đoạn. Hãy kiểm tra micro và thử lại.");
+    };
+    recorder.onstop = () => finishRecording(session);
+    recorder.start(1000);
+    session.started = performance.now();
+    voiceStatus.textContent = "Đang ghi";
+    voiceStop.hidden = false;
+    voiceStop.disabled = false;
+    voiceStop.focus();
+    updateRecordingTime(session);
+  } catch (error) {
+    if (recording !== session) return;
+    cancelRecording(error.name === "NotAllowedError" ? "Hãy cho phép trang sử dụng micro trong cài đặt trình duyệt rồi thử lại."
+      : error.name === "NotFoundError" ? "Không tìm thấy micro. Hãy kết nối micro và thử lại."
+      : "Không thể bắt đầu ghi âm. Hãy kiểm tra micro và thử lại.");
+  }
+}
+
+voiceButton.addEventListener("click", startRecording);
+voiceCancel.addEventListener("click", () => cancelRecording());
+voiceStop.addEventListener("click", stopRecording);
+voicePreview.addEventListener("play", () => activeAudio?.player.pause());
+
+function selectAttachment(file, duration = 0) {
+  if (!file || attachmentButton.disabled) return;
   if (file.size <= 0 || file.size > maximumAttachmentBytes) {
-    clearSelectedAttachment();
     showError(file.size <= 0 ? "Tệp phải lớn hơn 0 byte." : "Tệp không được vượt quá 20 MiB.");
     return;
   }
+  state.currentCache.preparedAttachment = null;
+  clearSelectedAttachment();
   selectedAttachmentFile = file;
-  attachmentName.textContent = safeAttachmentName(file.name);
+  voiceDuration = duration;
+  attachmentName.textContent = duration ? `Tin nhắn thoại · ${voiceClock(duration)}` : safeAttachmentName(file.name);
   attachmentSize.textContent = `${formatBytes(file.size)} · Sẽ mã hóa trước khi tải lên`;
   attachmentDraft.hidden = false;
+  if (isAudio(file.type)) {
+    previewURL = URL.createObjectURL(file);
+    voicePreview.src = previewURL;
+    voicePreview.hidden = false;
+  }
+  updateSendButton();
   showError("");
-  contentInput.focus();
+  if (duration) voicePreview.focus({ preventScroll: true });
+  else contentInput.focus();
+}
+attachmentButton.addEventListener("click", () => attachmentInput.click());
+attachmentInput.addEventListener("change", () => {
+  selectAttachment(attachmentInput.files?.[0]);
+  attachmentInput.value = "";
+});
+contentInput.addEventListener("paste", (event) => {
+  const file = event.clipboardData?.files[0];
+  if (!file || attachmentButton.disabled) return;
+  event.preventDefault();
+  selectAttachment(file);
 });
 removeAttachmentButton.addEventListener("click", () => {
   clearSelectedAttachment();
+  state.currentCache.preparedAttachment = null;
+  updateSendButton();
+  showError("");
   contentInput.focus();
 });
 
@@ -2228,12 +2555,20 @@ loadOlderButton.addEventListener("click", loadOlderMessages);
 historyElement.addEventListener("scroll", () => {
   scheduleReadMarker();
   if (atConversationBottom()) newMessagesButton.hidden = true;
+  else if (historyElement.scrollTop <= 48) void loadOlderMessages();
 });
 window.addEventListener("scroll", scheduleReadMarker);
-window.addEventListener("resize", scheduleReadMarker);
+window.addEventListener("resize", () => {
+  if (state.currentCache) resizeComposer();
+  scheduleReadMarker();
+});
 
+window.addEventListener("pagehide", () => {
+  if (recording) cancelRecording();
+});
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") {
+    if (recording) stopRecording();
     if (state.socket?.readyState === WebSocket.OPEN) {
       clearSocketHealthTimer();
     }
