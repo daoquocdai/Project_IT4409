@@ -78,6 +78,20 @@ func (h *Handler) RemoveMember(c *gin.Context) {
 	c.JSON(http.StatusOK, messagedto.ToMessageResponse(message))
 }
 
+func (h *Handler) ManageGroup(c *gin.Context) {
+	actor, ok := authenticatedUserID(c)
+	if !ok {
+		c.Status(401)
+		return
+	}
+	message, err := h.service.ManageGroup(c.Request.Context(), actor, c.Param("id"), c.Param("user_id"))
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(200, messagedto.ToMessageResponse(message))
+}
+
 func (h *Handler) Leave(c *gin.Context) {
 	actor, ok := authenticatedUserID(c)
 	if !ok {

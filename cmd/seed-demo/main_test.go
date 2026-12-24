@@ -36,13 +36,13 @@ func (a *testAccounts) Register(_ context.Context, name, credential string, kdf 
 
 func TestSeedCreatesValidVaultsAndDoesNotReplaceAccounts(t *testing.T) {
 	a := &testAccounts{users: make(map[string]e2ee.KDFProfile)}
-	if err := seed(context.Background(), a); err != nil {
+	if err := seed(context.Background(), a, demoUsers); err != nil {
 		t.Fatal(err)
 	}
 	if a.created != len(demoUsers) {
 		t.Fatalf("created %d accounts, want %d", a.created, len(demoUsers))
 	}
-	if err := seed(context.Background(), a); err != nil {
+	if err := seed(context.Background(), a, demoUsers); err != nil {
 		t.Fatal(err)
 	}
 	if a.created != len(demoUsers) {

@@ -76,7 +76,9 @@ SELECT
     t.id, t.external_id, t.kind, COALESCE(t.name, '') AS name,
     mine.role,
     COALESCE(peer.external_id, '00000000-0000-0000-0000-000000000000'::UUID) AS peer_external_id,
-    COALESCE(peer.username, '') AS peer_username,
+    CASE WHEN peer.delete_after IS NOT NULL THEN 'Tài khoản đã xóa'
+         WHEN CASE WHEN mine.user_id < peer.id THEN rel.high_blocked ELSE rel.low_blocked END THEN 'Người dùng không tồn tại'
+         ELSE COALESCE(peer.username, '') END AS peer_username,
     t.last_seq, mine.joined_seq, mine.last_read_seq,
     COALESCE(other.last_read_seq, 0)::BIGINT AS peer_last_read_seq,
     (SELECT COUNT(*) FROM participants AS member
@@ -103,6 +105,7 @@ LEFT JOIN participants AS other
  AND other.user_id <> mine.user_id
  AND other.left_seq IS NULL
 LEFT JOIN users AS peer ON peer.id = other.user_id
+LEFT JOIN contacts AS rel ON rel.low_id=LEAST(mine.user_id,peer.id) AND rel.high_id=GREATEST(mine.user_id,peer.id)
 LEFT JOIN messages AS last_message
   ON last_message.thread_id = t.id AND last_message.seq = t.last_seq
 LEFT JOIN users AS last_sender ON last_sender.id = last_message.sender_id
@@ -168,7 +171,9 @@ SELECT
     t.id, t.external_id, t.kind, COALESCE(t.name, '') AS name,
     mine.role,
     COALESCE(peer.external_id, '00000000-0000-0000-0000-000000000000'::UUID) AS peer_external_id,
-    COALESCE(peer.username, '') AS peer_username,
+    CASE WHEN peer.delete_after IS NOT NULL THEN 'Tài khoản đã xóa'
+         WHEN CASE WHEN mine.user_id < peer.id THEN rel.high_blocked ELSE rel.low_blocked END THEN 'Người dùng không tồn tại'
+         ELSE COALESCE(peer.username, '') END AS peer_username,
     t.last_seq, mine.joined_seq, mine.last_read_seq,
     COALESCE(other.last_read_seq, 0)::BIGINT AS peer_last_read_seq,
     (SELECT COUNT(*) FROM participants AS member
@@ -195,6 +200,7 @@ LEFT JOIN participants AS other
  AND other.user_id <> mine.user_id
  AND other.left_seq IS NULL
 LEFT JOIN users AS peer ON peer.id = other.user_id
+LEFT JOIN contacts AS rel ON rel.low_id=LEAST(mine.user_id,peer.id) AND rel.high_id=GREATEST(mine.user_id,peer.id)
 LEFT JOIN messages AS last_message
   ON last_message.thread_id = t.id AND last_message.seq = t.last_seq
 LEFT JOIN users AS last_sender ON last_sender.id = last_message.sender_id

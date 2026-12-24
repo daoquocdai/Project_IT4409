@@ -56,7 +56,7 @@ const groupForm = document.querySelector("#group-form");
 const groupUsers = document.querySelector("#group-users");
 const createGroupButton = document.querySelector("#create-group-button");
 const recoverGroupButton = document.querySelector("#recover-group-button");
-const membersButton = document.querySelector("#members-button");
+const membersButton = document.querySelector("#more-button");
 const membersPanel = document.querySelector("#members-panel");
 const memberList = document.querySelector("#member-list");
 const addMemberForm = document.querySelector("#add-member-form");
@@ -87,7 +87,7 @@ const groupUserSearch = document.querySelector("#group-user-search");
 const selectedMembers = document.querySelector("#selected-members");
 const callButton = document.querySelector("#call-button");
 const videoCallButton = document.querySelector("#video-call-button");
-const moreButton = document.querySelector("#more-button");
+
 const closeInfoButton = document.querySelector("#close-info-button");
 const groupManagement = document.querySelector("#group-management");
 const infoAvatar = document.querySelector("#info-avatar");
@@ -137,6 +137,12 @@ function showNotice(message) {
 }
 function errorMessage(error) {
   switch (error?.details?.error) {
+    case "Chỉ có thể thêm bạn bè hoặc người đã chấp nhận tin nhắn.": return error.details.error;
+    case "Tài khoản này đã xóa. Bạn không thể nhắn tin.":
+    case "Người dùng không tồn tại.":
+    case "Bạn đã chặn người dùng này.":
+    case "Bạn đã gửi đủ 5 tin nhắn. Hãy chờ người nhận chấp nhận.":
+    case "Hãy chấp nhận tin nhắn trước khi trả lời.": return error.details.error;
     case "invalid username or password": return "Tên tài khoản hoặc mật khẩu không đúng.";
     case "username already exists": return "Tên tài khoản đã được sử dụng.";
     case "user not found": return "Không tìm thấy tài khoản.";
@@ -177,7 +183,7 @@ function canSendPlaintext(cache) {
   return canUseThread(cache) && cache.summary.kind === "group" && !hasEncryptedMessages(cache);
 }
 function canSendE2EE(cache) {
-  return canUseThread(cache) && !cache.payloadConflict && cache.summary.kind === "direct" && Boolean(state.e2ee?.canSend(cache.summary));
+  return canUseThread(cache) && socialCanSend(cache.summary) && !cache.payloadConflict && cache.summary.kind === "direct" && Boolean(state.e2ee?.canSend(cache.summary));
 }
 function renderE2EEPanel() {
   const local = state.e2ee?.snapshot() || { status: "initializing", pending: [] };
@@ -443,6 +449,7 @@ function renderThreadHeading() {
     : thread?.kind === "direct" || hasEncryptedMessages(cache)
       ? e2eeLabels[state.e2ee?.snapshot().status] || e2eeLabels.initializing
       : "";
+  renderSocialHeader(thread);
   membersButton.hidden = !cache.active;
   if (!cache.active) membersPanel.hidden = true;
   e2eeDecryptRetry.hidden = !cache || ![...cache.decryptedViews.values()].some((view) => view.status === "error");
@@ -522,6 +529,8 @@ function resetConversation() {
   loadOlderButton.hidden = true;
 }
 function clearSession() {
+  clearAvatarCache();
+  renderInvitationNotice([]);
   if (voiceRecorder && voiceState !== "idle") voiceRecorder.cancel();
   clearVoiceDraft();
   const previousE2EE = state.e2ee;
@@ -581,6 +590,7 @@ function showChatView() {
   logoutButton.hidden = false;
   currentUsername.textContent = state.currentUsername;
   accountAvatar.textContent = avatarInitial(state.currentUsername);
+  displayAvatar(accountAvatar,peerByID(state.currentUserID));
 }
 function currentSessionMatches(sessionVersion, token) {
   return sessionVersion === state.sessionVersion && token === state.token && Boolean(token);
@@ -619,7 +629,7 @@ function membershipSnapshotMatches(snapshot) {
   return cacheSnapshotMatches(snapshot) && snapshot.membershipEpoch === snapshot.cache.membershipEpoch;
 }
 function peerByID(id) { return state.users.find((user) => user.id === id); }
-function threadTitle(thread) { return thread.kind === "group" ? thread.name : thread.peer?.username || "Chat 1-1"; }
+function threadTitle(thread) { return thread.kind === "group" ? thread.name : peerByID(thread.peer?.id)?.username || thread.peer?.username || "Chat 1-1"; }
 function avatarInitial(value) {
   return [...String(value || "H").trim()][0]?.toLocaleUpperCase("vi-VN") || "H";
 }
@@ -650,6 +660,9 @@ function renderPeerList() {
   const caches = [...state.threads.values()].filter((cache) => {
     const thread = cache.summary;
     if (!thread) return false;
+    const person = peerByID(thread.peer?.id);
+    const pending = person?.inbox === "incoming" && !unavailable(person);
+    if ((state.conversationFilter === "requests") !== pending) return false;
     if (state.conversationFilter === "group" && thread.kind !== "group") return false;
     if (state.conversationFilter === "unread" && Number(thread.unread_count || 0) < 1) return false;
     return !query || threadTitle(thread).toLocaleLowerCase("vi-VN").includes(query) ||
@@ -662,6 +675,7 @@ function renderPeerList() {
     const unread = cache.active ? Number(thread.unread_count || 0) : 0;
     button.className = `conversation-item${thread.id === state.threadID ? " active" : ""}${unread ? " unread" : ""}`;
     const avatar = document.createElement("span"); avatar.className = `avatar ${thread.kind === "group" ? "avatar-group" : ""}`; avatar.textContent = avatarInitial(threadTitle(thread));
+    displayAvatar(avatar,peerByID(thread.peer?.id));
     const copy = document.createElement("span"); copy.className = "conversation-copy";
     const top = document.createElement("span"); top.className = "conversation-top";
     const name = document.createElement("strong"); name.textContent = threadTitle(thread);
@@ -685,7 +699,7 @@ function renderPeerList() {
     directThreadList.append(empty);
   }
   peerList.replaceChildren();
-  const newPeers = state.users.filter((user) => user.id !== state.currentUserID && !directThreadForPeer(user.id));
+  const newPeers = state.users.filter((user) => !unavailable(user) && user.id !== state.currentUserID && !directThreadForPeer(user.id));
   newDirectSection.hidden = newPeers.length === 0;
   for (const user of newPeers) {
     const button = document.createElement("button");
@@ -693,6 +707,7 @@ function renderPeerList() {
     button.className = "person-option";
     button.dataset.name = user.username.toLocaleLowerCase("vi-VN");
     const avatar = document.createElement("span"); avatar.className = "avatar"; avatar.textContent = avatarInitial(user.username);
+    displayAvatar(avatar,user);
     const label = document.createElement("span"); label.textContent = user.username;
     button.append(avatar, label);
     button.disabled = !state.e2ee?.canRead();
@@ -714,15 +729,24 @@ async function loadUsers() {
       if (!me) { clearSession(); throw new Error("Tài khoản không còn tồn tại."); }
       const selected = new Set([...groupUsers.querySelectorAll('input:checked')].map((input) => input.value));
       state.users = users;
+      clearAvatarCache(new Set(users.map(person => person.avatar).filter(Boolean)));
       state.currentUsername = me.username;
       currentUsername.textContent = me.username;
+      accountAvatar.textContent = avatarInitial(me.username);
+      displayAvatar(accountAvatar,me);
+      renderInvitationNotice(users);
+      const invites = users.filter(p => p.contact === "incoming").length;
+      document.querySelector("#contacts-open").textContent = invites ? `Danh bạ và lời mời (${invites})` : "Danh bạ và lời mời";
+      const pending = users.filter(p => !unavailable(p) && p.inbox === "incoming").length;
+      document.querySelector("#requests-filter").textContent = pending ? `Tin nhắn từ người lạ (${pending})` : "Tin nhắn từ người lạ";
       groupUsers.replaceChildren();
-      for (const user of users.filter((user) => user.id !== state.currentUserID)) {
+      for (const user of users.filter((user) => eligibleGroupContact(user) && user.id !== state.currentUserID)) {
         const label = document.createElement("label");
         label.dataset.name = user.username.toLocaleLowerCase("vi-VN");
         const checkbox = document.createElement("input");
         checkbox.type = "checkbox"; checkbox.value = user.id; checkbox.checked = selected.has(user.id);
         const name = document.createElement("span"); name.textContent = user.username;
+        label.hidden = !label.dataset.name.includes(groupUserSearch.value.trim().toLocaleLowerCase("vi-VN"));
         label.append(checkbox, name); groupUsers.append(label);
       }
       renderSelectedMembers();
@@ -854,6 +878,10 @@ async function loadThreads(catchUpCached = false) {
         const serial = state.membershipSerial;
         const readSerial = state.readSerial;
         const threads = await apiRequest("/threads");
+        // Classify an incoming first message before displaying its conversation.
+        if (threads.some(t => t.kind === "direct" && t.last_message?.sender_id &&
+            t.last_message.sender_id !== state.currentUserID &&
+            !["accepted","incoming"].includes(peerByID(t.peer?.id)?.inbox))) await loadUsers();
         if (!currentSessionMatches(sessionVersion, token)) return;
         // Membership/read changes after GET began invalidate its permissions/counts.
         if (serial !== state.membershipSerial || readSerial !== state.readSerial) {
@@ -1742,6 +1770,7 @@ async function sendE2EEFromForm() {
     }
   } finally {
     cache.e2eeSending = false;
+    if (cache === state.currentCache) void refreshContacts().catch(showError);
     if (state.e2ee === client) renderE2EEPanel();
     if (currentConversationMatches(snapshot)) {
       updateSendButton();
@@ -1784,6 +1813,7 @@ async function sendVoiceDraft() {
     }
   } finally {
     cache.e2eeSending = false;
+    if (cache === state.currentCache) void refreshContacts().catch(showError);
     if (state.e2ee === client) renderE2EEPanel();
     if (state.currentCache === cache) updateSendButton();
   }
@@ -1944,35 +1974,63 @@ async function openDirect(peerID) {
   }
 }
 
+function eligibleGroupContact(user) {
+  return !unavailable(user) && (user.contact === "friends" || user.inbox === "accepted");
+}
 function renderMembers(cache) {
   if (state.currentCache !== cache || membersPanel.hidden) return;
+  const expandedMember = memberList.querySelector("details[open]")?.dataset.member;
   memberList.replaceChildren();
   const admin = canUseThread(cache) && cache.summary.role === "admin";
   for (const member of cache.members || []) {
     const item = document.createElement("li");
     const label = document.createElement("span");
-    label.textContent = `${member.username} · ${member.role === "admin" ? "Quản trị viên" : "Thành viên"}`;
-    item.append(label);
+    label.className = "group-member-name";
+    label.textContent = member.username;
+    const role = document.createElement("small");
+    role.textContent = member.role === "admin" ? "Quản trị viên" : "Thành viên";
+    label.append(role);
+    const avatar = document.createElement("span");
+    avatar.className = "avatar"; avatar.textContent = avatarInitial(member.username);
+    displayAvatar(avatar,peerByID(member.id));
+    item.append(avatar,label);
     if (admin && member.id !== state.currentUserID) {
       const remove = document.createElement("button");
       remove.type = "button";
       remove.textContent = "Xóa";
       remove.disabled = Boolean(cache.memberMutation);
       remove.addEventListener("click", () => changeMembership(cache, "remove", member.id));
-      item.append(remove);
+      const promote = document.createElement("button");
+      promote.type = "button"; promote.textContent = "Chuyển quyền quản trị";
+      promote.disabled = Boolean(cache.memberMutation);
+      promote.onclick = () => {
+        if (window.confirm("Chuyển quyền quản trị cho " + member.username + "? Bạn sẽ trở thành thành viên.")) void changeMembership(cache,"transfer",member.id);
+      };
+      const menu = document.createElement("details");
+      menu.className = "member-options";
+      menu.dataset.member = member.id;
+      menu.open = member.id === expandedMember;
+      const toggle = document.createElement("summary");
+      toggle.textContent = "⋯"; toggle.setAttribute("aria-label","Tùy chọn cho " + member.username);
+      menu.append(toggle,promote,remove); item.append(menu);
     }
     memberList.append(item);
   }
+  const dissolve = document.querySelector("#dissolve-group");
+  dissolve.hidden = !admin;
+  dissolve.disabled = Boolean(cache.memberMutation);
   addMemberForm.hidden = !admin;
   const selected = addMemberUser.value;
   addMemberUser.replaceChildren();
   const memberIDs = new Set((cache.members || []).map((member) => member.id));
-  for (const user of state.users.filter((user) => !memberIDs.has(user.id))) {
+  for (const user of state.users.filter((user) => eligibleGroupContact(user) && !memberIDs.has(user.id) && user.username.includes(document.querySelector("#group-invite-search").value.trim().toLocaleLowerCase("vi-VN")))) {
     const option = document.createElement("option");
     option.value = user.id; option.textContent = user.username;
     addMemberUser.append(option);
   }
   if ([...addMemberUser.options].some((option) => option.value === selected)) addMemberUser.value = selected;
+  const inviteHint = document.querySelector("#group-invite-hint");
+  inviteHint.textContent = addMemberUser.options.length ? "" : "Chưa có liên hệ phù hợp để thêm.";
   addMemberButton.disabled = !admin || !cache.members || !addMemberUser.options.length || Boolean(cache.memberMutation);
   leaveButton.disabled = !canUseThread(cache) || Boolean(cache.memberMutation);
 }
@@ -1981,6 +2039,11 @@ function renderConversationInfo(cache = state.currentCache) {
   const thread = cache.summary;
   const title = threadTitle(thread);
   infoAvatar.textContent = avatarInitial(title);
+  const person = peerByID(thread.peer?.id);
+  displayAvatar(infoAvatar,person);
+  const actions = document.querySelector("#info-contact-actions");
+  actions.replaceChildren();
+  contactActions(actions,person,true);
   infoTitle.textContent = title;
   infoDescription.textContent = thread.kind === "group"
     ? `${thread.member_count} thành viên · ${thread.role === "admin" ? "Bạn là quản trị viên" : "Bạn là thành viên"}`
@@ -2021,10 +2084,12 @@ async function changeMembership(cache, action, userID = "") {
   const request = {};
   cache.memberMutation = request;
   renderMembers(cache);
-  const path = action === "leave" ? `/threads/${cache.threadID}/leave`
+  const path = action === "transfer" ? `/threads/${cache.threadID}/admin/${userID}`
+    : action === "dissolve" ? `/threads/${cache.threadID}/group`
+    : action === "leave" ? `/threads/${cache.threadID}/leave`
     : `/threads/${cache.threadID}/members${action === "remove" ? `/${userID}` : ""}`;
   try {
-    const message = await apiRequest(path, { method: action === "remove" ? "DELETE" : "POST",
+    const message = await apiRequest(path, { method: ["remove","dissolve"].includes(action) ? "DELETE" : "POST",
       headers: { "Content-Type": "application/json" },
       ...(action === "add" ? { body: JSON.stringify({ user_id: userID }) } : {}) });
     if (!cacheSnapshotMatches(snapshot)) return;
@@ -2129,7 +2194,6 @@ groupUsers.addEventListener("change", renderSelectedMembers);
 closeInfoButton.addEventListener("click", () => { membersPanel.hidden = true; });
 callButton.addEventListener("click", () => window.MiniHermesGroupCalls?.start(state.currentCache?.summary, "audio", state.currentUserID));
 videoCallButton.addEventListener("click", () => window.MiniHermesGroupCalls?.start(state.currentCache?.summary, "video", state.currentUserID));
-moreButton.addEventListener("click", () => showNotice("Các thao tác bổ sung sẽ xuất hiện tại đây khi được hỗ trợ."));
 newMessagesButton.addEventListener("click", () => {
   historyElement.scrollTop = historyElement.scrollHeight;
   newMessagesButton.hidden = true;
@@ -2195,6 +2259,12 @@ membersButton.addEventListener("click", () => {
 addMemberForm.addEventListener("submit", (event) => {
   event.preventDefault();
   if (state.currentCache && addMemberUser.value) void changeMembership(state.currentCache, "add", addMemberUser.value);
+});
+document.querySelector("#group-invite-search").addEventListener("input", () => {
+  if (state.currentCache) renderMembers(state.currentCache);
+});
+document.querySelector("#dissolve-group").addEventListener("click", () => {
+  if (state.currentCache && window.confirm("Giải tán nhóm này? Tất cả thành viên sẽ rời nhóm và không thể gửi thêm tin nhắn.")) void changeMembership(state.currentCache,"dissolve");
 });
 leaveButton.addEventListener("click", () => {
   if (state.currentCache) void changeMembership(state.currentCache, "leave");

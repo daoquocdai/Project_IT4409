@@ -18,10 +18,11 @@ type TicketConsumer interface {
 }
 
 type Handler struct {
-	hub     *Hub
-	jwt     *token.JWT
-	tickets TicketConsumer
-	origins []string
+	AccountActive func(context.Context, string) (bool, error)
+	hub           *Hub
+	jwt           *token.JWT
+	tickets       TicketConsumer
+	origins       []string
 }
 
 func NewHandler(hub *Hub, jwt *token.JWT, tickets TicketConsumer, origins []string) *Handler {
@@ -53,6 +54,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if h.AccountActive != nil {
+		active, checkErr := h.AccountActive(ctx, userID)
+		if checkErr != nil {
+			http.Error(w, "temporarily unavailable", 503)
+			return
+		}
+		if !active {
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: h.origins})
 	if err != nil {
 		return
@@ -62,7 +74,26 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = conn.CloseNow()
 		return
 	}
-	<-conn.CloseRead(r.Context()).Done()
+	closed := conn.CloseRead(ctx).Done()
+	if h.AccountActive == nil {
+		<-closed
+	} else {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+	watch:
+		for {
+			select {
+			case <-closed:
+				break watch
+			case <-ticker.C:
+				active, err := h.AccountActive(ctx, userID)
+				if err != nil || !active {
+					_ = conn.CloseNow()
+					break watch
+				}
+			}
+		}
+	}
 	h.hub.remove(client)
 }
 

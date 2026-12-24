@@ -54,7 +54,9 @@ type Member struct {
 type MembershipAction string
 
 const (
-	AddMember    MembershipAction = "add"
-	RemoveMember MembershipAction = "remove"
-	LeaveGroup   MembershipAction = "leave"
+	AddMember     MembershipAction = "add"
+	RemoveMember  MembershipAction = "remove"
+	TransferAdmin MembershipAction = "transfer"
+	DissolveGroup MembershipAction = "dissolve"
+	LeaveGroup    MembershipAction = "leave"
 )

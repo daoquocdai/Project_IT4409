@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/daoquocdai/chat-api/internal/social"
 
 	"github.com/daoquocdai/chat-api/internal/database/sqlc"
 	"github.com/daoquocdai/chat-api/internal/e2ee"
@@ -46,6 +47,9 @@ func (r *PostgresRepository) CreateOrGetDirect(
 			return fmt.Errorf("lock direct thread users: expected 2 users, got %d", len(lockedUsers))
 		}
 
+		if err := social.CheckContact(ctx, tx, creatorID, peerID); err != nil {
+			return err
+		}
 		threadID, err := queries.GetDirectThreadByParticipants(
 			ctx,
 			sqlc.GetDirectThreadByParticipantsParams{UserLowID: lowID, UserHighID: highID},

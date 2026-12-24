@@ -138,6 +138,20 @@ Set-Location 'D:\DATA\Visual\Project_IT4409'
 docker compose up -d --build
 ```
 
+### Danh bạ và quyền riêng tư
+
+- Trong **Danh bạ và lời mời**, tìm tài khoản để gửi hoặc chấp nhận lời mời kết bạn, chặn và bỏ chặn.
+- Tin nhắn đầu tiên từ người chưa kết bạn xuất hiện trong **Tin nhắn từ người lạ** của người nhận. Người gửi có tối đa 5 tin cho đến khi người nhận chấp nhận tin nhắn hoặc hai bên trở thành bạn bè. Chấp nhận tin nhắn chỉ mở cuộc trò chuyện. Những đoạn chat đã có lịch sử trước khi cập nhật vẫn nhắn được.
+- Trong menu tài khoản, chọn **Đổi ảnh đại diện** để tải ảnh JPEG hoặc PNG, tối đa 2 MB và 4096 × 4096 pixel.
+- Chọn **Xóa tài khoản** để bắt đầu thời hạn 30 ngày. Đăng nhập đúng trong thời hạn này sẽ kích hoạt lại tài khoản. Khi hết hạn, hệ thống từ chối đăng nhập và dọn thông tin xác thực, ảnh cùng khóa riêng đã sao lưu. Định danh nội bộ được giữ để hiển thị các cuộc trò chuyện cũ.
+
+### Quản lý nhóm
+
+Trong **Danh bạ → Đã gửi**, chọn **Thu hồi lời mời** để hủy yêu cầu kết bạn còn chờ.
+Khi tạo nhóm hoặc thêm thành viên, danh sách tìm kiếm chỉ hiện bạn bè và những người đã chấp nhận cuộc trò chuyện riêng với người mời.
+
+Trong nhóm, mở **… → Thành viên**. Quản trị viên có thể mở menu cạnh tên một thành viên để chuyển quyền quản trị. Người chuyển quyền trở thành thành viên thường. **Giải tán nhóm** kết thúc tư cách thành viên của tất cả mọi người và đóng cuộc gọi nhóm đang mở.
+
 ### Tài khoản mẫu cho môi trường local
 
 Docker Compose tự tạo các tài khoản dưới đây sau khi chạy migration. Tên đăng nhập

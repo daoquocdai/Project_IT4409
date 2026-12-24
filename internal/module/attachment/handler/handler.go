@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/daoquocdai/chat-api/internal/social"
 	"io"
 	"log"
 	"net/http"
@@ -194,6 +195,9 @@ func (h *Handler) writeUploadError(c *gin.Context, err error) {
 	c.JSON(http.StatusBadRequest, gin.H{"error": "invalid multipart upload"})
 }
 func (h *Handler) writeError(c *gin.Context, err error) {
+	if social.WriteError(c, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, attachmentmodel.ErrInvalidThreadID), errors.Is(err, attachmentmodel.ErrInvalidID), errors.Is(err, attachmentmodel.ErrEmptyFile):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

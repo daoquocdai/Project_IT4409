@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"github.com/daoquocdai/chat-api/internal/social"
 	"sort"
 	"time"
 
@@ -109,6 +110,9 @@ func (r *PostgresRepository) send(
 
 		expectedFormat := "plaintext"
 		if thread.Kind == "direct" {
+			if err := social.ReserveMessage(ctx, tx, thread.ID, senderID); err != nil {
+				return err
+			}
 			expectedFormat = "e2ee_v2"
 		}
 		if contentFormat != expectedFormat {

@@ -25,8 +25,8 @@ type accountService interface {
 	Register(context.Context, string, string, e2ee.KDFProfile, e2ee.UploadRequest, e2ee.EncryptedRecord) (model.User, error)
 }
 
-func seed(ctx context.Context, accounts accountService) error {
-	for _, username := range demoUsers {
+func seed(ctx context.Context, accounts accountService, names []string) error {
+	for _, username := range names {
 		_, err := accounts.AuthParams(ctx, username)
 		if err == nil {
 			log.Printf("demo account %q already exists; left unchanged", username)
@@ -85,7 +85,27 @@ func main() {
 		log.Fatal(err)
 	}
 	defer pool.Close()
-	if err := seed(ctx, service.New(repository.New(pool), nil)); err != nil {
+	rows, err := pool.Query(ctx, `SELECT name FROM unnest($1::text[]) AS names(name)
+ WHERE NOT EXISTS (SELECT FROM seeded_demo_users WHERE username=name)`, demoUsers)
+	if err != nil {
+		log.Fatal(err)
+	}
+	var pending []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			log.Fatal(err)
+		}
+		pending = append(pending, name)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		log.Fatal(err)
+	}
+	if err := seed(ctx, service.New(repository.New(pool), nil), pending); err != nil {
+		log.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO seeded_demo_users(username) SELECT unnest($1::text[]) ON CONFLICT DO NOTHING`, pending); err != nil {
 		log.Fatal(err)
 	}
 }

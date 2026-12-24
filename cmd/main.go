@@ -1,8 +1,9 @@
 package main
 
-import ( 
+import (
 	"context"
 	"fmt"
+	"github.com/daoquocdai/chat-api/internal/social"
 	"log"
 
 	"github.com/daoquocdai/chat-api/config"
@@ -81,7 +82,10 @@ func run() error {
 
 	userRepository := userrepository.New(pool)
 	userService := userservice.New(userRepository, jwtManager)
+	profiles := social.Handler{Pool: pool}
 	userHandler := userhandler.New(userService)
+	userHandler.Directory = profiles.Directory
+	go profiles.Cleanup(ctx)
 
 	e2eeRepository := e2eerepository.New(pool)
 	e2eeService := e2eeservice.New(e2eeRepository, userService)
@@ -121,11 +125,16 @@ func run() error {
 		messageHandler,
 		wsTicketHandler,
 		e2eeHandler,
-		authmiddleware.RequireAuthentication(jwtManager),
+		authmiddleware.RequireAuthentication(jwtManager, profiles.Active),
 		callHandler,
 		attachmentHandler,
 	)
 
+	accounts := router.Group("", authmiddleware.RequireAuthentication(jwtManager, profiles.Active))
+	accounts.POST("/contacts/:peer/:action", profiles.Change)
+	accounts.PUT("/account/avatar", profiles.Upload)
+	accounts.DELETE("/account", profiles.Delete)
+	accounts.GET("/avatars/:version", profiles.Avatar)
 	log.Printf("starting HTTP server on %s", cfg.HTTPAddress)
 	return router.Run(cfg.HTTPAddress)
 }

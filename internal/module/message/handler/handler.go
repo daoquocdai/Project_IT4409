@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/daoquocdai/chat-api/internal/social"
 	"io"
 	"log"
 	"net/http"
@@ -205,6 +206,9 @@ func authenticatedUserID(c *gin.Context) (string, bool) {
 }
 
 func writeError(c *gin.Context, err error) {
+	if social.WriteError(c, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, model.ErrThreadIDRequired),
 		errors.Is(err, model.ErrInvalidThreadID),

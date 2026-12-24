@@ -11,6 +11,7 @@ import (
 )
 
 type Repository interface {
+	CompleteLogin(ctx context.Context, id string) error
 	CreateAccount(ctx context.Context, registration model.AccountRegistration) (model.User, error)
 	GetAuthParamsByUsername(ctx context.Context, username string) (model.AuthParams, error)
 	GetCredentialsByUsername(ctx context.Context, username string) (model.Credentials, error)
@@ -101,6 +102,9 @@ func (s *Service) Login(ctx context.Context, username, authCredential string) (m
 		return model.LoginResult{}, err
 	}
 
+	if err := s.repository.CompleteLogin(ctx, credentials.User.ExternalID); err != nil {
+		return model.LoginResult{}, err
+	}
 	accessToken, err := s.tokens.Create(credentials.User.ExternalID)
 	if err != nil {
 		return model.LoginResult{}, err

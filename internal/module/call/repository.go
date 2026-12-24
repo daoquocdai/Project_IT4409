@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/daoquocdai/chat-api/internal/social"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -36,6 +37,9 @@ func (r *Repository) Create(ctx context.Context, actor, thread, requestID, media
 			return ErrForbidden
 		}
 		if err != nil {
+			return err
+		}
+		if err := social.CheckContact(ctx, tx, callerID, calleeID); err != nil {
 			return err
 		}
 		// Serialize retries for this logical request so only one invitation is emitted.
@@ -81,7 +85,9 @@ func (r *Repository) Create(ctx context.Context, actor, thread, requestID, media
 }
 
 func (r *Repository) Get(ctx context.Context, actor, id string) (Call, error) {
-	c, err := scanCall(r.pool.QueryRow(ctx, callSelect+` WHERE c.external_id=$1 AND ($2 IN (caller.external_id::text,callee.external_id::text))`, id, actor))
+	c, err := scanCall(r.pool.QueryRow(ctx, callSelect+` WHERE c.external_id=$1 AND ($2 IN (caller.external_id::text,callee.external_id::text))
+ AND caller.delete_after IS NULL AND callee.delete_after IS NULL AND NOT EXISTS
+ (SELECT FROM contacts WHERE low_id=LEAST(c.caller_id,c.callee_id) AND high_id=GREATEST(c.caller_id,c.callee_id) AND (low_blocked OR high_blocked))`, id, actor))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Call{}, ErrNotFound
 	}
@@ -103,6 +109,11 @@ func (r *Repository) Transition(ctx context.Context, actor, id, action, reason s
 		}
 		if actor != caller && actor != callee {
 			return ErrForbidden
+		}
+		if action == "accept" || action == "connected" {
+			if err := social.CheckContact(ctx, tx, internalCaller, internalCallee); err != nil {
+				return err
+			}
 		}
 		event := ""
 		switch action {

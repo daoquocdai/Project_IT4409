@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"github.com/daoquocdai/chat-api/internal/social"
 	"log"
 	"net/http"
 
@@ -15,6 +16,7 @@ import (
 )
 
 type ThreadService interface {
+	ManageGroup(context.Context, string, string, string) (messagemodel.Message, error)
 	CreateOrGetDirect(ctx context.Context, actorExternalID, peerExternalID string) (model.Thread, bool, error)
 	List(ctx context.Context, actorExternalID string) ([]model.Thread, error)
 	MarkRead(ctx context.Context, actorExternalID, threadExternalID string, lastReadSeq int64) (int64, error)
@@ -119,6 +121,9 @@ func authenticatedUserID(c *gin.Context) (string, bool) {
 }
 
 func writeError(c *gin.Context, err error) {
+	if social.WriteError(c, err) {
+		return
+	}
 	var publishErr *messagemodel.EventPublishError
 	if errors.As(err, &publishErr) {
 		log.Printf("thread handler: %v", err)

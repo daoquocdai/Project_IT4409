@@ -39,7 +39,12 @@ FROM participants
 WHERE thread_id = sqlc.arg(thread_id) AND left_seq IS NULL;
 
 -- name: ListGroupMembers :many
-SELECT member.external_id, member.username, participant.role,
+SELECT member.external_id,
+       CASE WHEN member.delete_after IS NOT NULL THEN 'Tài khoản đã xóa'
+            WHEN EXISTS (SELECT FROM contacts c WHERE c.low_id=LEAST(member.id,sqlc.arg(actor_id)::bigint)
+                AND c.high_id=GREATEST(member.id,sqlc.arg(actor_id)::bigint)
+                AND CASE WHEN c.low_id=member.id THEN c.low_blocked ELSE c.high_blocked END)
+            THEN 'Người dùng không tồn tại' ELSE member.username END AS username, participant.role,
        participant.joined_seq, participant.last_read_seq
 FROM participants AS participant
 JOIN users AS member ON member.id = participant.user_id

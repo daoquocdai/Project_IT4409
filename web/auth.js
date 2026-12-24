@@ -11,9 +11,6 @@
   const notice = document.querySelector("#notice");
   const error = document.querySelector("#error");
 
-  function sessionValue(key) {
-    try { return sessionStorage.getItem(key) || ""; } catch (_) { return ""; }
-  }
   function decodeSubject(token) {
     try {
       const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
@@ -67,10 +64,7 @@
     if (!globalThis.MiniHermesE2EEClient) throw new Error("Không thể khởi tạo bộ mã hóa.");
   }
 
-  if (sessionValue(tokenKey) && sessionValue(vaultKey)) {
-    location.replace("/app");
-    return;
-  }
+
   const query = new URLSearchParams(location.search);
   if (query.get("logged_out") === "1") show(notice, "Bạn đã đăng xuất an toàn.");
 

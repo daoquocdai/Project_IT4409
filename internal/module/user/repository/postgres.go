@@ -143,6 +143,17 @@ func (r *PostgresRepository) List(ctx context.Context) ([]model.User, error) {
 	return result, nil
 }
 
+func (r *PostgresRepository) CompleteLogin(ctx context.Context, id string) error {
+	tag, err := r.pool.Exec(ctx, `UPDATE users SET delete_after=NULL WHERE external_id=$1 AND NOT erased AND (delete_after IS NULL OR delete_after>clock_timestamp())`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return model.ErrInvalidCredentials
+	}
+	return nil
+}
+
 func toModel(
 	id int64,
 	externalID pgtype.UUID,

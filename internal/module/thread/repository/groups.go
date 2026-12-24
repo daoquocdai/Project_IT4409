@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"github.com/daoquocdai/chat-api/internal/social"
 
 	"github.com/daoquocdai/chat-api/internal/database/sqlc"
 	messagemodel "github.com/daoquocdai/chat-api/internal/module/message/model"
@@ -24,6 +25,9 @@ func (r *PostgresRepository) CreateGroup(ctx context.Context, creatorID int64, n
 			return err
 		}
 		for _, userID := range memberIDs {
+			if err := social.CheckGroupInvite(ctx, tx, creatorID, userID); err != nil {
+				return err
+			}
 			if err := q.CreateGroupParticipant(ctx, sqlc.CreateGroupParticipantParams{ThreadID: created.ID, UserID: userID, Role: "member", JoinedSeq: 1}); err != nil {
 				return err
 			}
@@ -81,6 +85,40 @@ func (r *PostgresRepository) ChangeMember(ctx context.Context, threadExternalID 
 		if action != model.LeaveGroup && actor.Role != "admin" {
 			return model.ErrAdminRequired
 		}
+		if action == model.TransferAdmin {
+			if actorID == targetID {
+				return model.ErrInvalidMemberIDs
+			}
+			var eligible bool
+			err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM participants p JOIN users u ON u.id=p.user_id WHERE p.thread_id=$1 AND p.user_id=$2 AND p.left_seq IS NULL AND u.delete_after IS NULL)`, thread.ID, targetID).Scan(&eligible)
+			if err != nil {
+				return err
+			}
+			if !eligible {
+				return model.ErrMemberNotFound
+			}
+			_, err = tx.Exec(ctx, `UPDATE participants SET role=CASE WHEN user_id=$2 THEN 'admin' ELSE 'member' END WHERE thread_id=$1 AND user_id IN ($2,$3) AND left_seq IS NULL`, thread.ID, targetID, actorID)
+			if err != nil {
+				return err
+			}
+			message, err = createSystemMessage(ctx, q, thread.ID, actorID, content)
+			return err
+		}
+		if action == model.DissolveGroup {
+			message, err = createSystemMessage(ctx, q, thread.ID, actorID, content)
+			if err != nil {
+				return err
+			}
+			_, err = tx.Exec(ctx, `WITH ended AS (UPDATE group_calls SET status='ended',ended_at=now(),version=version+1 WHERE thread_id=$1 AND status='open' RETURNING id),
+ sessions AS (UPDATE group_call_sessions SET status='left',left_at=now() WHERE call_id IN (SELECT id FROM ended) AND status IN ('joining','ready')),
+ released AS (DELETE FROM active_call_users WHERE group_call_id IN (SELECT id FROM ended))
+ INSERT INTO group_call_events(call_id,event_type) SELECT id,'group-call.ended' FROM ended`, thread.ID)
+			if err != nil {
+				return err
+			}
+			_, err = tx.Exec(ctx, `UPDATE participants SET left_seq=$2,left_at=now() WHERE thread_id=$1 AND left_seq IS NULL`, thread.ID, message.Seq)
+			return err
+		}
 		if action == model.RemoveMember && actorID == targetID {
 			return model.ErrUseLeave
 		}
@@ -103,6 +141,9 @@ func (r *PostgresRepository) ChangeMember(ctx context.Context, threadExternalID 
 			return err
 		}
 		if action == model.AddMember {
+			if err := social.CheckGroupInvite(ctx, tx, actorID, targetID); err != nil {
+				return err
+			}
 			counts, err := q.CountActiveGroupMembers(ctx, thread.ID)
 			if err != nil {
 				return err
