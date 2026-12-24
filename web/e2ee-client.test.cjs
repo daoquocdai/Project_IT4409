@@ -18,7 +18,7 @@ globalThis.fetch = async (url) => {
   const bytes = fs.readFileSync(path.join(__dirname, "e2ee.wasm"));
   return { ok: true, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
 };
-require("./wasm_exec.js");
+
 require("./e2ee-wasm.js");
 require("./e2ee-state.js");
 require("./e2ee.js");
@@ -214,6 +214,7 @@ function server(accounts) {
 }
 
 test("fixed multi-device sessions, concurrent initialization, password recovery and exact retries", { timeout: 300000 }, async () => {
+  require("./wasm_exec.js");
   const alice = await MiniHermesE2EEClient.createAccount("alice", "Alice portable password!");
   const bob = await MiniHermesE2EEClient.createAccount("bob", "Bob portable password!");
   const api = server(new Map([[A, alice], [B, bob]]));
@@ -297,6 +298,7 @@ test("fixed multi-device sessions, concurrent initialization, password recovery 
 });
 
 test("UI registration/login never send password, reload recovers the vault, groups remain plaintext", { timeout: 300000 }, async () => {
+  require("./wasm_exec.js");
   const password = "One password for ui account!";
   const userID = crypto.randomUUID();
   const groupID = crypto.randomUUID();
@@ -383,6 +385,43 @@ test("UI registration/login never send password, reload recovers the vault, grou
   for (const instance of [first, reload, fresh]) instance.nodes.get("logout-button").events.click();
 });
 
+test("composer only submits once with Enter and leaves Shift+Enter and IME input alone", async () => {
+  const request = deferred();
+  const ui = frontendFixture(() => request.promise);
+  const input = ui.nodes.get("content"), send = ui.nodes.get("send-button");
+  let sending;
+  ui.nodes.get("message-form").requestSubmit = (button) => {
+    assert.equal(button, send);
+    sending = ui.submit();
+  };
+  const enter = (options = {}) => {
+    let prevented = false;
+    input.events.keydown({ key: "Enter", ...options, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  input.value = "  \n ";
+  input.events.input();
+  assert.equal(send.disabled, true);
+  enter();
+  input.value = "Chào bạn\n🙂";
+  input.events.input();
+  assert.equal(send.disabled, false);
+  assert.equal(enter({ shiftKey: true }), false);
+  assert.equal(enter({ isComposing: true }), false);
+  assert.equal(enter({ keyCode: 229 }), false);
+  enter({ repeat: true });
+  assert.equal(ui.calls.length, 0);
+  assert.equal(enter(), true);
+  assert.equal(send.disabled, true);
+  enter();
+  assert.equal(ui.calls.length, 1);
+  request.resolve(apiResponse(sentMessage(ui.calls[0])));
+  await sending;
+  assert.equal(input.value, "");
+  assert.equal(send.disabled, true);
+  assert.equal(ui.nodes.get("send-label").textContent, "Gửi");
+});
+
 function voiceFixture(handler = () => apiResponse([])) {
   const ui = frontendFixture(handler);
   const track = { stopped: false, stop() { this.stopped = true; } };
@@ -413,10 +452,10 @@ function voiceFixture(handler = () => apiResponse([])) {
 test("a late voice timeout preserves a valid preview only in the original chat", async () => {
   const { ui, track } = voiceFixture();
   await new Promise(setImmediate);
-  ui.time = 120005;
-  await ui.advance(120000);
+  ui.time = 300005;
+  await ui.advance(300000);
   assert.equal(track.stopped, true);
-  assert.equal(ui.run("voiceDraft.durationMs"), 120000);
+  assert.equal(ui.run("voiceDraft.durationMs"), 300000);
   await ui.run("openThread(direct.id)");
   assert.equal(ui.run("voiceDraft.origin.cache === state.currentCache"), true);
   await ui.run("openThread(otherID)");
@@ -460,7 +499,7 @@ test("group validation precedes UUID/pending and uses Go whitespace and Unicode 
     assert.equal(ui.calls.length, 0);
     assert.equal(generated, 0, "invalid content must not allocate a request UUID");
     assert.equal(ui.nodes.get("content").value, content);
-    assert.equal(ui.nodes.get("send-button").textContent, "Gửi");
+    assert.equal(ui.nodes.get("send-label").textContent, "Gửi");
     assert.doesNotMatch(ui.nodes.get("error").textContent, /Gửi lại/);
   }
   const content = "\u0085 " + "🙂".repeat(1000) + " \u3000";
@@ -488,7 +527,7 @@ test("definite 400/413 rejection releases pending, preserves edited draft, and p
     assert.equal(ui.run("state.currentCache.pendingSend"), null);
     assert.equal(ui.nodes.get("content").value, "edited while waiting");
     assert.equal(ui.run("state.currentCache.draftContent"), "edited while waiting");
-    assert.equal(ui.nodes.get("send-button").textContent, "Gửi");
+    assert.equal(ui.nodes.get("send-label").textContent, "Gửi");
     assert.equal(ui.nodes.get("send-button").disabled, false);
     assert.doesNotMatch(ui.nodes.get("error").textContent, /Gửi lại|nội dung cũ|chưa được xác nhận/);
     await ui.submit();
@@ -517,7 +556,7 @@ test("network errors, timeouts and 503 retain the exact group UUID and body on e
     assert.equal(pending.content, original);
     assert.equal(ui.calls.length, 2);
     assert.equal(ui.calls[0].raw, ui.calls[1].raw);
-    assert.equal(ui.nodes.get("send-button").textContent, "Gửi lại");
+    assert.equal(ui.nodes.get("send-label").textContent, "Gửi lại");
     ui.nodes.get("content").value = "different draft";
     ui.nodes.get("content").events.input();
     await ui.submit();
@@ -543,7 +582,7 @@ test("a definite rejection clears only the pending belonging to that request", a
   await sending;
   assert.equal(ui.run("state.currentCache.pendingSend"), replacement);
   assert.equal(ui.nodes.get("content").value, "new pending");
-  assert.equal(ui.nodes.get("send-button").textContent, "Gửi lại");
+  assert.equal(ui.nodes.get("send-label").textContent, "Gửi lại");
 });
 
 test("old send responses preserve another conversation and a replacement account session", async () => {
@@ -596,7 +635,7 @@ test("403 refreshes permissions and 409 preserves the existing uncertain pending
     ui.nodes.get("content").value = "keep request";
     await ui.submit();
     assert.ok(ui.run("state.currentCache.pendingSend"));
-    assert.equal(ui.nodes.get("send-button").textContent, "Gửi lại");
+    assert.equal(ui.nodes.get("send-label").textContent, "Gửi lại");
     assert.equal(ui.calls.filter((call) => call.method === "POST").length, 1);
     assert.equal(ui.calls.filter((call) => call.url === "/threads").length, status === 403 ? 1 : 0);
   }
@@ -980,6 +1019,7 @@ test("stranger inbox, disabled composer and blocked identities follow the curren
 test("real HTTP/Redis/WebSocket round trip and password-only history recovery", {
   skip: !process.env.CHAT_API_TEST_URL, timeout: 300000,
 }, async () => {
+  require("./wasm_exec.js");
   const base = process.env.CHAT_API_TEST_URL.replace(/\/$/, "");
   const suffix = Date.now().toString(36);
   const password = "fetest account password 2026!";

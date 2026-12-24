@@ -29,6 +29,7 @@ const threadStatus = document.querySelector("#thread-status");
 const historyElement = document.querySelector("#history");
 const messageForm = document.querySelector("#message-form");
 const contentInput = document.querySelector("#content");
+const sendLabel = document.querySelector("#send-label");
 const sendButton = document.querySelector("#send-button");
 const voiceRecordButton = document.querySelector("#voice-record-button");
 const voiceRecording = document.querySelector("#voice-recording");
@@ -307,10 +308,14 @@ function updateSendButton() {
   const recording = ["requesting", "recording", "stopping", "cancelling"].includes(voiceState);
   const hasVoice = Boolean(voiceDraft);
   const hasTextOrFile = Boolean(contentInput.value.trim() || selectedAttachmentFile);
-  sendButton.textContent = !encrypted && pending ? "Gửi lại" : "Gửi";
-  sendButton.hidden = !hasTextOrFile || recording || hasVoice;
-  sendButton.disabled = !allowed || busy;
-  voiceRecordButton.hidden = hasTextOrFile || recording || hasVoice;
+  const label = busy ? "Đang gửi…" : !encrypted && pending ? "Gửi lại" : "Gửi";
+  sendLabel.textContent = label;
+  sendButton.title = busy ? label : label + " (Enter)";
+  sendButton.setAttribute("aria-label", busy ? label : label + " tin nhắn");
+  sendButton.setAttribute("aria-busy", String(busy));
+  sendButton.hidden = recording || hasVoice;
+  sendButton.disabled = !allowed || busy || !hasTextOrFile || recording || hasVoice || Boolean(pending && pending.content !== contentInput.value);
+  voiceRecordButton.hidden = !encrypted || hasTextOrFile || recording || hasVoice;
   voiceRecordButton.disabled = !allowed || busy || !encrypted;
   voiceRecordButton.title = encrypted ? "Ghi âm tin nhắn thoại" : "Tin nhắn thoại E2EE hiện chỉ hỗ trợ chat cá nhân";
   contentInput.disabled = !allowed || recording || hasVoice;
@@ -373,7 +378,7 @@ function parseAttachmentMessage(value) {
     const parsed = JSON.parse(value);
     if (parsed?.version !== 1 || !["attachment", "voice"].includes(parsed.type) || typeof parsed.text !== "string" ||
         !Array.isArray(parsed.attachments) || parsed.attachments.length < 1 || parsed.attachments.length > 5) return null;
-    if (parsed.type === "voice" && (parsed.attachments.length !== 1 || !Number.isSafeInteger(parsed.durationMs) || parsed.durationMs < 0 || parsed.durationMs > 120_000)) return null;
+    if (parsed.type === "voice" && (parsed.attachments.length !== 1 || !Number.isSafeInteger(parsed.durationMs) || parsed.durationMs < 0 || parsed.durationMs > 300_000)) return null;
     for (const item of parsed.attachments) {
       if (typeof item?.attachmentId !== "string" || item.algorithm !== "AES-256-GCM" ||
           typeof item.key !== "string" || base64ToBytes(item.key).length !== 32 ||
@@ -431,7 +436,7 @@ function updateVoiceState(nextState) {
   if (nextState === "recording") {
     const startedAt = voiceRecorder.startedAt;
     voiceTimer = window.setInterval(() => {
-      voiceRecordingDuration.textContent = formatDuration(Math.min(120_000, performance.now() - startedAt));
+      voiceRecordingDuration.textContent = formatDuration(Math.min(300_000, performance.now() - startedAt));
     }, 250);
   }
   if (nextState === "requesting") voiceRecordingDuration.textContent = "00:00";
@@ -844,10 +849,7 @@ function renderPeerList() {
     directThreadList.append(empty);
   }
   peerList.replaceChildren();
-  const newPeers = state.users.filter((user) => {
-    const direct = directThreadForPeer(user.id);
-    return !unavailable(user) && user.id !== state.currentUserID && (!direct || historyWasCleared(direct));
-  });
+  const newPeers = state.users.filter(user => !unavailable(user) && user.id !== state.currentUserID);
   newDirectSection.hidden = newPeers.length === 0;
   for (const user of newPeers) {
     const button = document.createElement("button");
@@ -2829,6 +2831,13 @@ conversationFilters.addEventListener("click", (event) => {
   }
   renderPeerList();
 });
+for (const [search, list] of [[peopleSearch, peerList], [conversationSearch, directThreadList]]) {
+  search.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.repeat) return;
+    event.preventDefault();
+    list.querySelector(".person-option:not([hidden]):enabled, .conversation-item:not([hidden]):enabled")?.click();
+  });
+}
 peopleSearch.addEventListener("input", () => {
   const query = peopleSearch.value.trim().toLocaleLowerCase("vi-VN");
   for (const option of peerList.querySelectorAll(".person-option")) option.hidden = Boolean(query) && !option.dataset.name.includes(query);
@@ -2855,6 +2864,7 @@ newMessagesButton.addEventListener("click", () => {
   scheduleReadMarker();
 });
 backToListButton.addEventListener("click", () => {
+  resetVoiceComposer();
   membersPanel.hidden = true;
   chatView.hidden = true;
 });
@@ -3093,6 +3103,7 @@ loginForm.addEventListener("submit", async (event) => {
 
 messageForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (event.submitter === sendButton) contentInput.focus({ preventScroll: true });
   if (!contentInput.disabled) contentInput.focus({ preventScroll: true });
   if (state.currentCache?.summary?.kind === "direct") {
     await sendE2EEFromForm();
@@ -3202,9 +3213,9 @@ contentInput.addEventListener("keydown", (event) => {
     mentionSuggestions.firstElementChild.focus();
     return;
   }
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault();
-    if (!sendButton.disabled) messageForm.requestSubmit();
+    if (!event.repeat && !sendButton.disabled) messageForm.requestSubmit(sendButton);
   }
 });
 
@@ -3231,7 +3242,10 @@ document.addEventListener("click", (event) => {
   if (!emojiWrapper.contains(event.target)) closeEmojiPicker();
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !emojiPicker.hidden) {
+  if (event.key === "Escape" && !event.isComposing && voiceState !== "idle") {
+    event.preventDefault();
+    voiceRecorder?.cancel();
+  } else if (event.key === "Escape" && !emojiPicker.hidden) {
     event.preventDefault();
     closeEmojiPicker({ restoreFocus: true });
   }
@@ -3244,9 +3258,15 @@ attachmentButton.addEventListener("click", () => {
   }
   attachmentInput.click();
 });
-attachmentInput.addEventListener("change", () => {
-  const file = attachmentInput.files?.[0] || null;
-  if (!file) { clearSelectedAttachment(); return; }
+attachmentInput.addEventListener("change", () => selectAttachment(attachmentInput.files?.[0]));
+contentInput.addEventListener("paste", (event) => {
+  const file = event.clipboardData?.files?.[0];
+  if (!file || attachmentButton.disabled || state.currentCache?.summary?.kind !== "direct") return;
+  event.preventDefault();
+  selectAttachment(file);
+});
+function selectAttachment(file) {
+  if (!file || attachmentButton.disabled) return;
   if (file.size <= 0 || file.size > maximumAttachmentBytes) {
     clearSelectedAttachment();
     showError(file.size <= 0 ? "Tệp phải lớn hơn 0 byte." : "Tệp không được vượt quá 20 MiB.");
@@ -3259,7 +3279,7 @@ attachmentInput.addEventListener("change", () => {
   showError("");
   updateSendButton();
   contentInput.focus();
-});
+}
 removeAttachmentButton.addEventListener("click", () => {
   clearSelectedAttachment();
   updateSendButton();
@@ -3310,6 +3330,8 @@ window.addEventListener("resize", scheduleReadMarker);
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") {
+    if (voiceState === "recording") voiceRecorder?.stop();
+    else if (voiceState === "requesting") voiceRecorder?.cancel();
     if (state.socket?.readyState === WebSocket.OPEN) {
       clearSocketHealthTimer();
     }

@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const maximumDurationMs = 120_000;
+  const maximumDurationMs = 300_000;
 
   class VoiceRecorder {
     constructor({ onState = () => {}, onReady = () => {}, onError = () => {} } = {}) {
