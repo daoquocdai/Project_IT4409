@@ -18,7 +18,6 @@ globalThis.fetch = async (url) => {
   const bytes = fs.readFileSync(path.join(__dirname, "e2ee.wasm"));
   return { ok: true, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
 };
-require("./wasm_exec.js");
 require("./e2ee-wasm.js");
 require("./e2ee-state.js");
 require("./e2ee.js");
@@ -213,6 +212,7 @@ function server(accounts) {
 }
 
 test("fixed multi-device sessions, concurrent initialization, password recovery and exact retries", { timeout: 300000 }, async () => {
+  require("./wasm_exec.js");
   const alice = await MiniHermesE2EEClient.createAccount("alice", "Alice portable password!");
   const bob = await MiniHermesE2EEClient.createAccount("bob", "Bob portable password!");
   const api = server(new Map([[A, alice], [B, bob]]));
@@ -296,6 +296,7 @@ test("fixed multi-device sessions, concurrent initialization, password recovery 
 });
 
 test("UI registration/login never send password, reload recovers the vault, groups remain plaintext", { timeout: 300000 }, async () => {
+  require("./wasm_exec.js");
   const password = "One password for ui account!";
   const userID = crypto.randomUUID();
   const groupID = crypto.randomUUID();
@@ -382,6 +383,219 @@ test("UI registration/login never send password, reload recovers the vault, grou
   for (const instance of [first, reload, fresh]) instance.nodes.get("logout-button").events.click();
 });
 
+test("composer only submits once with Enter and leaves Shift+Enter and IME input alone", async () => {
+  const request = deferred();
+  const ui = frontendFixture(() => request.promise);
+  const input = ui.nodes.get("content"), send = ui.nodes.get("send-button");
+  let sending;
+  ui.nodes.get("message-form").requestSubmit = (button) => {
+    assert.equal(button, send);
+    sending = ui.submit();
+  };
+  const enter = (options = {}) => {
+    let prevented = false;
+    input.events.keydown({ key: "Enter", ...options, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  input.value = "  \n ";
+  input.events.input();
+  assert.equal(send.disabled, true);
+  enter();
+  input.value = "Chào bạn\n🙂";
+  input.events.input();
+  assert.equal(send.disabled, false);
+  assert.equal(enter({ shiftKey: true }), false);
+  assert.equal(enter({ isComposing: true }), false);
+  assert.equal(enter({ keyCode: 229 }), false);
+  enter({ repeat: true });
+  assert.equal(ui.calls.length, 0);
+  assert.equal(enter(), true);
+  assert.equal(send.disabled, true);
+  enter();
+  assert.equal(ui.calls.length, 1);
+  request.resolve(apiResponse(sentMessage(ui.calls[0])));
+  await sending;
+  assert.equal(input.value, "");
+  assert.equal(send.disabled, true);
+  assert.equal(ui.nodes.get("send-label").textContent, "Gửi");
+});
+
+test("returning to the list keeps text drafts separate and never transfers a pasted file", async () => {
+  const ui = frontendFixture(() => assert.fail("opening cached chats should not send anything"));
+  const input = ui.nodes.get("content"), send = ui.nodes.get("send-button");
+  input.value = "Bản nháp nhóm";
+  input.events.input();
+  ui.nodes.get("back-to-list-button").events.click();
+  assert.equal(ui.run("state.currentCache"), null);
+  ui.context.direct = toB(OFFLINE);
+  await ui.run("reconcileThreadSummary(direct).messagesLoaded = true; openDirect(direct.peer.id)");
+  assert.equal(input.value, "");
+  assert.equal(send.disabled, true);
+  const paste = () => input.events.paste({ clipboardData: { files: [{ name: "a.png", size: 50 }] }, preventDefault() {} });
+  paste();
+  assert.equal(send.disabled, false);
+  assert.equal(ui.nodes.get("attachment-draft").hidden, false);
+  ui.nodes.get("remove-attachment").events.click();
+  assert.equal(send.disabled, true);
+  paste();
+  await ui.run("openThread(fixtureThread.id)");
+  assert.equal(input.value, "Bản nháp nhóm");
+  assert.equal(send.disabled, false);
+  assert.equal(ui.nodes.get("attachment-draft").hidden, true);
+  assert.equal(ui.nodes.get("attachment-button").disabled, true);
+  assert.equal(ui.run("selectedAttachmentFile"), null);
+});
+
+async function voiceFixture() {
+  const ui = frontendFixture(() => assert.fail("recording and preview must stay local"));
+  const track = { stopped: false, stop() { this.stopped = true; } };
+  const stream = { getTracks: () => [track] };
+  class Recorder {
+    static isTypeSupported(type) { return type === "audio/mp4"; }
+    constructor(source, options) {
+      assert.equal(source, stream);
+      this.mimeType = options.mimeType;
+    }
+    start() { this.state = "recording"; }
+    stop() { this.state = "inactive"; }
+    finish() {
+      this.ondataavailable({ data: new Blob(["fixture"], { type: this.mimeType }) });
+      this.onstop();
+    }
+  }
+  const preview = ui.nodes.get("voice-preview");
+  preview.pause = preview.load = () => {};
+  Object.assign(ui.context.window, { isSecureContext: true, MediaRecorder: Recorder });
+  Object.assign(ui.context, {
+    navigator: { mediaDevices: { getUserMedia: async () => stream } },
+    MediaRecorder: Recorder, File, Blob, performance: { now: () => 1000 }, direct: toB(OFFLINE),
+  });
+  assert.equal(ui.nodes.get("voice-button").hidden, true);
+  await ui.run("reconcileThreadSummary(direct).messagesLoaded = true; openDirect(direct.peer.id)");
+  const mic = ui.nodes.get("voice-button");
+  assert.equal(mic.hidden, false);
+  return { ...ui, track, stream, mic, preview };
+}
+
+test("voice notes stop at the limit and stay local until explicitly sent", async () => {
+  const ui = await voiceFixture();
+  await ui.mic.events.click();
+  const recorder = ui.run("recording.recorder");
+  assert.equal(ui.nodes.get("send-button").disabled, true);
+  assert.equal(ui.nodes.get("attachment-button").disabled, true);
+  ui.context.performance.now = () => 301000;
+  await ui.advance(250);
+  assert.equal(recorder.state, "inactive");
+  assert.equal(ui.track.stopped, true);
+  recorder.finish();
+  assert.equal(ui.run("voiceDuration"), 300);
+  assert.match(ui.run("selectedAttachmentFile.name"), /\.m4a$/);
+  assert.equal(ui.preview.hidden, false);
+  assert.equal(ui.nodes.get("send-button").disabled, false);
+  assert.equal(ui.mic.disabled, true);
+  ui.nodes.get("remove-attachment").events.click();
+  assert.equal(ui.preview.hidden, true);
+  assert.equal(ui.run("previewURL"), "");
+  assert.equal(ui.mic.disabled, false);
+  assert.equal(ui.nodes.get("send-button").disabled, true);
+  assert.equal(ui.calls.length, 0);
+});
+
+test("a voice upload failure preserves the preview and a retry sends the encrypted file and caption", async () => {
+  const ui = await voiceFixture();
+  ui.context.FormData = FormData;
+  let attempts = 0, upload, envelope, sentIDs;
+  ui.context.fetch = async (path, options) => {
+    if (path === `/attachments/${B}/content`) return new Response(upload);
+    assert.equal(path, `/threads/${OFFLINE}/attachments`);
+    if (++attempts === 1) return apiResponse({}, 503);
+    upload = options.body.get("file");
+    return apiResponse({ attachmentId: B }, 201);
+  };
+  ui.run("state.e2ee").send = async (thread, text, ids) => {
+    envelope = JSON.parse(text);
+    sentIDs = [...ids];
+    return { id: T, seq: 1, sender_id: A, thread_id: thread.id, kind: "text",
+      content_format: "e2ee_v2", content: "fixture", created_at: new Date().toISOString() };
+  };
+  ui.run("state.e2ee").receive = async () => ({ status: "pending" });
+  await ui.mic.events.click();
+  ui.context.performance.now = () => 3500;
+  ui.nodes.get("voice-stop").events.click();
+  ui.run("recording.recorder").finish();
+  const input = ui.nodes.get("content");
+  input.value = "x".repeat(1000);
+  await ui.submit();
+  assert.equal(attempts, 0);
+  input.value = "Lời nhắn";
+  await ui.submit();
+  assert.equal(attempts, 1);
+  assert.equal(ui.preview.hidden, false);
+  assert.equal(ui.nodes.get("send-button").disabled, false);
+  await ui.submit();
+  assert.equal(attempts, 2);
+  assert.deepEqual(sentIDs, [B]);
+  assert.equal(envelope.text, "Lời nhắn");
+  assert.equal(envelope.attachments[0].durationSeconds, 3);
+  assert.equal(upload.type, "application/octet-stream");
+  assert.equal(upload.size, envelope.attachments[0].sizeBytes + 16);
+  ui.context.descriptor = envelope.attachments[0];
+  const downloaded = await ui.run("downloadAndDecryptAttachment(descriptor)");
+  assert.equal(await downloaded.text(), "fixture");
+  assert.equal(ui.preview.hidden, true);
+  assert.equal(ui.run("selectedAttachmentFile"), null);
+});
+
+test("cancel, thread switch and logout discard delayed voice data and release the microphone", async () => {
+  for (const action of ["voiceCancel", "switch", "logout"]) {
+    const ui = await voiceFixture();
+    await ui.mic.events.click();
+    const recorder = ui.run("recording.recorder");
+    ui.context.performance.now = () => 4000;
+    ui.nodes.get("voice-stop").events.click();
+    if (action === "switch") await ui.run("openThread(fixtureThread.id)");
+    else if (action === "logout") ui.run("clearSession()");
+    else ui.nodes.get("voice-cancel").events.click();
+    recorder.finish();
+    assert.equal(ui.track.stopped, true);
+    assert.equal(ui.run("recording"), null);
+    assert.equal(ui.run("selectedAttachmentFile"), null);
+    assert.equal(ui.calls.length, 0);
+  }
+});
+
+test("microphone permission denial and late approval never start a stale recording", async () => {
+  const ui = await voiceFixture();
+  const devices = ui.context.navigator.mediaDevices;
+  devices.getUserMedia = async () => { throw new DOMException("denied", "NotAllowedError"); };
+  await ui.mic.events.click();
+  assert.match(ui.nodes.get("error").textContent, /cho phép/);
+  assert.equal(ui.mic.disabled, false);
+  const permission = deferred();
+  devices.getUserMedia = () => permission.promise;
+  const starting = ui.mic.events.click();
+  await ui.run("openThread(fixtureThread.id)");
+  permission.resolve(ui.stream);
+  await starting;
+  assert.equal(ui.track.stopped, true);
+  assert.equal(ui.run("recording"), null);
+  assert.equal(ui.mic.hidden, true);
+});
+
+test("starting a new conversation keeps the current chat and draft if creation fails", async () => {
+  const ui = frontendFixture(() => apiResponse({ error: "unavailable" }, 503));
+  const input = ui.nodes.get("content");
+  input.value = "Đang soạn";
+  input.events.input();
+  ui.nodes.get("new-conversation-dialog").open = true;
+  await ui.run("renderPeople(); openDirect(fixtureUsers[1].id)");
+  assert.equal(ui.calls[0].url, "/threads/direct");
+  assert.equal(ui.run("state.threadID"), T);
+  assert.equal(input.value, "Đang soạn");
+  assert.equal(ui.nodes.get("compose-error").hidden, false);
+  assert.ok(ui.nodes.get("compose-error").textContent);
+});
+
 test("group validation precedes UUID/pending and uses Go whitespace and Unicode code points", async () => {
   const ui = frontendFixture((call) => apiResponse(sentMessage(call)));
   let generated = 0;
@@ -393,7 +607,7 @@ test("group validation precedes UUID/pending and uses Go whitespace and Unicode 
     assert.equal(ui.calls.length, 0);
     assert.equal(generated, 0, "invalid content must not allocate a request UUID");
     assert.equal(ui.nodes.get("content").value, content);
-    assert.equal(ui.nodes.get("send-button").textContent, "Gửi");
+    assert.equal(ui.nodes.get("send-label").textContent, "Gửi");
     assert.doesNotMatch(ui.nodes.get("error").textContent, /Gửi lại/);
   }
   const content = "\u0085 " + "🙂".repeat(1000) + " \u3000";
@@ -421,7 +635,7 @@ test("definite 400/413 rejection releases pending, preserves edited draft, and p
     assert.equal(ui.run("state.currentCache.pendingSend"), null);
     assert.equal(ui.nodes.get("content").value, "edited while waiting");
     assert.equal(ui.run("state.currentCache.draftContent"), "edited while waiting");
-    assert.equal(ui.nodes.get("send-button").textContent, "Gửi");
+    assert.equal(ui.nodes.get("send-label").textContent, "Gửi");
     assert.equal(ui.nodes.get("send-button").disabled, false);
     assert.doesNotMatch(ui.nodes.get("error").textContent, /Gửi lại|nội dung cũ|chưa được xác nhận/);
     await ui.submit();
@@ -450,7 +664,7 @@ test("network errors, timeouts and 503 retain the exact group UUID and body on e
     assert.equal(pending.content, original);
     assert.equal(ui.calls.length, 2);
     assert.equal(ui.calls[0].raw, ui.calls[1].raw);
-    assert.equal(ui.nodes.get("send-button").textContent, "Gửi lại");
+    assert.equal(ui.nodes.get("send-label").textContent, "Gửi lại");
     ui.nodes.get("content").value = "different draft";
     ui.nodes.get("content").events.input();
     await ui.submit();
@@ -476,7 +690,7 @@ test("a definite rejection clears only the pending belonging to that request", a
   await sending;
   assert.equal(ui.run("state.currentCache.pendingSend"), replacement);
   assert.equal(ui.nodes.get("content").value, "new pending");
-  assert.equal(ui.nodes.get("send-button").textContent, "Gửi lại");
+  assert.equal(ui.nodes.get("send-label").textContent, "Gửi lại");
 });
 
 test("old send responses preserve another conversation and a replacement account session", async () => {
@@ -529,7 +743,7 @@ test("403 refreshes permissions and 409 preserves the existing uncertain pending
     ui.nodes.get("content").value = "keep request";
     await ui.submit();
     assert.ok(ui.run("state.currentCache.pendingSend"));
-    assert.equal(ui.nodes.get("send-button").textContent, "Gửi lại");
+    assert.equal(ui.nodes.get("send-label").textContent, "Gửi lại");
     assert.equal(ui.calls.filter((call) => call.method === "POST").length, 1);
     assert.equal(ui.calls.filter((call) => call.url === "/threads").length, status === 403 ? 1 : 0);
   }
@@ -723,6 +937,7 @@ test("user refresh errors restore its button and obsolete responses cannot chang
 test("real HTTP/Redis/WebSocket round trip and password-only history recovery", {
   skip: !process.env.CHAT_API_TEST_URL, timeout: 300000,
 }, async () => {
+  require("./wasm_exec.js");
   const base = process.env.CHAT_API_TEST_URL.replace(/\/$/, "");
   const suffix = Date.now().toString(36);
   const password = "fetest account password 2026!";
