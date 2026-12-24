@@ -1,12 +1,14 @@
 package config
 
-import ( 
+import (
 	"errors"
+	"net"
 	"net/url"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -18,6 +20,8 @@ type Config struct {
 	WSTicketTTL   time.Duration `yaml:"ws_ticket_ttl"`
 	DatabaseURL   string        `yaml:"database_url"`
 	AttachmentDir string        `yaml:"attachment_dir"`
+	TURNURLs      []string      `yaml:"turn_urls"`
+	TURNSecret    string        `yaml:"turn_secret"`
 	Auth          AuthConfig    `yaml:"auth"`
 	Redis         RedisConfig   `yaml:"redis"`
 }
@@ -34,8 +38,11 @@ func LoadGateway(path string) (Config, error) {
 		return Config{}, err
 	}
 	applyEnvironment(&cfg)
+	if port := strings.TrimSpace(os.Getenv("PORT")); port != "" {
+		cfg.WSAddress = net.JoinHostPort("", port)
+	}
 	applyWSDefaults(&cfg)
-	if cfg.WSAddress == cfg.HTTPAddress {
+	if cfg.WSAddress == cfg.HTTPAddress && os.Getenv("PORT") == "" {
 		return Config{}, errors.New("ws_address must differ from http_address")
 	}
 	if err := validateShared(cfg); err != nil {
@@ -50,6 +57,7 @@ type AuthConfig struct {
 }
 
 type RedisConfig struct {
+	URL            string        `yaml:"url"`
 	Address        string        `yaml:"address"`
 	Password       string        `yaml:"password"`
 	Database       int           `yaml:"database"`
@@ -68,6 +76,9 @@ func Load(path string) (Config, error) {
 		return Config{}, err
 	}
 	applyEnvironment(&cfg)
+	if port := strings.TrimSpace(os.Getenv("PORT")); port != "" {
+		cfg.HTTPAddress = net.JoinHostPort("", port)
+	}
 	applyWSDefaults(&cfg)
 
 	if cfg.HTTPAddress == "" {
@@ -87,6 +98,21 @@ func Load(path string) (Config, error) {
 // applyEnvironment lets containers override the hostnames and secrets from the
 // development YAML without generating or modifying a config file at runtime.
 func applyEnvironment(cfg *Config) {
+	if value := strings.TrimSpace(os.Getenv("MINI_HERMES_REDIS_URL")); value != "" {
+		cfg.Redis.URL = value
+	}
+	if value := strings.TrimSpace(os.Getenv("MINI_HERMES_WS_PUBLIC_URL")); value != "" {
+		cfg.WSPublicURL = value
+	}
+	if value := strings.TrimSpace(os.Getenv("MINI_HERMES_WS_ALLOWED_ORIGINS")); value != "" {
+		cfg.WSOrigins = splitList(value)
+	}
+	if value := strings.TrimSpace(os.Getenv("MINI_HERMES_TURN_URLS")); value != "" {
+		cfg.TURNURLs = splitList(value)
+	}
+	if value := os.Getenv("MINI_HERMES_TURN_SECRET"); value != "" {
+		cfg.TURNSecret = value
+	}
 	if value := strings.TrimSpace(os.Getenv("MINI_HERMES_DATABASE_URL")); value != "" {
 		cfg.DatabaseURL = value
 	}
@@ -104,7 +130,43 @@ func applyEnvironment(cfg *Config) {
 	}
 }
 
+// RedisOptions supports a managed Redis URL (including rediss:// TLS), or
+// retains the local address/password settings used by Docker Compose.
+func (r RedisConfig) RedisOptions() (*redis.Options, error) {
+	var options *redis.Options
+	var err error
+	if r.URL != "" {
+		options, err = redis.ParseURL(r.URL)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		options = &redis.Options{Addr: r.Address, Password: r.Password, DB: r.Database}
+	}
+	options.DialTimeout, options.ReadTimeout, options.WriteTimeout = r.PublishTimeout, r.PublishTimeout, r.PublishTimeout
+	options.ContextTimeoutEnabled = true
+	return options, nil
+}
+
+func splitList(value string) []string {
+	var values []string
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			values = append(values, item)
+		}
+	}
+	return values
+}
+
 func validateShared(cfg Config) error {
+	if (len(cfg.TURNURLs) > 0) != (cfg.TURNSecret != "") {
+		return errors.New("TURN URLs and secret must both be configured")
+	}
+	for _, value := range cfg.TURNURLs {
+		if !strings.HasPrefix(value, "turn:") && !strings.HasPrefix(value, "turns:") {
+			return errors.New("TURN URL must use turn: or turns:")
+		}
+	}
 	parsedURL, err := url.Parse(cfg.WSPublicURL)
 	if err != nil || (parsedURL.Scheme != "ws" && parsedURL.Scheme != "wss") || parsedURL.Host == "" || parsedURL.User != nil || parsedURL.RawQuery != "" || parsedURL.Fragment != "" {
 		return errors.New("ws_public_url must be a ws/wss URL without credentials, query or fragment")
@@ -118,7 +180,7 @@ func validateShared(cfg Config) error {
 	if cfg.Auth.JWTTTL < time.Second {
 		return errors.New("auth.jwt_ttl must be at least one second")
 	}
-	if strings.TrimSpace(cfg.Redis.Address) == "" {
+	if strings.TrimSpace(cfg.Redis.Address) == "" && cfg.Redis.URL == "" {
 		return errors.New("redis.address is required")
 	}
 	if cfg.Redis.Database < 0 {

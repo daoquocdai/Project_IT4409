@@ -58,15 +58,11 @@ func run() error {
 		return fmt.Errorf("connect to database: %w", err)
 	}
 
-	redisClient := redis.NewClient(&redis.Options{
-		Addr:                  cfg.Redis.Address,
-		Password:              cfg.Redis.Password,
-		DB:                    cfg.Redis.Database,
-		DialTimeout:           cfg.Redis.PublishTimeout,
-		ReadTimeout:           cfg.Redis.PublishTimeout,
-		WriteTimeout:          cfg.Redis.PublishTimeout,
-		ContextTimeoutEnabled: true,
-	})
+	redisOptions, err := cfg.Redis.RedisOptions()
+	if err != nil {
+		return fmt.Errorf("invalid redis configuration: %w", err)
+	}
+	redisClient := redis.NewClient(redisOptions)
 	defer redisClient.Close()
 
 	redisContext, cancelRedis := context.WithTimeout(ctx, cfg.Redis.PublishTimeout)
@@ -118,6 +114,8 @@ func run() error {
 	callRepository := callmodule.NewRepository(pool)
 	callPublisher := callmodule.NewPublisher(redisClient, cfg.Redis.Stream)
 	callHandler := callmodule.NewHandler(callRepository, callPublisher)
+	callHandler.TURNURLs = cfg.TURNURLs
+	callHandler.TURNSecret = cfg.TURNSecret
 	callmodule.StartWorkers(ctx, callRepository, callPublisher)
 
 	router := route.NewWithCalls(

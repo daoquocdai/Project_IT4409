@@ -33,11 +33,11 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("create JWT manager: %w", err)
 	}
-	redisClient := redis.NewClient(&redis.Options{
-		Addr: cfg.Redis.Address, Password: cfg.Redis.Password, DB: cfg.Redis.Database,
-		DialTimeout: cfg.Redis.PublishTimeout, ReadTimeout: 3 * time.Second,
-		WriteTimeout: cfg.Redis.PublishTimeout, ContextTimeoutEnabled: true,
-	})
+	redisOptions, err := cfg.Redis.RedisOptions()
+	if err != nil {
+		return fmt.Errorf("invalid redis configuration: %w", err)
+	}
+	redisClient := redis.NewClient(redisOptions)
 	defer redisClient.Close()
 
 	hub := gateway.NewHub()

@@ -84,6 +84,11 @@ func NewWithCalls(userHandler UserHandler, threadHandler ThreadHandler, messageH
 	wsTicketHandler WSTicketHandler, e2eeHandler E2EEHandler, authenticate gin.HandlerFunc,
 	callHandler CallHandler, attachmentHandlers ...AttachmentHandler) *gin.Engine {
 	router := gin.Default()
+	// Authenticated responses and credentials must not be cached by a proxy.
+	router.Use(func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		c.Next()
+	})
 
 	if err := router.SetTrustedProxies(nil); err != nil {
 		panic(err)

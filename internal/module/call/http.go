@@ -46,9 +46,11 @@ func (p *Publisher) GroupSignal(ctx context.Context, c GroupCall, sender, target
 type Handler struct {
 	repository *Repository
 	publisher  *Publisher
+	TURNURLs   []string
+	TURNSecret string
 }
 
-func NewHandler(r *Repository, p *Publisher) *Handler { return &Handler{r, p} }
+func NewHandler(r *Repository, p *Publisher) *Handler { return &Handler{repository: r, publisher: p} }
 func actor(c *gin.Context) (string, bool)             { return middleware.AuthenticatedUserID(c) }
 func write(c *gin.Context, err error) {
 	if social.WriteError(c, err) {
@@ -123,7 +125,8 @@ func (h *Handler) ICE(c *gin.Context) {
 		write(c, e)
 		return
 	}
-	c.JSON(200, gin.H{"iceServers": []gin.H{{"urls": []string{"stun:stun.l.google.com:19302"}}}})
+	c.Header("Cache-Control", "no-store")
+	c.JSON(200, gin.H{"iceServers": h.iceServers(a)})
 }
 func (h *Handler) Signal(c *gin.Context) {
 	a, _ := actor(c)

@@ -228,6 +228,8 @@ API và Gateway phải dùng cùng secret. Ngoài localhost cần HTTPS, WSS, or
 
 ## HTTP API
 
+Hướng dẫn chuẩn bị deploy: [Render + Vercel](docs/deploy-render-vercel.md). Cấu hình Vercel chứa hostname API mẫu và cần thay trước khi deploy.
+
 Trừ health và auth, endpoint nghiệp vụ yêu cầu `Authorization: Bearer <access_token>`.
 
 ### Xác thực và realtime
