@@ -1,6 +1,7 @@
 .git
 .gitignore
 .pytest_cache
+docx/
 config/config.yml
 web/e2ee.wasm
 web/wasm_exec.js

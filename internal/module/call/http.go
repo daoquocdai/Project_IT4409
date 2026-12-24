@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/daoquocdai/chat-api/internal/social"
 	"net/http"
 	"time"
 
@@ -37,7 +38,8 @@ func (p *Publisher) publishGroup(ctx context.Context, event GroupEvent) error {
 	return p.redis.XAdd(ctx, &redis.XAddArgs{Stream: p.stream, Values: map[string]any{"event": event.Type, "event_id": event.ID, "call_id": event.Call.ID, "thread_id": event.Call.ThreadID, "recipient_ids": string(recipients), "payload": string(payload)}}).Err()
 }
 func (p *Publisher) GroupSignal(ctx context.Context, c GroupCall, sender, target, sourceSession, targetSession, eventType string, payload any) error {
-	body, _ := json.Marshal(payload); recipients, _ := json.Marshal([]string{target})
+	body, _ := json.Marshal(payload)
+	recipients, _ := json.Marshal([]string{target})
 	return p.redis.XAdd(ctx, &redis.XAddArgs{Stream: p.stream, Values: map[string]any{"event": eventType, "call_id": c.ID, "thread_id": c.ThreadID, "sender_id": sender, "from_session_id": sourceSession, "target_session_id": targetSession, "recipient_ids": string(recipients), "payload": string(body)}}).Err()
 }
 
@@ -49,6 +51,9 @@ type Handler struct {
 func NewHandler(r *Repository, p *Publisher) *Handler { return &Handler{r, p} }
 func actor(c *gin.Context) (string, bool)             { return middleware.AuthenticatedUserID(c) }
 func write(c *gin.Context, err error) {
+	if social.WriteError(c, err) {
+		return
+	}
 	code := http.StatusInternalServerError
 	switch {
 	case errors.Is(err, ErrInvalid):
@@ -176,7 +181,11 @@ func StartWorkers(ctx context.Context, r *Repository, p *Publisher) {
 			}
 			groupEvents, groupErr := r.PendingGroups(ctx)
 			if groupErr == nil {
-				for _, event := range groupEvents { if p.publishGroup(ctx, event) == nil { _ = r.PublishedGroup(ctx, event.ID) } }
+				for _, event := range groupEvents {
+					if p.publishGroup(ctx, event) == nil {
+						_ = r.PublishedGroup(ctx, event.ID)
+					}
+				}
 			}
 			select {
 			case <-ctx.Done():

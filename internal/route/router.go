@@ -2,7 +2,7 @@ package route
 
 import (
 	"net/http"
- 
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -14,6 +14,7 @@ type UserHandler interface {
 }
 
 type ThreadHandler interface {
+	ManageGroup(c *gin.Context)
 	CreateOrGetDirect(c *gin.Context)
 	List(c *gin.Context)
 	MarkRead(c *gin.Context)
@@ -96,6 +97,7 @@ func NewWithCalls(userHandler UserHandler, threadHandler ThreadHandler, messageH
 	router.GET("/login", pageHandler("web/login.html"))
 	router.GET("/register", pageHandler("web/register.html"))
 	router.GET("/app", pageHandler("web/app.html"))
+	router.StaticFile("/social.js", "web/social.js")
 	router.StaticFile("/app.js", "web/app.js")
 	router.StaticFile("/auth.js", "web/auth.js")
 	router.StaticFile("/landing.js", "web/landing.js")
@@ -129,6 +131,8 @@ func NewWithCalls(userHandler UserHandler, threadHandler ThreadHandler, messageH
 	authenticated.GET("/threads/:id/members", threadHandler.Members)
 	authenticated.POST("/threads/:id/members", threadHandler.AddMember)
 	authenticated.DELETE("/threads/:id/members/:user_id", threadHandler.RemoveMember)
+	authenticated.POST("/threads/:id/admin/:user_id", threadHandler.ManageGroup)
+	authenticated.DELETE("/threads/:id/group", threadHandler.ManageGroup)
 	authenticated.POST("/threads/:id/leave", threadHandler.Leave)
 	authenticated.GET("/threads", threadHandler.List)
 	authenticated.PUT("/threads/:id/read", threadHandler.MarkRead)

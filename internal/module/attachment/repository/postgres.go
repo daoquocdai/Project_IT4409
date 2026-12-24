@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"github.com/daoquocdai/chat-api/internal/social"
 
 	attachmentmodel "github.com/daoquocdai/chat-api/internal/module/attachment/model"
 	threadmodel "github.com/daoquocdai/chat-api/internal/module/thread/model"
@@ -47,6 +48,15 @@ func (r *Postgres) CreatePending(ctx context.Context, actorID, threadID, attachm
 		if !active {
 			return threadmodel.ErrNotParticipant
 		}
+		var peer int64
+		err := tx.QueryRow(ctx, `SELECT p.user_id FROM participants p JOIN threads t ON t.id=p.thread_id WHERE t.id=$1 AND t.kind='direct' AND p.user_id<>$2 AND p.left_seq IS NULL`, internalThreadID, internalUserID).Scan(&peer)
+		if err == nil {
+			if err = social.CheckContact(ctx, tx, internalUserID, peer); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
 		var used int64
 		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(size_bytes),0)::bigint FROM attachments WHERE uploader_id=$1 AND status IN ('pending','attached')`, internalUserID).Scan(&used); err != nil {
 			return err
@@ -54,7 +64,7 @@ func (r *Postgres) CreatePending(ctx context.Context, actorID, threadID, attachm
 		if used > attachmentmodel.MaximumUserBytes-size {
 			return attachmentmodel.ErrQuotaExceeded
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO attachments(id,thread_id,uploader_id,storage_key,size_bytes) VALUES($1::uuid,$2,$3,$4,$5)`, attachmentID, internalThreadID, internalUserID, storageKey, size)
+		_, err = tx.Exec(ctx, `INSERT INTO attachments(id,thread_id,uploader_id,storage_key,size_bytes) VALUES($1::uuid,$2,$3,$4,$5)`, attachmentID, internalThreadID, internalUserID, storageKey, size)
 		return err
 	})
 }

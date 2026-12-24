@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/daoquocdai/chat-api/internal/social"
 
 	"github.com/daoquocdai/chat-api/internal/database/sqlc"
 	"github.com/daoquocdai/chat-api/internal/e2ee"
@@ -66,6 +67,9 @@ func (r *PostgresRepository) Claim(ctx context.Context, actorID, recipientID int
 		}
 		if len(members) != 2 || !actor || !recipient || actorID == recipientID {
 			return model.ErrForbidden
+		}
+		if err := social.CheckContact(ctx, tx, actorID, recipientID); err != nil {
+			return err
 		}
 		user, err := q.LockE2EEUser(ctx, recipientID)
 		if err != nil {

@@ -1,9 +1,10 @@
 package main
- 
+
 import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"log"
 	"net/http"
 	"os/signal"
@@ -47,7 +48,18 @@ func run() error {
 	defer stop()
 
 	mux := http.NewServeMux()
-	mux.Handle("GET /ws", gateway.NewHandler(hub, jwt, tickets, cfg.WSOrigins))
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	handler := gateway.NewHandler(hub, jwt, tickets, cfg.WSOrigins)
+	handler.AccountActive = func(ctx context.Context, id string) (bool, error) {
+		var active bool
+		err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM users WHERE external_id=$1 AND delete_after IS NULL)`, id).Scan(&active)
+		return active, err
+	}
+	mux.Handle("GET /ws", handler)
 	server := &http.Server{Addr: cfg.WSAddress, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("starting WebSocket gateway on %s", cfg.WSAddress)
 	return serve(ctx, server, hub, consumer, redisClient)

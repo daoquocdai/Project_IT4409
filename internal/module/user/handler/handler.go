@@ -20,7 +20,8 @@ type UserService interface {
 }
 
 type Handler struct {
-	service UserService
+	service   UserService
+	Directory gin.HandlerFunc
 }
 
 func New(service UserService) *Handler {
@@ -83,6 +84,10 @@ func (h *Handler) AuthParams(c *gin.Context) {
 }
 
 func (h *Handler) List(c *gin.Context) {
+	if h.Directory != nil {
+		h.Directory(c)
+		return
+	}
 	users, err := h.service.List(c.Request.Context())
 	if err != nil {
 		writeError(c, err)

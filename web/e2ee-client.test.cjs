@@ -27,7 +27,7 @@ const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
 const T = "33333333-3333-4333-8333-333333333333";
 const OFFLINE = "44444444-4444-4444-8444-444444444444";
-const toB = (id = T) => ({ id, kind: "direct", peer: { id: B, username: "bob" } });
+const toB = (id = T) => ({ id, kind: "direct", peer: { id: B, username: "bob", contact:"friends" } });
 const toA = (id = T) => ({ id, kind: "direct", peer: { id: A, username: "alice" } });
 const clone = (value) => structuredClone(value);
 
@@ -36,12 +36,12 @@ function browserFixture(fetchAPI, cache = new Map()) {
   function element(tag = "div") {
     return { tag, hidden: false, disabled: false, value: "", checked: false, textContent: "", dataset: {},
       children: [], events: {}, scrollHeight: 100, scrollTop: 0, clientHeight: 100, elements: {},
-      classList: { add() {} }, get options() { return this.children.filter((child) => child.tag === "option"); },
+      style: {}, classList: { add() {}, toggle() {} }, get options() { return this.children.filter((child) => child.tag === "option"); },
       addEventListener(name, listener) { this.events[name] = listener; },
       append(...items) { this.children.push(...items); if (this.tag === "select" && !this.value) this.value = this.options[0]?.value || ""; },
       replaceChildren(...items) { this.children = []; if (this.tag === "select") this.value = ""; this.append(...items); },
       reset() { for (const item of Object.values(this.elements)) item.value = ""; },
-      focus() {}, setAttribute() {}, removeAttribute(name) { if (name === "maxlength") this.maxLength = -1; },
+      pause() {}, load() {}, focus() {}, setAttribute() {}, removeAttribute(name) { if (name === "maxlength") this.maxLength = -1; },
       querySelectorAll(selector) {
         const descendants = this.children.flatMap((child) => [child, ...child.querySelectorAll("*")]);
         if (selector === "input:checked") return descendants.filter((child) => child.tag === "input" && child.checked);
@@ -67,14 +67,14 @@ function browserFixture(fetchAPI, cache = new Map()) {
     MiniHermesWASM, MiniHermesE2EEStorage, Headers, AbortController, AbortSignal, URL, URLSearchParams,
     atob, btoa, structuredClone, WebSocket: Socket, innerWidth: 100, innerHeight: 100,
     location: { origin: "https://chat.test" }, fetch: fetchAPI,
-    setTimeout(callback, delay) { timers.set(++timerID, { callback, due: now + delay }); return timerID; },
+    setInterval() { return 0; }, setTimeout(callback, delay) { timers.set(++timerID, { callback, due: now + delay }); return timerID; },
     clearTimeout(id) { timers.delete(id); }, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     sessionStorage: { getItem: (key) => cache.get(key) ?? null, setItem: (key, value) => cache.set(key, value),
       removeItem: (key) => cache.delete(key) },
     window: { addEventListener(name, listener) { windowEvents[name] = listener; }, innerWidth: 100, innerHeight: 100 },
-    document: { visibilityState: "visible", querySelector: (selector) => nodes.get(selector.slice(1)) || null,
+    document: { getElementById: id => nodes.get(id), createTextNode: text => ({textContent:text}), visibilityState: "visible", querySelector: (selector) => nodes.get(selector.slice(1)) || null,
       createElement: element, addEventListener(name, listener) { documentEvents[name] = listener; } } });
-  for (const file of ["e2ee.js", "realtime-core.js", "app.js"]) {
+  for (const file of ["e2ee.js", "realtime-core.js", "social.js", "app.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, file), "utf8"), context, { filename: file });
   }
   return { context, nodes, cache, timers, sockets, windowEvents, documentEvents,
@@ -108,7 +108,7 @@ function frontendFixture(handler) {
     calls.push(call);
     return handler(call);
   });
-  ui.context.fixtureUsers = [{ id: A, username: "alice" }, { id: B, username: "bob" }];
+  ui.context.fixtureUsers = [{ id: A, username: "alice" }, { id: B, username: "bob", contact:"friends" }];
   ui.context.fixtureThread = { id: T, kind: "group", name: "Fixture group", role: "admin", member_count: 2,
     joined_seq: 1, last_seq: 0, last_read_seq: 0, unread_count: 0 };
   ui.run(`state.token = "fixture-token"; state.currentUserID = fixtureUsers[0].id;
@@ -322,7 +322,7 @@ test("UI registration/login never send password, reload recovers the vault, grou
       return ok({ access_token: jwt, token_type: "Bearer", user_id: userID });
     }
     assert.equal(options.headers.get("Authorization"), "Bearer " + jwt);
-    if (url === "/users") return ok([{ id: userID, username: registered.username }, { id: B, username: "bob" }]);
+    if (url === "/users") return ok([{ id: userID, username: registered.username }, { id: B, username: "bob", contact:"friends" }]);
     if (url === "/e2ee/account") return ok({ ...registered, auth_credential: undefined, user_id: userID });
     if (url === "/threads") return ok([group]);
     if (url === "/auth/ws-ticket") return ok({ ws_url: "wss://chat.test/ws", ticket: "test-ticket" });
@@ -617,7 +617,7 @@ test("read summaries update peer read markers and cannot overwrite a newer local
   ui.run(`state.currentCache.summary = { ...fixtureThread, kind: "direct", peer: fixtureUsers[1], last_seq: 5 };
     state.currentCache.syncedSeq = 5; state.currentCache.lastReadSeq = 5;
     state.currentCache.peerLastReadSeq = 2;`);
-  summary = { ...ui.context.fixtureThread, kind: "direct", peer: { id: B, username: "bob" }, last_seq: 5,
+  summary = { ...ui.context.fixtureThread, kind: "direct", peer: { id: B, username: "bob", contact:"friends" }, last_seq: 5,
     last_read_seq: 3, peer_last_read_seq: 4, unread_count: 2 };
   ui.socketEvent({ type: "thread.updated", thread_id: T, recipient_id: A });
   await ui.advance(750);
@@ -632,7 +632,7 @@ test("read summaries update peer read markers and cannot overwrite a newer local
 });
 
 test("refresh users adds accounts, preserves group/member choices and conversation/E2EE state", async () => {
-  const refreshed = [{ id: A, username: "alice" }, { id: B, username: "bob" }, { id: OFFLINE, username: "new account" }];
+  const refreshed = [{ id: A, username: "alice" }, { id: B, username: "bob", contact:"friends" }, { id: OFFLINE, username: "new account", inbox:"accepted" }];
   const second = deferred();
   const ui = frontendFixture((call) => {
     assert.equal(call.url, "/users");
@@ -659,7 +659,7 @@ test("refresh users adds accounts, preserves group/member choices and conversati
   assert.equal(ui.nodes.get("peer-list").children.some((button) => button.children[1]?.textContent === "latest account"), true);
   assert.equal(ui.nodes.get("group-users").querySelectorAll("input:checked")[0].value, B);
   assert.equal(ui.nodes.get("add-member-user").value, B);
-  assert.equal(ui.nodes.get("add-member-user").options.some((option) => option.textContent === "latest account"), true);
+  assert.equal(ui.nodes.get("add-member-user").options.some((option) => option.textContent === "latest account"), false);
   assert.equal(ui.nodes.get("group-name").value, "unfinished group");
   assert.equal(ui.nodes.get("content").value, "preserved draft");
   assert.equal(ui.run("state.currentCache"), cache);
@@ -678,7 +678,7 @@ test("refresh remains available without peers and drops choices for removed user
   await ui.run("loadUsers()");
   assert.equal(ui.nodes.get("new-direct-section").hidden, true);
   assert.equal(ui.nodes.get("refresh-users-button").disabled, false);
-  users = [...users, { id: B, username: "bob" }];
+  users = [...users, { id: B, username: "bob", contact:"friends" }];
   await ui.refresh();
   assert.equal(ui.nodes.get("new-direct-section").hidden, false);
   assert.equal(ui.nodes.get("peer-list").children[0].children[1].textContent, "bob");
@@ -686,7 +686,7 @@ test("refresh remains available without peers and drops choices for removed user
   ui.nodes.get("members-panel").hidden = false;
   ui.run("state.currentCache.members = [fixtureUsers[0]]; renderMembers(state.currentCache);");
   ui.nodes.get("add-member-user").value = B;
-  users = [{ id: A, username: "alice" }, { id: OFFLINE, username: "replacement peer" }];
+  users = [{ id: A, username: "alice" }, { id: OFFLINE, username: "replacement peer", inbox:"accepted" }];
   await ui.refresh();
   assert.equal(ui.nodes.get("group-users").querySelectorAll("input:checked").length, 0);
   assert.equal(ui.nodes.get("add-member-user").value, OFFLINE);
@@ -718,6 +718,23 @@ test("user refresh errors restore its button and obsolete responses cannot chang
   assert.equal(ui.nodes.get("refresh-users-button").disabled, false);
   assert.equal(ui.run("state.currentUsername"), "new bob");
   assert.equal(ui.nodes.get("peer-list").children[0].children[1].textContent, "new peer");
+});
+
+test("stranger inbox, disabled composer and blocked identities follow the current viewer", () => {
+  const ui=frontendFixture(() => { throw new Error("unexpected API request"); });
+  ui.run(`state.currentCache.summary = { ...fixtureThread, kind:"direct", peer:{id:fixtureUsers[1].id, username:"bob"} };
+    state.users[1].contact="none"; state.users[1].inbox="incoming"; renderThreadHeading(); renderPeerList();`);
+  assert.equal(ui.nodes.get("content").disabled,true);
+  assert.equal(ui.nodes.get("direct-thread-list").children[0].tag,"p");
+  ui.run('state.conversationFilter="requests"; renderPeerList()');
+  assert.equal(ui.nodes.get("direct-thread-list").children[0].tag,"button");
+  ui.run('state.users[1].inbox="accepted"; renderThreadHeading()');
+  assert.equal(ui.nodes.get("content").disabled,false);
+  ui.run('state.users[1].contact="blocked"; renderThreadHeading()');
+  assert.equal(ui.nodes.get("content").disabled,true);
+  assert.ok(ui.nodes.get("contact-status").children.some(item=>item.textContent==="Bỏ chặn"));
+  ui.run('state.users[1].contact="deleted"; renderThreadHeading()');
+  assert.ok(ui.nodes.get("contact-status").children.some(item=>item.textContent.includes("Tài khoản này đã xóa")));
 });
 
 test("real HTTP/Redis/WebSocket round trip and password-only history recovery", {
@@ -757,11 +774,11 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
       vaultKey: credential.vault_key, request });
     clients.push(client);
     await client.start();
-    return { client, request, id: login.user_id };
+    return { client, request, id: login.user_id, token:login.access_token };
   }
   async function connect(actor) {
     const ticket = await actor.request("/auth/ws-ticket", { method: "POST" });
-    const url = new URL(ticket.ws_url);
+    const url = new URL(process.env.CHAT_WS_TEST_URL || ticket.ws_url);
     url.searchParams.set("ticket", ticket.ticket);
     const socket = new WebSocket(url);
     sockets.push(socket);
@@ -799,6 +816,17 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     const a1 = await login(aliceName), a2 = await login(aliceName), b1 = await login(bobName);
     const [eventsA1, eventsA2, eventsB] = await Promise.all([connect(a1), connect(a2), connect(b1)]);
     const thread = await a1.request("/threads/direct", { method: "POST", body: JSON.stringify({ peer_id: b1.id }) });
+    await a1.request("/contacts/"+b1.id+"/friend", {method:"POST"});
+    assert.equal((await b1.request("/users")).find(p => p.id === a1.id).contact, "incoming");
+    await assert.rejects(b1.request("/contacts/"+a1.id+"/cancel-friend",{method:"POST"}),{status:409});
+    await a1.request("/contacts/"+b1.id+"/cancel-friend",{method:"POST"});
+    assert.equal((await b1.request("/users")).find(p=>p.id===a1.id).contact,"none");
+    await assert.rejects(a1.request("/threads/group",{method:"POST",body:JSON.stringify({name:"invalid",member_ids:[b1.id]})}),{status:403});
+    await a1.request("/contacts/"+b1.id+"/friend",{method:"POST"});
+    const emptyGroup=await a1.request("/threads/group",{method:"POST",body:JSON.stringify({name:"invite restriction",member_ids:[]})});
+    await assert.rejects(a1.request("/threads/"+emptyGroup.id+"/members",{method:"POST",body:JSON.stringify({user_id:b1.id})}),{status:403});
+    await a1.request("/threads/"+emptyGroup.id+"/group",{method:"DELETE"});
+    await b1.request("/contacts/"+a1.id+"/accept-friend", {method:"POST"});
     const requestID = crypto.randomUUID();
     const createdCall = await a1.request("/threads/" + thread.id + "/calls", { method: "POST",
       body: JSON.stringify({ mediaType: "audio", clientRequestId: requestID }) });
@@ -870,6 +898,39 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     assert.equal(JSON.parse(resumed.content).epoch_id, epochs.current_epoch_id);
     assert.equal(calls.filter((item) => item.url.endsWith("/claim")).length, claimsBeforeResume);
 
+    const remote = {id: ac.id, kind:"direct", peer:{id:offlineID}};
+    // Independent requests compete for the four slots after the first message.
+    const invite = message_id => a1.request("/threads/"+ac.id+"/messages",{
+      method:"POST",body:JSON.stringify({message_id,content_format:"e2ee_v2",content:offlineMessage.content})
+    });
+    const deliveries = await Promise.allSettled(Array.from({length:6},(_,i)=>a1.client.send(remote,"Lời chào "+i)));
+    assert.equal(deliveries.filter(result=>result.status==="fulfilled").length,4);
+    assert.ok(deliveries.filter(result=>result.status==="rejected").every(result=>result.reason.status===409));
+    assert.equal((await invite(offlineMessage.id)).id,offlineMessage.id);
+    assert.equal((await cFresh.request("/users")).find(p=>p.id===a1.id).inbox,"incoming");
+    await assert.rejects(a1.client.send(remote,"Sixth pending message"));
+    await assert.rejects(a1.request("/contacts/"+offlineID+"/accept-message",{method:"POST"}),{status:409});
+    await cFresh.request("/contacts/"+a1.id+"/accept-message",{method:"POST"});
+    await cFresh.client.send(ca,"Accepted");
+    await cFresh.request("/contacts/"+a1.id+"/block",{method:"POST"});
+    assert.equal((await a1.request("/users")).find(p=>p.id===offlineID).contact,"missing");
+    await assert.rejects(a1.client.send(remote,"Blocked message"),{status:404});
+    await assert.rejects(a1.request("/threads/direct",{method:"POST",body:JSON.stringify({peer_id:offlineID})}),{status:404});
+    await cFresh.request("/contacts/"+a1.id+"/unblock",{method:"POST"});
+    const photo = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC","base64");
+    const upload = await nativeFetch(base+"/account/avatar",{method:"PUT",headers:{Authorization:"Bearer "+cFresh.token},body:photo});
+    assert.equal(upload.status,204);
+    const version = (await a1.request("/users")).find(p=>p.id===offlineID).avatar;
+    assert.deepEqual(Buffer.from(await (await nativeFetch(base+"/avatars/"+version,{headers:{Authorization:"Bearer "+a1.token}})).arrayBuffer()),photo);
+    const deletion = await cFresh.request("/account",{method:"DELETE"});
+    assert.ok(Math.abs(Date.parse(deletion.delete_after)-Date.now()-30*86400000) < 60000);
+    await assert.rejects(cFresh.request("/users"),{status:401});
+    assert.equal((await a1.request("/users")).find(p=>p.id===offlineID).contact,"deleted");
+    const recovered = await login(offlineName);
+    assert.equal((await a1.request("/users")).find(p=>p.id===offlineID).inbox,"accepted");
+    await recovered.request("/contacts/"+a1.id+"/block",{method:"POST"});
+    assert.equal((await nativeFetch(base+"/avatars/"+version,{headers:{Authorization:"Bearer "+a1.token}})).status,404);
+    await recovered.request("/contacts/"+a1.id+"/unblock",{method:"POST"});
     const group = await a1.request("/threads/group", { method: "POST",
       body: JSON.stringify({ name: "fetest group", member_ids: [b1.id] }) });
     const groupMessage = await a1.request("/threads/" + group.id + "/messages", { method: "POST",
@@ -879,6 +940,16 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     const groupHistory = await b1.request("/threads/" + group.id + "/messages?limit=100");
     assert.ok(groupHistory.messages.some((message) => message.id === groupMessage.id && message.content === "real group plaintext"));
     assert.ok((await eventFor(eventsA2, groupMessage.id)).recipient_id === a1.id);
+    const groupPath = "/threads/"+group.id;
+    await assert.rejects(b1.request(groupPath+"/group",{method:"DELETE"}),{status:403});
+    await a1.request(groupPath+"/members",{method:"POST",body:JSON.stringify({user_id:offlineID})});
+    await a1.request(groupPath+"/admin/"+b1.id,{method:"POST"});
+    const members=await b1.request(groupPath+"/members");
+    assert.equal(members.find(m=>m.id===b1.id).role,"admin");
+    assert.equal(members.find(m=>m.id===a1.id).role,"member");
+    await assert.rejects(a1.request(groupPath+"/group",{method:"DELETE"}),{status:403});
+    await b1.request(groupPath+"/group",{method:"DELETE"});
+    for(const account of [b1,a1,recovered]) assert.ok(!(await account.request("/threads")).some(t=>t.id===group.id));
     assert.equal(JSON.stringify(calls).includes(password), false);
     assert.equal(calls.some((item) => item.body?.includes('"vault_key"')), false);
   } finally {

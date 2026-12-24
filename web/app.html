@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css?v=20261026-voice2">
+  <link rel="stylesheet" href="/style.css?v=group-admin1">
 </head>
 <body class="messenger-page">
   <main class="messenger" aria-label="Mini Hermes">
@@ -18,16 +18,19 @@
         <button id="new-conversation-button" class="icon-button primary-icon" type="button" aria-label="Soạn tin nhắn mới" title="Tin nhắn mới"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg></button>
       </div>
       <label class="search-field" for="conversation-search"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="conversation-search" type="search" placeholder="Tìm người hoặc cuộc trò chuyện…" autocomplete="off"></label>
+      <button id="contacts-open" class="contacts-open" type="button">Danh bạ và lời mời</button>
+      <button id="invitation-notice" type="button" aria-live="polite" hidden></button>
       <div id="conversation-filters" class="conversation-filters" role="group" aria-label="Lọc cuộc trò chuyện">
         <button type="button" class="active" data-filter="all" aria-pressed="true">Tất cả</button>
         <button type="button" data-filter="unread" aria-pressed="false">Chưa đọc</button>
         <button type="button" data-filter="group" aria-pressed="false">Nhóm</button>
+        <button type="button" id="requests-filter" data-filter="requests" aria-pressed="false">Tin nhắn từ người lạ</button>
       </div>
       <div id="direct-thread-list" class="conversation-list" aria-live="polite"></div>
       <div id="group-thread-list" hidden></div>
       <details class="account-menu">
         <summary><span id="account-avatar" class="avatar avatar-own">M</span><span class="account-copy"><small>Đang đăng nhập</small><strong id="current-username"></strong></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></summary>
-        <div class="account-popover"><a href="/">Trang chủ</a><button id="logout-button" type="button" hidden>Đăng xuất</button></div>
+        <div class="account-popover"><a href="/">Trang chủ</a><input id="profile-photo" type="file" accept="image/png,image/jpeg" hidden><button id="choose-photo" type="button">Đổi ảnh đại diện</button><button id="delete-account" type="button">Xóa tài khoản</button><button id="logout-button" type="button" hidden>Đăng xuất</button></div>
       </details>
     </aside>  
 
@@ -40,12 +43,11 @@
       </section>
       <section id="active-conversation" class="active-conversation" hidden>
         <header class="conversation-header">
-          <div class="conversation-identity"><button id="back-to-list-button" class="icon-button back-to-list" type="button" aria-label="Quay lại danh sách">←</button><span id="conversation-avatar" class="avatar avatar-large">H</span><span><h2 id="peer-name">Cuộc trò chuyện</h2><p id="thread-status"></p></span></div>
+          <div class="conversation-identity"><button id="back-to-list-button" class="icon-button back-to-list" type="button" aria-label="Quay lại danh sách">←</button><span id="conversation-avatar" class="avatar avatar-large">H</span><span><h2 id="peer-name">Cuộc trò chuyện</h2><p id="thread-status"></p><span id="contact-status" hidden></span></span></div>
           <div class="conversation-actions">
             <button id="call-button" class="icon-button" type="button" aria-label="Gọi thoại" title="Gọi thoại"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.68 2.8a2 2 0 0 1-.45 2.11L8.07 9.9a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.32 1.84.55 2.8.68A2 2 0 0 1 22 16.92Z"/></svg></button>
             <button id="video-call-button" class="icon-button" type="button" aria-label="Gọi video" title="Gọi video"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3Z"/></svg></button>
-            <button id="members-button" class="icon-button" type="button" aria-label="Thông tin cuộc trò chuyện" title="Thông tin"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg></button>
-            <button id="more-button" class="icon-button" type="button" aria-label="Thao tác khác" title="Thao tác khác"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+            <button id="more-button" class="icon-button" type="button" aria-label="Thông tin cuộc trò chuyện" title="Thông tin cuộc trò chuyện" aria-controls="members-panel"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
           </div>
         </header>
         <section id="group-call-card" class="group-call-card" hidden aria-live="polite"><span class="group-call-card-icon" aria-hidden="true">●</span><span><strong>Cuộc gọi nhóm đang diễn ra</strong><small id="group-call-card-text"></small></span><button id="join-group-call" type="button">Tham gia</button></section>
@@ -59,12 +61,22 @@
     </section>
 
     <aside id="members-panel" class="info-drawer" hidden aria-label="Thông tin cuộc trò chuyện">
-      <div class="drawer-heading"><h2>Thông tin</h2><button id="close-info-button" class="icon-button" type="button" aria-label="Đóng bảng thông tin">×</button></div>
+      <div class="drawer-heading"><h2>Thông tin trò chuyện</h2><button id="close-info-button" class="icon-button" type="button" aria-label="Đóng bảng thông tin">×</button></div>
       <div class="drawer-profile"><span id="info-avatar" class="avatar avatar-xlarge">H</span><h3 id="info-title">Cuộc trò chuyện</h3><p id="info-description"></p></div>
-      <section id="group-management"><h3>Thành viên</h3><ul id="member-list"></ul><form id="add-member-form" hidden><label for="add-member-user">Thêm thành viên</label><div class="row"><select id="add-member-user" name="user_id"></select><button id="add-member-button" type="submit">Thêm</button></div></form><button id="leave-button" class="danger-button" type="button">Rời nhóm</button></section>
+      <div id="info-contact-actions" class="contact-actions"></div><section id="group-management"><h3>Thành viên</h3><ul id="member-list"></ul><form id="add-member-form" hidden><label for="add-member-user">Thêm thành viên</label><input type="search" id="group-invite-search" aria-label="Tìm người để thêm" placeholder="Tìm bạn bè hoặc liên hệ đã chấp nhận…"><div class="row"><select id="add-member-user" name="user_id"></select><button id="add-member-button" type="submit">Thêm</button></div><small id="group-invite-hint" role="status"></small></form><button id="leave-button" class="danger-button" type="button">Rời nhóm</button><button id="dissolve-group" type="button" class="danger-button" hidden>Giải tán nhóm</button></section>
     </aside>
   </main>
 
+  <dialog id="contacts-dialog" class="compose-dialog" aria-labelledby="contacts-title">
+    <header class="dialog-heading"><h2 id="contacts-title">Danh bạ và lời mời</h2><button type="button" id="contacts-close" class="icon-button" aria-label="Đóng danh bạ">×</button></header>
+    <div class="directory-layout"><div id="contact-tabs" role="group" aria-label="Lọc danh bạ"><button type="button" data-view="friends">Bạn bè</button><button type="button" data-view="incoming">Lời mời đến</button><button type="button" data-view="outgoing">Đã gửi</button><button type="button" data-view="none">Tìm bạn</button><button type="button" data-view="blocked">Đã chặn</button></div>
+      <section class="directory-content" aria-labelledby="contact-view-title">
+        <h3 id="contact-view-title">Bạn bè</h3>
+        <label class="directory-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="contact-search" type="search" aria-label="Tìm theo tên" placeholder="Tìm theo tên…" autocomplete="off"></label>
+        <div id="contacts-list"></div>
+      </section>
+    </div>
+  </dialog>
   <dialog id="new-conversation-dialog" class="compose-dialog">
     <div class="dialog-heading"><div><p class="eyebrow">Bắt đầu kết nối</p><h2>Cuộc trò chuyện mới</h2></div><button id="close-compose-dialog" class="icon-button" type="button" aria-label="Đóng">×</button></div>
     <div class="dialog-tabs" role="tablist" aria-label="Loại cuộc trò chuyện"><button id="direct-tab" type="button" role="tab" aria-selected="true">Tin nhắn mới</button><button id="group-tab" type="button" role="tab" aria-selected="false">Tạo nhóm</button></div>
@@ -77,6 +89,6 @@
   <section id="incoming-call" class="incoming-call" hidden role="dialog" aria-modal="true" aria-labelledby="incoming-call-title"><div class="call-avatar" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.68 2.8a2 2 0 0 1-.45 2.11L8.07 9.9a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.32 1.84.55 2.8.68A2 2 0 0 1 22 16.92Z"/></svg></div><p class="eyebrow">Cuộc gọi đến</p><h2 id="incoming-call-title"></h2><p id="incoming-call-kind"></p><div><button id="reject-call-btn" class="call-control danger" type="button">Từ chối</button><button id="accept-call-btn" class="call-control accept" type="button">Nhận</button></div></section>
   <section id="call-panel" class="call-panel" hidden aria-label="Cuộc gọi hiện tại"><video id="remote-media" autoplay playsinline></video><video id="local-video" autoplay playsinline muted></video><div class="call-copy"><h2 id="call-peer-name"></h2><p id="call-status" aria-live="polite">Đang chuẩn bị…</p><time id="call-duration">00:00</time></div><div class="call-controls"><button id="resume-audio-btn" type="button" hidden>Phát âm thanh</button><button id="mic-btn" class="call-control" type="button" aria-pressed="false">Mic</button><button id="camera-btn" class="call-control" type="button" aria-pressed="false">Camera</button><button id="end-call-btn" class="call-control danger" type="button">Kết thúc</button></div></section>
   <section id="group-call-panel" class="group-call-panel" hidden aria-label="Cuộc gọi nhóm hiện tại"><header><div><h2 id="group-call-title">Cuộc gọi nhóm</h2><p id="group-call-status" aria-live="polite">Đang chuẩn bị…</p></div><button id="minimize-group-call-btn" class="icon-button" type="button" aria-label="Thu nhỏ cuộc gọi" title="Thu nhỏ">—</button></header><div id="group-call-grid" class="group-call-grid"></div><div class="call-controls"><button id="group-mic-btn" class="call-control" type="button" aria-pressed="false">Mic</button><button id="group-camera-btn" class="call-control" type="button" aria-pressed="false">Camera</button><button id="leave-group-call-btn" class="call-control danger" type="button">Rời cuộc gọi</button><button id="end-group-call-btn" class="call-control danger-outline" type="button" hidden>Kết thúc cho tất cả</button></div></section>
-  <script src="/wasm_exec.js?v=20261009-v2" defer></script><script src="/e2ee-wasm.js?v=20261009-v2" defer></script><script src="/e2ee-state.js?v=20261009-v2" defer></script><script src="/e2ee.js?v=20261019-attachments" defer></script><script src="/realtime-core.js?v=20261009-v2" defer></script><script src="/call-api.js?v=20261022-group1" defer></script><script src="/call-manager.js?v=20261021-calls2" defer></script><script src="/group-call-manager.js?v=20261022-group1" defer></script><script src="/voice-recorder.js?v=20261026-voice2" defer></script><script src="/app.js?v=20261219-focus1" defer></script>
+  <script src="/wasm_exec.js?v=20261009-v2" defer></script><script src="/e2ee-wasm.js?v=20261009-v2" defer></script><script src="/e2ee-state.js?v=20261009-v2" defer></script><script src="/e2ee.js?v=20261019-attachments" defer></script><script src="/realtime-core.js?v=20261009-v2" defer></script><script src="/call-api.js?v=20261022-group1" defer></script><script src="/call-manager.js?v=20261021-calls2" defer></script><script src="/group-call-manager.js?v=20261022-group1" defer></script><script src="/voice-recorder.js?v=20261026-voice2" defer></script><script src="/social.js?v=group-admin1" defer></script><script src="/app.js?v=group-admin1" defer></script>
 </body>
 </html>

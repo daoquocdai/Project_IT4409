@@ -63,6 +63,13 @@ func (s *Service) RemoveMember(ctx context.Context, actorExternalID, threadExter
 	return s.changeMember(ctx, actorExternalID, threadExternalID, targetExternalID, model.RemoveMember)
 }
 
+func (s *Service) ManageGroup(ctx context.Context, actor, thread, target string) (messagemodel.Message, error) {
+	if target == "" {
+		return s.changeMember(ctx, actor, thread, actor, model.DissolveGroup)
+	}
+	return s.changeMember(ctx, actor, thread, target, model.TransferAdmin)
+}
+
 func (s *Service) Leave(ctx context.Context, actorExternalID, threadExternalID string) (messagemodel.Message, error) {
 	return s.changeMember(ctx, actorExternalID, threadExternalID, actorExternalID, model.LeaveGroup)
 }
@@ -93,6 +100,12 @@ func (s *Service) changeMember(ctx context.Context, actorExternalID, threadExter
 	}
 	if action == model.RemoveMember {
 		content = actor.Username + " đã xóa " + target.Username + " khỏi nhóm"
+	}
+	if action == model.TransferAdmin {
+		content = actor.Username + " đã chuyển quyền quản trị cho " + target.Username
+	}
+	if action == model.DissolveGroup {
+		content = actor.Username + " đã giải tán nhóm"
 	}
 	message, err := s.repository.ChangeMember(ctx, threadExternalID, actor.ID, target.ID, action, content)
 	if err != nil {

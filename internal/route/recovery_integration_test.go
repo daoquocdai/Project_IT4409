@@ -37,6 +37,7 @@ import (
 	userrepository "github.com/daoquocdai/chat-api/internal/module/user/repository"
 	userservice "github.com/daoquocdai/chat-api/internal/module/user/service"
 	"github.com/daoquocdai/chat-api/internal/route"
+	"github.com/daoquocdai/chat-api/internal/social"
 	"github.com/daoquocdai/chat-api/internal/token"
 	"github.com/daoquocdai/chat-api/internal/wsticket"
 	"github.com/gin-gonic/gin"
@@ -98,7 +99,10 @@ func TestRecoverableE2EEIntegration(t *testing.T) {
 	cryptoService := e2eeservice.New(e2eerepository.New(pool), users)
 	tickets := wsticket.NewService(wsticket.NewRedisRepository(rdb), cfg.WSTicketTTL)
 	gin.SetMode(gin.TestMode)
-	server := httptest.NewServer(route.New(userhandler.New(users), threadhandler.New(threads), messagehandler.New(messages), wsticket.NewHandler(tickets, cfg.WSPublicURL, time.Second), e2eehandler.New(cryptoService), middleware.RequireAuthentication(jwt)))
+	router := route.New(userhandler.New(users), threadhandler.New(threads), messagehandler.New(messages), wsticket.NewHandler(tickets, cfg.WSPublicURL, time.Second), e2eehandler.New(cryptoService), middleware.RequireAuthentication(jwt))
+	profiles := social.Handler{Pool: pool}
+	router.POST("/contacts/:peer/:action", middleware.RequireAuthentication(jwt), profiles.Change)
+	server := httptest.NewServer(router)
 	defer server.Close()
 	api := recoveryAPI{t: t, base: server.URL, client: &http.Client{Timeout: 10 * time.Second}, ownedAccounts: &ownedAccounts}
 	alice := api.register("it_alice_" + uuid.NewString()[:8])
@@ -212,6 +216,7 @@ func TestRecoverableE2EEIntegration(t *testing.T) {
 	}
 
 	firstRequest, first := api.send(alice, bob.id, direct.ID, selected, "sent from Alice")
+	api.require(http.MethodPost, "/contacts/"+alice.id+"/accept-message", bob.token, nil, http.StatusNoContent, nil)
 	_, reply := api.send(bob, alice.id, direct.ID, selected, "reply from Bob")
 	var retried messagedto.MessageResponse
 	api.require(http.MethodPost, "/threads/"+direct.ID+"/messages", alice.token, firstRequest, http.StatusOK, &retried)
@@ -552,6 +557,9 @@ func cleanupRecoveryAccounts(t *testing.T, pool *pgxpool.Pool, ownedAccounts *[]
 			return err
 		}
 		if _, err := tx.Exec(ctx, owned+`DELETE FROM threads`+threadScope, *ownedAccounts); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM contacts WHERE low_id IN (SELECT id FROM users WHERE external_id::text=ANY($1::text[])) AND high_id IN (SELECT id FROM users WHERE external_id::text=ANY($1::text[]))`, *ownedAccounts); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `DELETE FROM users WHERE external_id::text = ANY($1::text[])`, *ownedAccounts)

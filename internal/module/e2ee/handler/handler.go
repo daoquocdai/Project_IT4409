@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/daoquocdai/chat-api/internal/social"
 	"io"
 	"net/http"
 	"unicode/utf8"
@@ -193,6 +194,9 @@ func object(raw []byte, required, nullableOptional []string) (map[string]json.Ra
 }
 
 func writeError(c *gin.Context, err error) {
+	if social.WriteError(c, err) {
+		return
+	}
 	var conflict *dto.EpochConflictError
 	if errors.As(err, &conflict) {
 		c.JSON(http.StatusConflict, gin.H{"error": model.ErrEpochConflict.Error(), "epoch": conflict.Epoch})

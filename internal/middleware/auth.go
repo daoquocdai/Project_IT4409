@@ -13,7 +13,7 @@ type TokenVerifier interface {
 	Verify(token string) (string, error)
 }
 
-func RequireAuthentication(verifier TokenVerifier) gin.HandlerFunc {
+func RequireAuthentication(verifier TokenVerifier, guards ...gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		value := strings.Fields(c.GetHeader("Authorization"))
 		if len(value) != 2 || !strings.EqualFold(value[0], "Bearer") {
@@ -28,6 +28,12 @@ func RequireAuthentication(verifier TokenVerifier) gin.HandlerFunc {
 		}
 
 		c.Set(AuthenticatedUserIDKey, userID)
+		for _, guard := range guards {
+			guard(c)
+			if c.IsAborted() {
+				return
+			}
+		}
 		c.Next()
 	}
 }

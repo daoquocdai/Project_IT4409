@@ -17,6 +17,8 @@ type fakeRepository struct {
 	params      func(context.Context, string) (model.AuthParams, error)
 }
 
+func (r *fakeRepository) CompleteLogin(context.Context, string) error { return nil }
+
 func (r *fakeRepository) CreateAccount(ctx context.Context, registration model.AccountRegistration) (model.User, error) {
 	return r.create(ctx, registration)
 }
