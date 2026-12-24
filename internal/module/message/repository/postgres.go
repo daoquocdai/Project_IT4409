@@ -32,7 +32,7 @@ func (r *PostgresRepository) Send(
 	senderID int64,
 	messageID, contentFormat, content string,
 ) (model.Message, bool, error) {
-	return r.send(ctx, threadExternalID, senderID, messageID, contentFormat, content, nil)
+	return r.send(ctx, threadExternalID, senderID, messageID, contentFormat, content, nil, "")
 }
 
 func (r *PostgresRepository) SendWithAttachments(
@@ -42,7 +42,13 @@ func (r *PostgresRepository) SendWithAttachments(
 	messageID, contentFormat, content string,
 	attachmentIDs []string,
 ) (model.Message, bool, error) {
-	return r.send(ctx, threadExternalID, senderID, messageID, contentFormat, content, attachmentIDs)
+	return r.send(ctx, threadExternalID, senderID, messageID, contentFormat, content, attachmentIDs, "")
+}
+
+func (r *PostgresRepository) SendReply(ctx context.Context, thread string, senderID int64,
+	messageID, contentFormat, content string, attachmentIDs []string, replyTo string,
+) (model.Message, bool, error) {
+	return r.send(ctx, thread, senderID, messageID, contentFormat, content, attachmentIDs, replyTo)
 }
 
 func (r *PostgresRepository) send(
@@ -51,6 +57,7 @@ func (r *PostgresRepository) send(
 	senderID int64,
 	messageID, contentFormat, content string,
 	attachmentIDs []string,
+	replyTo string,
 ) (model.Message, bool, error) {
 	threadID, err := parseUUID(threadExternalID, model.ErrInvalidThreadID)
 	if err != nil {
@@ -61,6 +68,13 @@ func (r *PostgresRepository) send(
 		return model.Message{}, false, err
 	}
 
+	var replyID pgtype.UUID
+	if replyTo != "" {
+		replyID, err = parseUUID(replyTo, model.ErrInvalidReply)
+		if err != nil {
+			return model.Message{}, false, err
+		}
+	}
 	var result model.Message
 	created := false
 	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
@@ -85,11 +99,15 @@ func (r *PostgresRepository) send(
 			return err
 		}
 
+		var cleared int64
+		if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT through_seq FROM thread_clearances WHERE thread_id=$1 AND user_id=$2),-1)`, thread.ID, senderID).Scan(&cleared); err != nil {
+			return err
+		}
 		existing, err := queries.GetMessageByExternalID(ctx, messageExternalID)
 		if err == nil {
 			if existing.ThreadID != thread.ID || existing.SenderID != senderID ||
-				existing.Kind != "text" || existing.ContentFormat != contentFormat ||
-				existing.Content != content {
+				existing.Kind != "text" || existing.ContentFormat != contentFormat || existing.Seq <= cleared ||
+				existing.Content != content || existing.ReplyTo != replyID {
 				return model.ErrMessageIDConflict
 			}
 			if matches, matchErr := messageAttachmentsMatch(ctx, tx, existing.ID, attachmentIDs); matchErr != nil {
@@ -102,6 +120,7 @@ func (r *PostgresRepository) send(
 				existing.SenderExternalID, existing.Seq, existing.ThreadKind, existing.Kind,
 				existing.ContentFormat, existing.Content, existing.CreatedAt, existing.RecalledAt,
 			)
+			result.ReplyTo = existing.ReplyTo.String()
 			return nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -126,6 +145,21 @@ func (r *PostgresRepository) send(
 			}
 		}
 
+		if replyID.Valid {
+			var visible bool
+			err := tx.QueryRow(ctx, `SELECT EXISTS (
+				SELECT 1 FROM messages m WHERE m.external_id=$1 AND m.thread_id=$2 AND m.recalled_at IS NULL
+				AND m.seq>$4 AND m.kind='text' AND EXISTS (SELECT 1 FROM participants p
+					WHERE p.thread_id=m.thread_id AND p.user_id=$3 AND p.joined_seq<=m.seq
+					AND (p.left_seq IS NULL OR p.left_seq>=m.seq))
+			)`, replyID, thread.ID, senderID, cleared).Scan(&visible)
+			if err != nil {
+				return err
+			}
+			if !visible {
+				return model.ErrInvalidReply
+			}
+		}
 		seq, err := queries.IncrementThreadSequence(ctx, thread.ID)
 		if err != nil {
 			return err
@@ -137,6 +171,7 @@ func (r *PostgresRepository) send(
 			Seq:               seq,
 			ContentFormat:     contentFormat,
 			EpochID:           epochID,
+			ReplyTo:           replyID,
 			Content:           pgtype.Text{String: content, Valid: true},
 		})
 		if err != nil {
@@ -161,6 +196,7 @@ func (r *PostgresRepository) send(
 			message.SenderExternalID, message.Seq, message.ThreadKind, message.Kind,
 			message.ContentFormat, message.Content, message.CreatedAt, message.RecalledAt,
 		)
+		result.ReplyTo = message.ReplyTo.String()
 		return nil
 	})
 	if err != nil {
@@ -285,6 +321,7 @@ func (r *PostgresRepository) List(
 			row.SenderExternalID, row.Seq, row.ThreadKind, row.Kind,
 			row.ContentFormat, row.Content, row.CreatedAt, row.RecalledAt,
 		)
+		messages[i].ReplyTo = row.ReplyTo.String()
 	}
 
 	var nextCursor *int64
@@ -364,7 +401,7 @@ func (r *PostgresRepository) Recall(ctx context.Context, actorID int64, messageE
 			       COALESCE(e.id::text,''),COALESCE(e.change_seq,0)
 			FROM messages m JOIN threads t ON t.id=m.thread_id JOIN users s ON s.id=m.sender_id
 			LEFT JOIN message_change_events e ON e.message_id=m.id AND e.event_type='message.recalled'
-			WHERE m.external_id=$1 FOR UPDATE OF m`, messageID).
+			WHERE m.external_id=$1 AND NOT EXISTS (SELECT 1 FROM thread_clearances c WHERE c.thread_id=m.thread_id AND c.user_id=$2 AND c.through_seq>=m.seq) FOR UPDATE OF m`, messageID, actorID).
 			Scan(&internalMessageID, &internalThreadID, &senderID, &messageSeq, &recalledAt, &result.ThreadID, &result.SenderID, &result.EventID, &result.ChangeSeq)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return model.ErrMessageNotFound
@@ -401,7 +438,8 @@ func (r *PostgresRepository) ListChanges(ctx context.Context, actorID int64, aft
 	rows, err := r.pool.Query(ctx, `
 		SELECT e.id::text,e.change_seq,m.external_id::text,t.external_id::text,s.external_id::text,m.seq,e.recalled_at
 		FROM message_change_events e JOIN messages m ON m.id=e.message_id JOIN threads t ON t.id=e.thread_id JOIN users s ON s.id=m.sender_id
-		WHERE e.change_seq>$1 AND EXISTS (SELECT 1 FROM participants p WHERE p.thread_id=e.thread_id AND p.user_id=$2 AND p.joined_seq<=m.seq AND (p.left_seq IS NULL OR p.left_seq>=m.seq))
+		WHERE e.change_seq>$1
+ AND NOT EXISTS (SELECT 1 FROM thread_clearances c WHERE c.thread_id=m.thread_id AND c.user_id=$2 AND c.through_seq>=m.seq) AND EXISTS (SELECT 1 FROM participants p WHERE p.thread_id=e.thread_id AND p.user_id=$2 AND p.joined_seq<=m.seq AND (p.left_seq IS NULL OR p.left_seq>=m.seq))
 		ORDER BY e.change_seq LIMIT $3`, after, actorID, limit)
 	if err != nil {
 		return model.ChangePage{}, err

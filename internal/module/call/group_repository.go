@@ -44,9 +44,33 @@ func (r *Repository) CreateGroupCall(ctx context.Context, actor, thread, media s
 	if err=tx.Commit(ctx);err!=nil{return GroupCall{},false,err}; return value,created,nil
 }
 
-func (r *Repository) ActiveGroupCall(ctx context.Context, actor, thread string) (GroupCall,error){
-	internal,value,err:=scanGroupCall(r.pool.QueryRow(ctx,groupCallSelect+` JOIN participants p ON p.thread_id=gc.thread_id AND p.left_seq IS NULL JOIN users me ON me.id=p.user_id WHERE t.external_id=$1 AND me.external_id=$2 AND gc.status='open'`,thread,actor))
-	if errors.Is(err,pgx.ErrNoRows){return GroupCall{},ErrNotFound}; if err!=nil{return GroupCall{},err}; value.Participants,err=loadParticipants(ctx,r.pool,internal); return value,err
+func (r *Repository) ActiveGroupCall(ctx context.Context, actor, thread string) (GroupCall, bool, error) {
+	internal, value, err := scanGroupCall(r.pool.QueryRow(ctx, groupCallSelect+`
+		JOIN participants p ON p.thread_id=t.id AND p.left_seq IS NULL
+		JOIN users me ON me.id=p.user_id
+		WHERE t.external_id=$1 AND me.external_id=$2 AND gc.status='open'`, thread, actor))
+	if errors.Is(err, pgx.ErrNoRows) {
+		// A group that is visible to the viewer can be idle.
+		var visible bool
+		err = r.pool.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM threads t
+			JOIN participants p ON p.thread_id=t.id AND p.left_seq IS NULL
+			JOIN users me ON me.id=p.user_id
+			WHERE t.external_id=$1 AND me.external_id=$2 AND t.kind='group'
+		)`, thread, actor).Scan(&visible)
+		if err != nil {
+			return GroupCall{}, false, err
+		}
+		if !visible {
+			return GroupCall{}, false, ErrNotFound
+		}
+		return GroupCall{}, false, nil
+	}
+	if err != nil {
+		return GroupCall{}, false, err
+	}
+	value.Participants, err = loadParticipants(ctx, r.pool, internal)
+	return value, true, err
 }
 
 func (r *Repository) GetGroupCall(ctx context.Context, actor, id string)(GroupCall,error){

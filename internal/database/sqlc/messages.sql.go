@@ -21,7 +21,8 @@ WITH created AS (
         kind,
         content_format,
         epoch_id,
-        content
+        content,
+        reply_to
     )
     VALUES (
         $1,
@@ -31,10 +32,11 @@ WITH created AS (
         'text',
         $5,
         $6,
-        $7
+        $7,
+        $8
     )
     RETURNING id, external_id, thread_id, sender_id, seq,
-              kind, content_format, content, recalled_at, created_at
+              kind, content_format, content, recalled_at, created_at, reply_to
 )
 SELECT
     created.id,
@@ -47,7 +49,8 @@ SELECT
     created.content_format,
     COALESCE(created.content, '') AS content,
     created.recalled_at,
-    created.created_at
+    created.created_at,
+    created.reply_to
 FROM created
 JOIN threads AS thread ON thread.id = created.thread_id
 JOIN users AS sender ON sender.id = created.sender_id
@@ -61,6 +64,7 @@ type CreateThreadMessageParams struct {
 	ContentFormat     string
 	EpochID           pgtype.UUID
 	Content           pgtype.Text
+	ReplyTo           pgtype.UUID
 }
 
 type CreateThreadMessageRow struct {
@@ -75,6 +79,7 @@ type CreateThreadMessageRow struct {
 	Content          string
 	RecalledAt       pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
+	ReplyTo          pgtype.UUID
 }
 
 func (q *Queries) CreateThreadMessage(ctx context.Context, arg CreateThreadMessageParams) (CreateThreadMessageRow, error) {
@@ -86,6 +91,7 @@ func (q *Queries) CreateThreadMessage(ctx context.Context, arg CreateThreadMessa
 		arg.ContentFormat,
 		arg.EpochID,
 		arg.Content,
+		arg.ReplyTo,
 	)
 	var i CreateThreadMessageRow
 	err := row.Scan(
@@ -100,6 +106,7 @@ func (q *Queries) CreateThreadMessage(ctx context.Context, arg CreateThreadMessa
 		&i.Content,
 		&i.RecalledAt,
 		&i.CreatedAt,
+		&i.ReplyTo,
 	)
 	return i, err
 }
@@ -174,7 +181,8 @@ SELECT
     m.content_format,
     COALESCE(m.content, '') AS content,
     m.recalled_at,
-    m.created_at
+    m.created_at,
+    m.reply_to
 FROM messages AS m
 JOIN threads AS t ON t.id = m.thread_id
 JOIN users AS sender ON sender.id = m.sender_id
@@ -195,6 +203,7 @@ type GetMessageByExternalIDRow struct {
 	Content          string
 	RecalledAt       pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
+	ReplyTo          pgtype.UUID
 }
 
 func (q *Queries) GetMessageByExternalID(ctx context.Context, messageExternalID pgtype.UUID) (GetMessageByExternalIDRow, error) {
@@ -214,6 +223,7 @@ func (q *Queries) GetMessageByExternalID(ctx context.Context, messageExternalID 
 		&i.Content,
 		&i.RecalledAt,
 		&i.CreatedAt,
+		&i.ReplyTo,
 	)
 	return i, err
 }
@@ -302,7 +312,8 @@ SELECT
     m.content_format,
     COALESCE(m.content, '') AS content,
     m.recalled_at,
-    m.created_at
+    m.created_at,
+    m.reply_to
 FROM messages AS m
 JOIN threads AS t ON t.id = m.thread_id
 JOIN users AS sender ON sender.id = m.sender_id
@@ -318,6 +329,8 @@ WHERE t.external_id = $1
     $3::BIGINT IS NULL
     OR m.seq < $3
   )
+  AND NOT EXISTS (SELECT 1 FROM thread_clearances c
+                  WHERE c.thread_id=t.id AND c.user_id=$2 AND c.through_seq>=m.seq)
 ORDER BY m.seq DESC
 LIMIT $4::INTEGER + 1
 `
@@ -341,6 +354,7 @@ type ListThreadMessagesPageRow struct {
 	Content          string
 	RecalledAt       pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
+	ReplyTo          pgtype.UUID
 }
 
 func (q *Queries) ListThreadMessagesPage(ctx context.Context, arg ListThreadMessagesPageParams) ([]ListThreadMessagesPageRow, error) {
@@ -369,6 +383,7 @@ func (q *Queries) ListThreadMessagesPage(ctx context.Context, arg ListThreadMess
 			&i.Content,
 			&i.RecalledAt,
 			&i.CreatedAt,
+			&i.ReplyTo,
 		); err != nil {
 			return nil, err
 		}

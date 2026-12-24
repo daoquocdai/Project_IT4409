@@ -32,7 +32,7 @@ func (r *PostgresRepository) CreateGroup(ctx context.Context, creatorID int64, n
 				return err
 			}
 		}
-		message, err = createSystemMessage(ctx, q, created.ID, creatorID, content)
+		message, err = RecordGroupActivity(ctx, q, created.ID, creatorID, content)
 		if err != nil {
 			return err
 		}
@@ -101,11 +101,11 @@ func (r *PostgresRepository) ChangeMember(ctx context.Context, threadExternalID 
 			if err != nil {
 				return err
 			}
-			message, err = createSystemMessage(ctx, q, thread.ID, actorID, content)
+			message, err = RecordGroupActivity(ctx, q, thread.ID, actorID, content)
 			return err
 		}
 		if action == model.DissolveGroup {
-			message, err = createSystemMessage(ctx, q, thread.ID, actorID, content)
+			message, err = RecordGroupActivity(ctx, q, thread.ID, actorID, content)
 			if err != nil {
 				return err
 			}
@@ -172,7 +172,7 @@ func (r *PostgresRepository) ChangeMember(ctx context.Context, threadExternalID 
 				}
 			}
 		}
-		message, err = createSystemMessage(ctx, q, thread.ID, actorID, content)
+		message, err = RecordGroupActivity(ctx, q, thread.ID, actorID, content)
 		return err
 	})
 	return message, err
@@ -208,14 +208,15 @@ func (r *PostgresRepository) ListMembers(ctx context.Context, threadExternalID s
 		}
 		members = make([]model.Member, len(rows))
 		for i, row := range rows {
-			members[i] = model.Member{ExternalID: row.ExternalID.String(), Username: row.Username, Role: row.Role, JoinedSeq: row.JoinedSeq, LastReadSeq: row.LastReadSeq}
+			members[i] = model.Member{ExternalID: row.ExternalID.String(), Username: row.Username, Nickname: row.Nickname, Role: row.Role, JoinedSeq: row.JoinedSeq, LastReadSeq: row.LastReadSeq}
 		}
 		return nil
 	})
 	return members, err
 }
 
-func createSystemMessage(ctx context.Context, q *sqlc.Queries, threadID, actorID int64, content string) (messagemodel.Message, error) {
+// RecordGroupActivity appends an activity to the group timeline inside the caller's transaction.
+func RecordGroupActivity(ctx context.Context, q *sqlc.Queries, threadID, actorID int64, content string) (messagemodel.Message, error) {
 	seq, err := q.IncrementThreadSequence(ctx, threadID)
 	if err != nil {
 		return messagemodel.Message{}, err

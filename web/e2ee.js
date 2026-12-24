@@ -237,11 +237,12 @@
       const attachmentIDs = Array.isArray(item?.attachment_ids) ? item.attachment_ids : [];
       const body = { message_id: item.message_id, content_format: "e2ee_v2", content: item.content };
       if (attachmentIDs.length) body.attachment_ids = attachmentIDs;
+      if (item.reply_to) body.reply_to = item.reply_to;
       assert(uuid(item?.message_id) && item.message_id === context?.message_id &&
         uuid(context.thread_id) && uuid(context.epoch_id) && context.sender_id === this.userID &&
         uuid(context.recipient_id) && context.recipient_id !== this.userID &&
         attachmentIDs.length <= 5 && attachmentIDs.every(uuid) && new Set(attachmentIDs).size === attachmentIDs.length &&
-        typeof item.content === "string" && item.body === JSON.stringify(body),
+        (!item.reply_to || uuid(item.reply_to)) && typeof item.content === "string" && item.body === JSON.stringify(body),
       "Bản gửi lại trong bộ nhớ không hợp lệ.");
       return item;
     }
@@ -253,6 +254,7 @@
         assert((message.id || message.message_id) === item.message_id &&
           message.thread_id === item.context.thread_id && message.sender_id === this.userID &&
           message.kind === "text" && message.content_format === "e2ee_v2" && message.content === item.content &&
+          (message.reply_to || "") === (item.reply_to || "") &&
           Number.isSafeInteger(Number(message.seq)) && Number(message.seq) > 0,
         "Response không khớp tin đang chờ; giữ bản gửi lại.");
         this.outbox.remove(item.message_id);
@@ -262,10 +264,11 @@
       this.posts.set(item.message_id, request);
       return request;
     }
-    async send(thread, plaintext, attachmentIDs = []) {
+    async send(thread, plaintext, attachmentIDs = [], replyTo = "") {
       assert(this.canSend(thread), "Chat mã hóa chưa sẵn sàng.");
       assert(Array.isArray(attachmentIDs) && attachmentIDs.length <= 5 && attachmentIDs.every(uuid) &&
         new Set(attachmentIDs).size === attachmentIDs.length, "Danh sách tệp đính kèm không hợp lệ.");
+      assert(!replyTo || uuid(replyTo), "Tin được trả lời không hợp lệ.");
       const text = String(plaintext).trim();
       assert([...text].length > 0 && [...text].length <= 1000 && !text.includes("\0"),
         "Tin nhắn cần 1–1000 ký tự và không chứa NUL.");
@@ -275,7 +278,8 @@
         const epoch = await this._epoch(thread, pending.context.epoch_id);
         const opened = this._crypto("openMessage", { context: pending.context,
           session_key: epoch.session_key, content: pending.content });
-        if (opened.plaintext === text) return this._post(pending);
+        if (opened.plaintext === text && (pending.reply_to || "") === replyTo &&
+            attachmentIDs.join() === (pending.attachment_ids || []).join()) return this._post(pending);
       }
       const epoch = await this._current(thread);
       const context = { thread_id: thread.id, epoch_id: epoch.epoch_id, message_id: crypto.randomUUID(),
@@ -283,11 +287,17 @@
       const sealed = this._crypto("sealMessage", { context, session_key: epoch.session_key, plaintext: text });
       const body = { message_id: context.message_id, content_format: "e2ee_v2", content: sealed.content };
       if (attachmentIDs.length) body.attachment_ids = attachmentIDs;
-      const item = { message_id: context.message_id, context, content: sealed.content,
+      if (replyTo) body.reply_to = replyTo;
+      const item = { message_id: context.message_id, context, content: sealed.content, reply_to: replyTo,
         attachment_ids: attachmentIDs, body: JSON.stringify(body) };
       this.outbox.put(item);
       this._notify();
       return this._post(item);
+    }
+    discardThreadPending(threadID) {
+      const pending = this.outbox.values().filter(item => item.context?.thread_id === threadID);
+      for (const item of pending) this.outbox.remove(item.message_id);
+      if (pending.length) this._notify();
     }
     async retry(messageID) {
       assert(this.canRead(), "Tài khoản chưa được mở khóa.");

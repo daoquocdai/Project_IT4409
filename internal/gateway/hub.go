@@ -201,6 +201,7 @@ type wireMessage struct {
 	Seq           int64     `json:"seq"`
 	Kind          string    `json:"kind"`
 	ContentFormat string    `json:"content_format"`
+	ReplyTo       string    `json:"reply_to,omitempty"`
 	Content       string    `json:"content"`
 	CreatedAt     time.Time `json:"created_at"`
 }
@@ -221,7 +222,7 @@ func (h *Hub) dispatchTo(event messageevent.MessageCreated, recipientID string) 
 	data, err := json.Marshal(wireMessage{
 		Type: messageevent.MessageCreatedType, MessageID: event.MessageID,
 		ThreadID: event.ThreadID, ThreadKind: event.ThreadKind, SenderID: event.SenderID, RecipientID: recipientID,
-		Seq: event.Seq, Kind: event.Kind, ContentFormat: event.ContentFormat,
+		Seq: event.Seq, Kind: event.Kind, ContentFormat: event.ContentFormat, ReplyTo: event.ReplyTo,
 		Content: event.Content, CreatedAt: event.CreatedAt,
 	})
 	if err != nil {

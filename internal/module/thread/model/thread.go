@@ -27,6 +27,8 @@ type LastMessage struct {
 const MaxGroupMembers = 100
 
 type Thread struct {
+	AvatarVersion   string
+	ClearedThrough  int64
 	ID              int64
 	ExternalID      string
 	Kind            string
@@ -44,6 +46,7 @@ type Thread struct {
 }
 
 type Member struct {
+	Nickname    string
 	ExternalID  string
 	Username    string
 	Role        string

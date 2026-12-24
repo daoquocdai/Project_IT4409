@@ -145,7 +145,26 @@ docker compose up -d --build
 - Trong menu tài khoản, chọn **Đổi ảnh đại diện** để tải ảnh JPEG hoặc PNG, tối đa 2 MB và 4096 × 4096 pixel.
 - Chọn **Xóa tài khoản** để bắt đầu thời hạn 30 ngày. Đăng nhập đúng trong thời hạn này sẽ kích hoạt lại tài khoản. Khi hết hạn, hệ thống từ chối đăng nhập và dọn thông tin xác thực, ảnh cùng khóa riêng đã sao lưu. Định danh nội bộ được giữ để hiển thị các cuộc trò chuyện cũ.
 
+### Tổ chức đoạn chat và tìm nội dung
+
+- Từ menu **…** bên trái, chọn **Ghim đoạn chat** hoặc **Lưu trữ đoạn chat**. Mục **Lưu trữ** cho phép mở lại hoặc đưa đoạn chat về danh sách chính. Tùy chọn áp dụng theo tài khoản.
+- Trong bảng thông tin, mở **Ảnh, tệp và liên kết** để xem nội dung trong lịch sử đã tải, mở ảnh hoặc tải tệp và nhảy tới tin gốc. Những trang cũ có thể tải tiếp. Kho nội dung chat cá nhân chỉ đọc tin đã giải mã tại trình duyệt.
+- Trong màn tìm tin nhắn, lọc theo người gửi, loại nội dung và khoảng ngày. Bộ lọc có thể dùng cùng từ khóa hoặc độc lập.
+- Khi soạn tin nhóm, gõ **@** để hiện gợi ý thành viên. Tệp chat cá nhân hiển thị tiến độ tải, còn tin gửi lỗi có nút **Thử lại** gần ô soạn.
+
+### Xóa đoạn chat và tắt thông báo
+
+Nút **…** cạnh mỗi cuộc trò chuyện ở danh sách bên trái mở thao tác **Xóa đoạn chat** và **Tắt thông báo**. Xóa đoạn chat ẩn lịch sử hiện tại khỏi tài khoản đã chọn. Thành viên khác vẫn đọc được bản của họ. Khi có tin mới, cuộc trò chuyện sẽ xuất hiện lại với các tin gửi sau mốc xóa. Bạn có thể tắt thông báo trong 30 phút, 1 giờ, 8 giờ hoặc đến khi bật lại. Bộ đếm tin chưa đọc vẫn được giữ.
+
+### Trả lời, ghim và thông báo
+
+- Mở menu của một tin để trả lời hoặc ghim. Trong nhóm, quyền ghim thuộc quản trị viên. Cả hai bên có thể ghim trong chat cá nhân. Bấm vào đoạn trích hoặc mục tin ghim để về tin gốc. API lưu định danh tin được trả lời. Nội dung và đoạn trích chat cá nhân vẫn được xử lý tại trình duyệt.
+- Chọn **@** khi soạn tin nhóm để nhắc một thành viên. **Thông báo** gom lượt nhắc chưa đọc, lời mời kết bạn và tin nhắn từ người lạ. **Tắt thông báo** trong bảng thông tin cuộc trò chuyện chỉ ẩn thông báo thuộc cuộc trò chuyện đó và giữ số tin chưa đọc.
+- **Nhật ký nhóm** trong bảng thông tin hiển thị các thay đổi thành viên và quyền quản trị mà tài khoản hiện tại có quyền xem.
+
 ### Quản lý nhóm
+
+Trong bảng **…**, quản trị viên có thể đổi tên và ảnh đại diện nhóm. Ảnh dùng JPEG hoặc PNG, tối đa 2 MB và chỉ thành viên hiện tại có thể tải. Mỗi thành viên có thể đặt hoặc xóa **Biệt danh của tôi** cho lần tham gia nhóm hiện tại. Quản trị viên có thể đặt biệt danh cho thành viên trong menu cạnh tên. Biệt danh chỉ thay đổi tên hiển thị trong nhóm, còn tên tài khoản vẫn dùng để đăng nhập và nhắc tên.
 
 Trong **Danh bạ → Đã gửi**, chọn **Thu hồi lời mời** để hủy yêu cầu kết bạn còn chờ.
 Khi tạo nhóm hoặc thêm thành viên, danh sách tìm kiếm chỉ hiện bạn bè và những người đã chấp nhận cuộc trò chuyện riêng với người mời.
@@ -266,7 +285,7 @@ Trừ health và auth, endpoint nghiệp vụ yêu cầu `Authorization: Bearer 
 | Method | Endpoint | Chức năng |
 | --- | --- | --- |
 | `POST` | `/threads/:id/group-calls` | Tạo/lấy phòng mở. |
-| `GET` | `/threads/:id/group-calls/active` | Phòng hiện tại. |
+| `GET` | `/threads/:id/group-calls/active` | Phòng hiện tại. Trả về `204` khi nhóm chưa có cuộc gọi. |
 | `GET` | `/group-calls/:id` | Snapshot phòng. |
 | `POST` | `/group-calls/:id/join` | Tạo session `joining`. |
 | `POST` | `/group-calls/:id/ready` | Chuyển sang `ready`. |

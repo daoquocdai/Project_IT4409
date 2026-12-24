@@ -77,6 +77,7 @@ func (r *Postgres) Content(ctx context.Context, actorID, attachmentID string) (a
 		JOIN messages m ON m.id=a.message_id
 		JOIN users actor ON actor.external_id=$1::uuid
 		WHERE a.id=$2::uuid AND a.status='attached'
+ AND NOT EXISTS (SELECT 1 FROM thread_clearances c WHERE c.thread_id=m.thread_id AND c.user_id=actor.id AND c.through_seq>=m.seq)
 		  AND EXISTS (
 		    SELECT 1 FROM participants p
 		    WHERE p.thread_id=a.thread_id AND p.user_id=actor.id

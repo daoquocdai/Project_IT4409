@@ -121,7 +121,7 @@ func (r *PostgresRepository) ListByUser(ctx context.Context, userID int64) ([]mo
 func threadFromRow(row sqlc.GetThreadSummaryForUserRow) model.Thread {
 	thread := model.Thread{
 		ID: row.ID, ExternalID: row.ExternalID.String(), Kind: row.Kind,
-		Name: row.Name, Role: row.Role, MemberCount: row.MemberCount,
+		Name: row.Name, AvatarVersion: row.AvatarVersion.String(), ClearedThrough: row.ClearedThrough, Role: row.Role, MemberCount: row.MemberCount,
 		LastSeq: row.LastSeq, JoinedSeq: row.JoinedSeq, LastReadSeq: row.LastReadSeq,
 		PeerLastReadSeq: row.PeerLastReadSeq, UnreadCount: row.UnreadCount,
 		CreatedAt: row.CreatedAt.Time,

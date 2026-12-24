@@ -11,6 +11,7 @@ type Message struct {
 	Seq              int64
 	Kind             string
 	ContentFormat    string
+	ReplyTo          string
 	Content          string
 	RecalledAt       *time.Time
 	CreatedAt        time.Time
