@@ -9,10 +9,18 @@ import (
 	"github.com/daoquocdai/chat-api/internal/module/thread/model"
 )
 
-func (s *Service) CreateGroup(ctx context.Context, actorExternalID, name string, memberExternalIDs []string) (model.Thread, error) {
+func groupName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if !utf8.ValidString(name) || utf8.RuneCountInString(name) < 1 || utf8.RuneCountInString(name) > 100 || strings.ContainsRune(name, '\x00') {
-		return model.Thread{}, model.ErrInvalidGroupName
+		return "", model.ErrInvalidGroupName
+	}
+	return name, nil
+}
+
+func (s *Service) CreateGroup(ctx context.Context, actorExternalID, name string, memberExternalIDs []string) (model.Thread, error) {
+	name, err := groupName(name)
+	if err != nil {
+		return model.Thread{}, err
 	}
 	if len(memberExternalIDs) >= model.MaxGroupMembers {
 		return model.Thread{}, model.ErrGroupTooLarge
@@ -53,6 +61,26 @@ func (s *Service) CreateGroup(ctx context.Context, actorExternalID, name string,
 		return thread, err
 	}
 	return thread, nil
+}
+
+func (s *Service) RenameGroup(ctx context.Context, actorExternalID, threadExternalID, name string) (messagemodel.Message, error) {
+	name, err := groupName(name)
+	if err != nil {
+		return messagemodel.Message{}, err
+	}
+	threadExternalID = strings.TrimSpace(threadExternalID)
+	if threadExternalID == "" {
+		return messagemodel.Message{}, model.ErrThreadIDRequired
+	}
+	actor, err := s.users.GetByExternalID(ctx, actorExternalID)
+	if err != nil {
+		return messagemodel.Message{}, err
+	}
+	message, err := s.repository.RenameGroup(ctx, threadExternalID, actor.ID, name, actor.Username+" đã đổi tên nhóm thành "+name)
+	if err != nil {
+		return messagemodel.Message{}, err
+	}
+	return message, s.publisher.PublishMessage(ctx, message)
 }
 
 func (s *Service) AddMember(ctx context.Context, actorExternalID, threadExternalID, targetExternalID string) (messagemodel.Message, error) {

@@ -15,6 +15,10 @@ type CreateGroupRequest struct {
 	MemberIDs []string `json:"member_ids"`
 }
 
+type RenameGroupRequest struct {
+	Name string `json:"name"`
+}
+
 type AddMemberRequest struct {
 	UserID string `json:"user_id"`
 }

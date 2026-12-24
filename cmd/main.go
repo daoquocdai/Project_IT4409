@@ -27,7 +27,9 @@ import (
 	userrepository "github.com/daoquocdai/chat-api/internal/module/user/repository"
 	userservice "github.com/daoquocdai/chat-api/internal/module/user/service"
 	"github.com/daoquocdai/chat-api/internal/route"
+	"github.com/daoquocdai/chat-api/internal/session"
 	"github.com/daoquocdai/chat-api/internal/token"
+	"github.com/daoquocdai/chat-api/internal/typing"
 	"github.com/daoquocdai/chat-api/internal/wsticket"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
@@ -85,6 +87,10 @@ func run() error {
 	profiles := social.Handler{Pool: pool}
 	userHandler := userhandler.New(userService)
 	userHandler.Directory = profiles.Directory
+	sessions := session.NewHandler(session.Store{Pool: pool}, jwtManager, cfg.SecureCookies(), cfg.Auth.JWTTTL)
+	userHandler.StartSession = sessions.Start
+	userHandler.Limiter = session.NewLoginLimiter(redisClient, cfg.Redis.Stream+":login")
+	authenticate := authmiddleware.RequireAuthentication(jwtManager, sessions.Guard)
 	go profiles.Cleanup(ctx)
 
 	e2eeRepository := e2eerepository.New(pool)
@@ -116,7 +122,7 @@ func run() error {
 	wsTicketHandler := wsticket.NewHandler(wsTicketService, cfg.WSPublicURL, cfg.Redis.PublishTimeout)
 	callRepository := callmodule.NewRepository(pool)
 	callPublisher := callmodule.NewPublisher(redisClient, cfg.Redis.Stream)
-	callHandler := callmodule.NewHandler(callRepository, callPublisher)
+	callHandler := callmodule.NewHandler(callRepository, callPublisher, callmodule.ICE(cfg.ICE))
 	callmodule.StartWorkers(ctx, callRepository, callPublisher)
 
 	router := route.NewWithCalls(
@@ -125,12 +131,20 @@ func run() error {
 		messageHandler,
 		wsTicketHandler,
 		e2eeHandler,
-		authmiddleware.RequireAuthentication(jwtManager, profiles.Active),
+		authenticate,
 		callHandler,
 		attachmentHandler,
 	)
 
-	accounts := router.Group("", authmiddleware.RequireAuthentication(jwtManager, profiles.Active))
+	if len(cfg.TrustedProxies) > 0 {
+		if err := router.SetTrustedProxies(cfg.TrustedProxies); err != nil {
+			return fmt.Errorf("trusted proxies: %w", err)
+		}
+	}
+
+	router.POST("/auth/logout", sessions.Logout)
+	accounts := router.Group("", authenticate)
+	accounts.POST("/threads/:id/typing", typing.Handler{Pool: pool, Redis: redisClient, Channel: typing.Channel(cfg.Redis.Stream)}.Notify)
 	accounts.POST("/contacts/:peer/:action", profiles.Change)
 	accounts.PUT("/account/avatar", profiles.Upload)
 	accounts.DELETE("/account", profiles.Delete)

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 var (
@@ -24,9 +26,17 @@ type header struct {
 }
 
 type claims struct {
+	ID        string `json:"jti"`
 	Subject   string `json:"sub"`
 	IssuedAt  int64  `json:"iat"`
 	ExpiresAt int64  `json:"exp"`
+}
+
+// Session identifies one login. ID lets the server revoke it before it expires.
+type Session struct {
+	ID        string
+	UserID    string
+	ExpiresAt time.Time
 }
 
 type JWT struct {
@@ -59,6 +69,7 @@ func (j *JWT) Create(userID string) (string, error) {
 		return "", err
 	}
 	claimsJSON, err := json.Marshal(claims{
+		ID:        uuid.NewString(),
 		Subject:   userID,
 		IssuedAt:  now.Unix(),
 		ExpiresAt: now.Add(j.lifetime).Unix(),
@@ -75,46 +86,50 @@ func (j *JWT) Create(userID string) (string, error) {
 	return unsignedToken + "." + encodedSignature, nil
 }
 
-func (j *JWT) Verify(value string) (string, error) {
+func (j *JWT) Verify(value string) (Session, error) {
 	parts := strings.Split(value, ".")
 	if len(parts) != 3 {
-		return "", ErrInvalidToken
+		return Session{}, ErrInvalidToken
 	}
 
 	headerJSON, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return "", ErrInvalidToken
+		return Session{}, ErrInvalidToken
 	}
 	var tokenHeader header
 	if err := json.Unmarshal(headerJSON, &tokenHeader); err != nil ||
 		tokenHeader.Algorithm != "HS256" || tokenHeader.Type != "JWT" {
-		return "", ErrInvalidToken
+		return Session{}, ErrInvalidToken
 	}
 
 	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
-		return "", ErrInvalidToken
+		return Session{}, ErrInvalidToken
 	}
 	unsignedToken := parts[0] + "." + parts[1]
 	if !hmac.Equal(signature, j.sign(unsignedToken)) {
-		return "", ErrInvalidToken
+		return Session{}, ErrInvalidToken
 	}
 
 	claimsJSON, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return "", ErrInvalidToken
+		return Session{}, ErrInvalidToken
 	}
 	var tokenClaims claims
 	if err := json.Unmarshal(claimsJSON, &tokenClaims); err != nil ||
 		tokenClaims.Subject == "" || tokenClaims.IssuedAt <= 0 ||
 		tokenClaims.ExpiresAt <= tokenClaims.IssuedAt {
-		return "", ErrInvalidToken
+		return Session{}, ErrInvalidToken
+	}
+	// A token without an ID could never be revoked.
+	if id, err := uuid.Parse(tokenClaims.ID); err != nil || id == uuid.Nil {
+		return Session{}, ErrInvalidToken
 	}
 	if tokenClaims.ExpiresAt <= time.Now().UTC().Unix() {
-		return "", ErrExpiredToken
+		return Session{}, ErrExpiredToken
 	}
 
-	return tokenClaims.Subject, nil
+	return Session{ID: tokenClaims.ID, UserID: tokenClaims.Subject, ExpiresAt: time.Unix(tokenClaims.ExpiresAt, 0).UTC()}, nil
 }
 
 func (j *JWT) sign(value string) []byte {

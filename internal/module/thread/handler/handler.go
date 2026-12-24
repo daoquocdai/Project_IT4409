@@ -21,6 +21,7 @@ type ThreadService interface {
 	List(ctx context.Context, actorExternalID string) ([]model.Thread, error)
 	MarkRead(ctx context.Context, actorExternalID, threadExternalID string, lastReadSeq int64) (int64, error)
 	CreateGroup(ctx context.Context, actorExternalID, name string, memberIDs []string) (model.Thread, error)
+	RenameGroup(ctx context.Context, actorExternalID, threadExternalID, name string) (messagemodel.Message, error)
 	Members(ctx context.Context, actorExternalID, threadExternalID string) ([]model.Member, error)
 	AddMember(ctx context.Context, actorExternalID, threadExternalID, targetExternalID string) (messagemodel.Message, error)
 	RemoveMember(ctx context.Context, actorExternalID, threadExternalID, targetExternalID string) (messagemodel.Message, error)

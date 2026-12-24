@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/daoquocdai/chat-api/internal/e2ee"
 	"github.com/daoquocdai/chat-api/internal/module/user/dto"
@@ -19,9 +21,18 @@ type UserService interface {
 	List(ctx context.Context) ([]model.User, error)
 }
 
+type LoginLimiter interface {
+	Attempt(ctx context.Context, address, username string) (time.Duration, error)
+	Succeeded(ctx context.Context, address, username string) error
+}
+
 type Handler struct {
 	service   UserService
 	Directory gin.HandlerFunc
+	// Limiter bounds failed logins; nil disables the limit.
+	Limiter LoginLimiter
+	// StartSession gives a browser its session cookie.
+	StartSession func(c *gin.Context, accessToken string)
 }
 
 func New(service UserService) *Handler {
@@ -55,10 +66,33 @@ func (h *Handler) Login(c *gin.Context) {
 		return
 	}
 
+	// Count under the stored spelling, or each spelling would get its own attempts.
+	username, nameErr := model.NormalizeUsername(request.Username)
+	limited := h.Limiter != nil && nameErr == nil
+	if limited {
+		wait, err := h.Limiter.Attempt(c.Request.Context(), c.ClientIP(), username)
+		if err != nil {
+			// Redis being down must not lock everyone out of their account.
+			log.Printf("login limiter: %v", err)
+		} else if wait > 0 {
+			c.Header("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many login attempts"})
+			return
+		}
+	}
+
 	result, err := h.service.Login(c.Request.Context(), request.Username, request.AuthCredential)
 	if err != nil {
 		writeError(c, err)
 		return
+	}
+	if limited {
+		if err := h.Limiter.Succeeded(c.Request.Context(), c.ClientIP(), username); err != nil {
+			log.Printf("login limiter: %v", err)
+		}
+	}
+	if h.StartSession != nil {
+		h.StartSession(c, result.AccessToken)
 	}
 
 	c.JSON(http.StatusOK, dto.TokenResponse{

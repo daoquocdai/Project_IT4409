@@ -394,7 +394,7 @@ func TestPlaintextAndContextValidation(t *testing.T) {
 	sender, recipient, signed := testPair(t), testPair(t), testPair(t)
 	ctx := testContext()
 	bundle := testBundle(t, bobID, recipient, signed, nil)
-	for _, plaintext := range [][]byte{nil, []byte("\x00"), {0xff}, []byte(strings.Repeat("a", 1001)), []byte(strings.Repeat("😀", 1001))} {
+	for _, plaintext := range [][]byte{nil, []byte("\x00"), {0xff}, []byte(strings.Repeat("a", MaxPlaintextBytes+1)), []byte(strings.Repeat("😀", MaxPlaintextBytes/4+1))} {
 		if _, _, err := Seal(ctx, sender, bundle, plaintext); err == nil {
 			t.Fatal("invalid plaintext sealed")
 		}
@@ -416,7 +416,7 @@ func TestPlaintextAndContextValidation(t *testing.T) {
 	aad, _ := makeAAD(ctx, sender.Public, recipient.Public, envelope)
 	aead, _ := newGCM(key)
 	nonce, _ := base64.StdEncoding.DecodeString(envelope.Nonce)
-	for _, text := range [][]byte{{0xff}, []byte("a\x00"), []byte(strings.Repeat("a", 1001))} {
+	for _, text := range [][]byte{{0xff}, []byte("a\x00"), []byte(strings.Repeat("a", MaxPlaintextBytes+1))} {
 		bad := envelope
 		bad.Ciphertext = b64(aead.Seal(nil, nonce, text, aad))
 		plain, failedKey, err := Open(ctx, recipient, signed, nil, bad)

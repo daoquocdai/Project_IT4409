@@ -49,22 +49,6 @@ func fail(c *gin.Context, err error) {
 	c.JSON(500, gin.H{"error": "internal server error"})
 }
 
-func (h Handler) Active(c *gin.Context) {
-	actor, _ := middleware.AuthenticatedUserID(c)
-	var active bool
-	err := h.Pool.QueryRow(c.Request.Context(), `SELECT EXISTS(SELECT FROM users WHERE external_id=$1 AND delete_after IS NULL)`, actor).Scan(&active)
-	if err != nil {
-		fail(c, err)
-		c.Abort()
-		return
-	}
-	if !active {
-		c.AbortWithStatusJSON(401, gin.H{"error": "unauthorized"})
-		return
-	}
-	return
-}
-
 type person struct {
 	ID       string `json:"id"`
 	Username string `json:"username"`

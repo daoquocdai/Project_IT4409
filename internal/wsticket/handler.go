@@ -12,7 +12,7 @@ import (
 )
 
 type Issuer interface {
-	Issue(ctx context.Context, userID string) (string, error)
+	Issue(ctx context.Context, identity Identity) (string, error)
 }
 
 type Handler struct {
@@ -27,14 +27,14 @@ func NewHandler(issuer Issuer, wsURL string, limit time.Duration) *Handler {
 
 func (h *Handler) Issue(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	userID, ok := middleware.AuthenticatedUserID(c)
+	session, ok := middleware.AuthenticatedSession(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), h.limit)
 	defer cancel()
-	ticket, err := h.issuer.Issue(ctx, userID)
+	ticket, err := h.issuer.Issue(ctx, Identity{UserID: session.UserID, SessionID: session.ID})
 	if err != nil {
 		if errors.Is(err, ErrInvalidUser) {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})

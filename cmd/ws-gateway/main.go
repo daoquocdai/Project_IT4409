@@ -13,7 +13,9 @@ import (
 
 	"github.com/daoquocdai/chat-api/config"
 	"github.com/daoquocdai/chat-api/internal/gateway"
+	"github.com/daoquocdai/chat-api/internal/session"
 	"github.com/daoquocdai/chat-api/internal/token"
+	"github.com/daoquocdai/chat-api/internal/typing"
 	"github.com/daoquocdai/chat-api/internal/wsticket"
 	"github.com/redis/go-redis/v9"
 )
@@ -54,14 +56,11 @@ func run() error {
 	}
 	defer pool.Close()
 	handler := gateway.NewHandler(hub, jwt, tickets, cfg.WSOrigins)
-	handler.AccountActive = func(ctx context.Context, id string) (bool, error) {
-		var active bool
-		err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM users WHERE external_id=$1 AND delete_after IS NULL)`, id).Scan(&active)
-		return active, err
-	}
+	handler.SessionActive = session.Store{Pool: pool}.Active
 	mux.Handle("GET /ws", handler)
 	server := &http.Server{Addr: cfg.WSAddress, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("starting WebSocket gateway on %s", cfg.WSAddress)
+	go gateway.RunTyping(ctx, redisClient, hub, typing.Channel(cfg.Redis.Stream), log.Default())
 	return serve(ctx, server, hub, consumer, redisClient)
 }
 

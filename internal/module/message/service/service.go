@@ -14,7 +14,8 @@ import (
 	"github.com/google/uuid"
 )
 
-const maximumContentCharacters = 1000
+// 1000 characters of text plus the reply and attachment data sent with them.
+const maximumContentCharacters = 4000
 
 type Repository interface {
 	MembershipVersionAtSequence(context.Context, string, int64) (int64, error)

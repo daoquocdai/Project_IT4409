@@ -3,14 +3,19 @@ ws_address: ":8081"
 ws_public_url: "ws://localhost:8081/ws"
 ws_allowed_origins: ["localhost:8080", "127.0.0.1:8080"]
 ws_ticket_ttl: 30s
+trusted_proxies: [] # Reverse proxy addresses, e.g. ["10.0.0.2"]
 database_url: "postgres://chat:chat@localhost:5432/chat_api?sslmode=disable"
 attachment_dir: "data/attachments"
 auth:
   jwt_secret: "replace-with-a-long-random-secret"
-  jwt_ttl: 24h
+  jwt_ttl: 168h # How long a browser stays logged in
 redis:
   address: "localhost:6379"
   password: ""
   database: 0
   stream: "mini-hermes:events"
   publish_timeout: 2s
+ice:
+  stun_urls: ["stun:stun.l.google.com:19302"]
+  turn_urls: [] # e.g. ["turn:turn.example.com:3478"]
+  turn_secret: "" # coturn static-auth-secret, or use turn_username and turn_credential

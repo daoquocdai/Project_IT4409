@@ -44,11 +44,11 @@ type presenceFixture struct {
 
 type presenceTickets struct{}
 
-func (presenceTickets) Consume(_ context.Context, ticket string) (string, error) {
+func (presenceTickets) Consume(_ context.Context, ticket string) (wsticket.Identity, error) {
 	if ticket == "valid-ticket" {
-		return testPeerID, nil
+		return wsticket.Identity{UserID: testPeerID, SessionID: testPeerID}, nil
 	}
-	return "", wsticket.ErrInvalidTicket
+	return wsticket.Identity{}, wsticket.ErrInvalidTicket
 }
 
 func newPresenceFixture(t *testing.T) *presenceFixture {
@@ -475,10 +475,10 @@ func TestPresenceRequiresAuthenticationAndUpgrade(t *testing.T) {
 
 type waitingPresenceTicket struct{ started chan struct{} }
 
-func (ticket waitingPresenceTicket) Consume(ctx context.Context, _ string) (string, error) {
+func (ticket waitingPresenceTicket) Consume(ctx context.Context, _ string) (wsticket.Identity, error) {
 	close(ticket.started)
 	<-ctx.Done()
-	return "", ctx.Err()
+	return wsticket.Identity{}, ctx.Err()
 }
 
 func TestPresenceShutdownWaitsForAuthenticatingHandler(t *testing.T) {

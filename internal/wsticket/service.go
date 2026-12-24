@@ -13,9 +13,28 @@ import (
 var ErrInvalidTicket = errors.New("invalid or expired WebSocket ticket")
 var ErrInvalidUser = errors.New("invalid user ID")
 
+// Identity is the login a ticket was issued to. The gateway keeps checking the
+// session, so logging out also closes its sockets.
+type Identity struct {
+	UserID    string `json:"user_id"`
+	SessionID string `json:"session_id"`
+}
+
+func (i Identity) canonical() (Identity, error) {
+	user, err := uuid.Parse(i.UserID)
+	if err != nil {
+		return Identity{}, err
+	}
+	session, err := uuid.Parse(i.SessionID)
+	if err != nil {
+		return Identity{}, err
+	}
+	return Identity{UserID: user.String(), SessionID: session.String()}, nil
+}
+
 type Repository interface {
-	Store(ctx context.Context, ticket, userID string, ttl time.Duration) (bool, error)
-	Consume(ctx context.Context, ticket string) (string, error)
+	Store(ctx context.Context, ticket string, identity Identity, ttl time.Duration) (bool, error)
+	Consume(ctx context.Context, ticket string) (Identity, error)
 }
 
 type Service struct {
@@ -27,8 +46,8 @@ func NewService(repository Repository, ttl time.Duration) *Service {
 	return &Service{repository: repository, ttl: ttl}
 }
 
-func (s *Service) Issue(ctx context.Context, userID string) (string, error) {
-	parsed, err := uuid.Parse(userID)
+func (s *Service) Issue(ctx context.Context, identity Identity) (string, error) {
+	identity, err := identity.canonical()
 	if err != nil {
 		return "", ErrInvalidUser
 	}
@@ -38,7 +57,7 @@ func (s *Service) Issue(ctx context.Context, userID string) (string, error) {
 			return "", err
 		}
 		ticket := base64.RawURLEncoding.EncodeToString(bytes[:])
-		stored, err := s.repository.Store(ctx, ticket, parsed.String(), s.ttl)
+		stored, err := s.repository.Store(ctx, ticket, identity, s.ttl)
 		if err != nil {
 			return "", err
 		}
@@ -49,18 +68,18 @@ func (s *Service) Issue(ctx context.Context, userID string) (string, error) {
 	return "", errors.New("could not allocate WebSocket ticket")
 }
 
-func (s *Service) Consume(ctx context.Context, ticket string) (string, error) {
+func (s *Service) Consume(ctx context.Context, ticket string) (Identity, error) {
 	decoded, err := base64.RawURLEncoding.DecodeString(ticket)
 	if err != nil || len(decoded) != 32 || base64.RawURLEncoding.EncodeToString(decoded) != ticket {
-		return "", ErrInvalidTicket
+		return Identity{}, ErrInvalidTicket
 	}
-	userID, err := s.repository.Consume(ctx, ticket)
+	identity, err := s.repository.Consume(ctx, ticket)
 	if err != nil {
-		return "", err
+		return Identity{}, err
 	}
-	parsed, err := uuid.Parse(userID)
+	identity, err = identity.canonical()
 	if err != nil {
-		return "", ErrInvalidTicket
+		return Identity{}, ErrInvalidTicket
 	}
-	return parsed.String(), nil
+	return identity, nil
 }

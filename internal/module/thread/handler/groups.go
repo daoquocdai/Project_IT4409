@@ -27,6 +27,25 @@ func (h *Handler) CreateGroup(c *gin.Context) {
 	c.JSON(http.StatusCreated, dto.ToThreadResponse(thread))
 }
 
+func (h *Handler) RenameGroup(c *gin.Context) {
+	actor, ok := authenticatedUserID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var request dto.RenameGroupRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON body"})
+		return
+	}
+	message, err := h.service.RenameGroup(c.Request.Context(), actor, c.Param("id"), request.Name)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, messagedto.ToMessageResponse(message))
+}
+
 func (h *Handler) Members(c *gin.Context) {
 	actor, ok := authenticatedUserID(c)
 	if !ok {

@@ -3,6 +3,7 @@ package route
 import (
 	"net/http"
 
+	"github.com/daoquocdai/chat-api/internal/middleware"
 	"github.com/gin-gonic/gin"
 )
 
@@ -19,6 +20,7 @@ type ThreadHandler interface {
 	List(c *gin.Context)
 	MarkRead(c *gin.Context)
 	CreateGroup(c *gin.Context)
+	RenameGroup(c *gin.Context)
 	Members(c *gin.Context)
 	AddMember(c *gin.Context)
 	RemoveMember(c *gin.Context)
@@ -89,6 +91,7 @@ func NewWithCalls(userHandler UserHandler, threadHandler ThreadHandler, messageH
 		panic(err)
 	}
 
+	router.Use(middleware.RejectCrossOrigin())
 	router.HandleMethodNotAllowed = true
 	router.NoMethod(noMethodHandler)
 
@@ -132,6 +135,7 @@ func NewWithCalls(userHandler UserHandler, threadHandler ThreadHandler, messageH
 	authenticated.POST("/threads/:id/members", threadHandler.AddMember)
 	authenticated.DELETE("/threads/:id/members/:user_id", threadHandler.RemoveMember)
 	authenticated.POST("/threads/:id/admin/:user_id", threadHandler.ManageGroup)
+	authenticated.PATCH("/threads/:id/group", threadHandler.RenameGroup)
 	authenticated.DELETE("/threads/:id/group", threadHandler.ManageGroup)
 	authenticated.POST("/threads/:id/leave", threadHandler.Leave)
 	authenticated.GET("/threads", threadHandler.List)

@@ -16,7 +16,7 @@ var (
 	ErrInvalidAttachments    = errors.New("attachment_ids must contain at most 5 unique UUIDs")
 	ErrAttachmentConflict    = errors.New("attachment is not pending, owned by sender, or in this thread")
 	ErrEventPublishFailed    = errors.New("message was saved but realtime publish was not confirmed; retry with the same message_id and payload")
-	ErrInvalidContent        = errors.New("content must be valid UTF-8, contain between 1 and 1000 Unicode characters, and cannot contain NUL")
+	ErrInvalidContent        = errors.New("content must be valid UTF-8, contain between 1 and 4000 Unicode characters, and cannot contain NUL")
 	ErrInvalidContentFormat  = errors.New("content_format must be plaintext or e2ee_v2")
 	ErrContentFormatConflict = errors.New("direct messages require e2ee_v2; group messages require plaintext")
 	ErrInvalidEnvelope       = errors.New("invalid e2ee_v2 envelope")

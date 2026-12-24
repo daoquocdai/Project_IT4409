@@ -27,6 +27,7 @@ type fakeThreadRepository struct {
 	markRead     func(context.Context, string, int64, int64) (threadmodel.ReadResult, error)
 	createGroup  func(context.Context, int64, string, []int64, string) (threadmodel.Thread, messagemodel.Message, error)
 	changeMember func(context.Context, string, int64, int64, threadmodel.MembershipAction, string) (messagemodel.Message, error)
+	renameGroup  func(context.Context, string, int64, string, string) (messagemodel.Message, error)
 	members      func(context.Context, string, int64) ([]threadmodel.Member, error)
 	calls        int
 }
@@ -201,6 +202,11 @@ func (r *fakeThreadRepository) ChangeMember(ctx context.Context, thread string, 
 	r.calls++
 	return r.changeMember(ctx, thread, actor, target, action, content)
 }
+func (r *fakeThreadRepository) RenameGroup(ctx context.Context, thread string, actor int64, name, content string) (messagemodel.Message, error) {
+	r.calls++
+	return r.renameGroup(ctx, thread, actor, name, content)
+}
+
 func (r *fakeThreadRepository) ListMembers(ctx context.Context, thread string, actor int64) ([]threadmodel.Member, error) {
 	r.calls++
 	return r.members(ctx, thread, actor)
@@ -354,6 +360,45 @@ func TestGroupMembership(t *testing.T) {
 			}
 			if wantPublish == 1 && !reflect.DeepEqual(pub.messages[0], saved) {
 				t.Fatal("membership operation lost the saved message")
+			}
+		})
+	}
+}
+
+func TestRenameGroup(t *testing.T) {
+	redisErr := errors.New("redis unavailable")
+	for _, tc := range []struct {
+		name, groupName              string
+		repoErr, publishErr, wantErr error
+		wantRepo, wantPublish        int
+	}{
+		{name: "admin renames after normalization", groupName: "  Nhóm mới ", wantRepo: 1, wantPublish: 1},
+		{name: "empty name", groupName: " ", wantErr: threadmodel.ErrInvalidGroupName},
+		{name: "long name", groupName: strings.Repeat("đ", 101), wantErr: threadmodel.ErrInvalidGroupName},
+		{name: "member rejected", groupName: "Go", repoErr: threadmodel.ErrAdminRequired, wantErr: threadmodel.ErrAdminRequired, wantRepo: 1},
+		{name: "publish failure is reported", groupName: "Go", publishErr: redisErr, wantErr: messagemodel.ErrEventPublishFailed, wantRepo: 1, wantPublish: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			users := &fakeUserFinder{get: func(context.Context, string) (usermodel.User, error) {
+				return usermodel.User{ID: 11, Username: "Alice"}, nil
+			}}
+			saved := messagemodel.Message{ExternalID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", ThreadExternalID: threadExternalID, ThreadKind: "group", Kind: "system", Seq: 9}
+			repo := &fakeThreadRepository{renameGroup: func(_ context.Context, thread string, actor int64, name, content string) (messagemodel.Message, error) {
+				if thread != threadExternalID || actor != 11 || name != strings.TrimSpace(tc.groupName) || content != "Alice đã đổi tên nhóm thành "+name {
+					t.Fatalf("rename args = %q %d %q %q", thread, actor, name, content)
+				}
+				return saved, tc.repoErr
+			}}
+			pub := &fakeGroupPublisher{err: tc.publishErr}
+			got, err := service.New(repo, users, pub, nil, time.Second).RenameGroup(context.Background(), actorExternalID, " "+threadExternalID+" ", tc.groupName)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("error = %v, want %v", err, tc.wantErr)
+			}
+			if repo.calls != tc.wantRepo || len(pub.messages) != tc.wantPublish {
+				t.Fatalf("calls = %d/%d", repo.calls, len(pub.messages))
+			}
+			if tc.wantPublish == 1 && !reflect.DeepEqual(got, saved) {
+				t.Fatal("lost the saved message")
 			}
 		})
 	}

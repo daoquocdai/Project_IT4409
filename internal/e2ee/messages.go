@@ -6,6 +6,11 @@ import (
 	"encoding/json"
 )
 
+const (
+	maxMessageCiphertextBytes = MaxPlaintextBytes + 16 // GCM tag
+	maxMessageEnvelopeBytes   = 12 * 1024              // Base64 of the above plus the header fields
+)
+
 func messageAAD(ctx EpochMessageContext) ([]byte, error) {
 	aad := []byte("Mini-Hermes/message/v2\x00")
 	for _, value := range []string{ctx.ThreadID, ctx.EpochID, ctx.MessageID, ctx.SenderID, ctx.RecipientID} {
@@ -51,14 +56,14 @@ func ValidateMessageEnvelope(envelope MessageEnvelope) error {
 	if _, err := decode64(envelope.Nonce, 12); err != nil {
 		return ErrInvalidEnvelope
 	}
-	if _, err := canonicalCiphertext(envelope.Ciphertext, 17, 4016); err != nil {
+	if _, err := canonicalCiphertext(envelope.Ciphertext, 17, maxMessageCiphertextBytes); err != nil {
 		return ErrInvalidEnvelope
 	}
 	return nil
 }
 
 func ParseMessageEnvelope(content string) (MessageEnvelope, error) {
-	if len(content) > 8192 {
+	if len(content) > maxMessageEnvelopeBytes {
 		return MessageEnvelope{}, ErrInvalidEnvelope
 	}
 	var envelope MessageEnvelope
@@ -113,7 +118,7 @@ func OpenMessage(ctx EpochMessageContext, sessionKey [32]byte, envelope MessageE
 	}
 	defer clear(key[:])
 	aad, _ := messageAAD(ctx)
-	plaintext, err := openRecord(key, EncryptedRecord{Version: 1, Nonce: envelope.Nonce, Ciphertext: envelope.Ciphertext}, aad, 4016)
+	plaintext, err := openRecord(key, EncryptedRecord{Version: 1, Nonce: envelope.Nonce, Ciphertext: envelope.Ciphertext}, aad, maxMessageCiphertextBytes)
 	if err != nil {
 		return nil, err
 	}

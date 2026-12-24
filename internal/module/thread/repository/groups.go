@@ -178,6 +178,43 @@ func (r *PostgresRepository) ChangeMember(ctx context.Context, threadExternalID 
 	return message, err
 }
 
+func (r *PostgresRepository) RenameGroup(ctx context.Context, threadExternalID string, actorID int64, name, content string) (messagemodel.Message, error) {
+	id, err := parseThreadUUID(threadExternalID)
+	if err != nil {
+		return messagemodel.Message{}, err
+	}
+	var message messagemodel.Message
+	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		q := sqlc.New(tx)
+		thread, err := q.LockThreadByExternalID(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return model.ErrThreadNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if thread.Kind != "group" {
+			return model.ErrNotGroup
+		}
+		actor, err := q.GetActiveParticipant(ctx, sqlc.GetActiveParticipantParams{ThreadID: thread.ID, UserID: actorID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return model.ErrNotParticipant
+		}
+		if err != nil {
+			return err
+		}
+		if actor.Role != "admin" {
+			return model.ErrAdminRequired
+		}
+		if _, err := tx.Exec(ctx, `UPDATE threads SET name=$2 WHERE id=$1`, thread.ID, name); err != nil {
+			return err
+		}
+		message, err = createSystemMessage(ctx, q, thread.ID, actorID, content)
+		return err
+	})
+	return message, err
+}
+
 func (r *PostgresRepository) ListMembers(ctx context.Context, threadExternalID string, actorID int64) ([]model.Member, error) {
 	id, err := parseThreadUUID(threadExternalID)
 	if err != nil {

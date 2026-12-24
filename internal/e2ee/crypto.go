@@ -152,9 +152,12 @@ func canonicalUUID(value string) (uuid.UUID, error) {
 	return id, nil
 }
 
+// MaxPlaintextBytes holds 1000 characters of text plus the reply and attachment
+// data sent with them. The interface enforces the 1000 characters.
+const MaxPlaintextBytes = 6000
+
 func validatePlaintext(plaintext []byte) error {
-	count := utf8.RuneCount(plaintext)
-	if !utf8.Valid(plaintext) || count < 1 || count > 1000 || bytes.IndexByte(plaintext, 0) >= 0 {
+	if !utf8.Valid(plaintext) || len(plaintext) < 1 || len(plaintext) > MaxPlaintextBytes || bytes.IndexByte(plaintext, 0) >= 0 {
 		return ErrInvalidPlaintext
 	}
 	return nil

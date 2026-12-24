@@ -18,6 +18,7 @@ type Repository interface {
 	MarkRead(ctx context.Context, threadExternalID string, userID, lastReadSeq int64) (model.ReadResult, error)
 	CreateGroup(ctx context.Context, creatorID int64, name string, memberIDs []int64, content string) (model.Thread, messagemodel.Message, error)
 	ChangeMember(ctx context.Context, threadExternalID string, actorID, targetID int64, action model.MembershipAction, content string) (messagemodel.Message, error)
+	RenameGroup(ctx context.Context, threadExternalID string, actorID int64, name, content string) (messagemodel.Message, error)
 	ListMembers(ctx context.Context, threadExternalID string, actorID int64) ([]model.Member, error)
 }
 
