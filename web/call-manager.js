@@ -5,7 +5,7 @@
   let connectedReported = false, durationTimer = null, connectedAt = 0, disconnectTimer = null;
   const byID = (id) => document.getElementById(id);
   const setStatus = (text) => { ui.status.textContent = text; };
-  function peerName(value) { return value?.caller_name || value?.peerName || "Người dùng Mini Hermes"; }
+  function peerName(value) { return value?.peerName || value?.caller_name || "Người dùng Mini Hermes"; }
   function showPanel(value) { ui.incoming.hidden = true; ui.panel.hidden = false; ui.peer.textContent = peerName(value); ui.camera.hidden = value.media_type !== "video"; }
   async function prepare(value) {
     showPanel(value); setStatus("Đang xin quyền thiết bị…");

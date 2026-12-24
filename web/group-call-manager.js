@@ -71,7 +71,11 @@
   function renderCount() { const count = (currentCall?.participants || []).filter((p) => p.status === "ready").length; ui.status.textContent = count <= 1 ? "Đang chờ thành viên khác…" : `${count} người trong cuộc gọi`; ui.endAll.hidden = currentCall?.created_by !== selfUserID; }
   function removePeer(id) { const state = peers.get(id); if (state) { state.closed = true; state.pc.close(); peers.delete(id); } ui.grid.querySelector(`[data-session-id="${CSS.escape(id)}"]`)?.remove(); }
   async function signal(event) {
-    if (!currentCall || event.call_id !== currentCall.id || event.target_session_id !== currentCall.selfSessionId || !participant(event.from_session_id)) return;
+    if (!currentCall || event.call_id !== currentCall.id || event.target_session_id !== currentCall.selfSessionId) return;
+    // Signals are published at once, but the event announcing a newcomer waits for the
+    // outbox. Dropping an early offer would leave both sides connecting forever.
+    if (!participant(event.from_session_id)) applySnapshot(await api.groupGet(currentCall.id));
+    if (!currentCall || !participant(event.from_session_id)) return;
     await enqueue(event.from_session_id, async (state) => { const pc = state.pc; if (event.type === "group-call.offer") { await pc.setRemoteDescription(event.payload); await flushIce(state); const answer = await pc.createAnswer(); await pc.setLocalDescription(answer); await api.groupSignal(currentCall.id, "group-call.answer", currentCall.selfSessionId, event.from_session_id, pc.localDescription.toJSON()); } else if (event.type === "group-call.answer") { await pc.setRemoteDescription(event.payload); await flushIce(state); } else if (pc.remoteDescription) await pc.addIceCandidate(event.payload); else if (state.pendingIce.length < 128) state.pendingIce.push(event.payload); });
   }
   async function handle(event) {
