@@ -383,6 +383,72 @@ test("UI registration/login never send password, reload recovers the vault, grou
   for (const instance of [first, reload, fresh]) instance.nodes.get("logout-button").events.click();
 });
 
+function voiceFixture(handler = () => apiResponse([])) {
+  const ui = frontendFixture(handler);
+  const track = { stopped: false, stop() { this.stopped = true; } };
+  class Recorder {
+    static isTypeSupported() { return true; }
+    start() { this.state = "recording"; }
+    stop() {
+      this.state = "inactive";
+      queueMicrotask(() => {
+        this.ondataavailable({ data: new Blob(["sample"], { type: "audio/webm" }) });
+        this.onstop();
+      });
+    }
+  }
+  Object.assign(ui.context, { Blob, File, MediaRecorder: Recorder, performance: { now: () => ui.time },
+    navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track] }) } },
+    direct: toB(), otherID: OFFLINE });
+  ui.time = 0;
+  ui.run(fs.readFileSync(path.join(__dirname, "voice-recorder.js"), "utf8"));
+  ui.run(`Object.assign(window, { setTimeout, clearTimeout, setInterval, clearInterval() {} });
+    voiceRecordingDuration.before = voicePreviewPlayer.after = () => {};
+    state.currentCache.summary = direct;
+    reconcileThreadSummary({ ...fixtureThread, id: otherID }).messagesLoaded = true;`);
+  ui.nodes.get("voice-record-button").events.click();
+  return { ui, track };
+}
+
+test("a late voice timeout preserves a valid preview only in the original chat", async () => {
+  const { ui, track } = voiceFixture();
+  await new Promise(setImmediate);
+  ui.time = 120005;
+  await ui.advance(120000);
+  assert.equal(track.stopped, true);
+  assert.equal(ui.run("voiceDraft.durationMs"), 120000);
+  await ui.run("openThread(direct.id)");
+  assert.equal(ui.run("voiceDraft.origin.cache === state.currentCache"), true);
+  await ui.run("openThread(otherID)");
+  assert.equal(ui.run("voiceDraft"), null);
+  assert.equal(ui.run("voicePreviewURL"), null);
+});
+
+test("switching chats stops the microphone and ignores delayed recorder callbacks", async () => {
+  const { ui, track } = voiceFixture();
+  await new Promise(setImmediate);
+  assert.equal(ui.run("voiceState"), "recording");
+  ui.run("globalThis.oldRecorder = voiceRecorder");
+  await ui.run("openThread(otherID)");
+  assert.equal(track.stopped, true);
+  ui.run("oldRecorder.onState('recording'); oldRecorder.onReady({ blob: new Blob(['late']), mimeType: 'audio/webm', durationMs: 500 })");
+  assert.equal(ui.run("voiceState"), "idle");
+  assert.equal(ui.run("voiceDraft"), null);
+});
+
+test("opening an uncached direct chat cancels pending microphone access before the API responds", async () => {
+  const reply = deferred();
+  const { ui, track } = voiceFixture(() => reply.promise);
+  assert.equal(ui.run("voiceState"), "requesting");
+  const opening = ui.run("openDirect(otherID)");
+  await new Promise(setImmediate);
+  assert.equal(track.stopped, true);
+  assert.equal(ui.run("voiceState"), "idle");
+  reply.resolve(apiResponse({ error: "unavailable" }, 503));
+  await opening;
+  assert.equal(ui.run("voiceDraft"), null);
+});
+
 test("group validation precedes UUID/pending and uses Go whitespace and Unicode code points", async () => {
   const ui = frontendFixture((call) => apiResponse(sentMessage(call)));
   let generated = 0;

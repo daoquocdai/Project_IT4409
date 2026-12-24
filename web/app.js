@@ -389,7 +389,16 @@ function formatDuration(durationMs) {
   const seconds = Math.max(0, Math.round(Number(durationMs || 0) / 1000));
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 }
+function resetVoiceComposer() {
+  // Ignore delayed permission and recorder events after switching accounts or threads.
+  const previous = voiceRecorder;
+  voiceRecorder = null;
+  if (previous && voiceState !== "idle") previous.cancel();
+  voiceState = "idle";
+  clearVoiceDraft();
+}
 function clearVoiceDraft() {
+  if (state.currentCache?.delivery?.voice) state.currentCache.delivery = null;
   if (voiceTimer !== null) window.clearInterval(voiceTimer);
   voiceTimer = null;
   voicePreviewPlayer.pause();
@@ -400,14 +409,14 @@ function clearVoiceDraft() {
   voiceDraft = null;
   updateSendButton();
 }
-function displayVoicePreview(recording) {
+function displayVoicePreview(recording, origin) {
   clearVoiceDraft();
   if (recording.blob.size > maximumVoiceBytes) {
     showError("Bản ghi âm vượt quá 5 MiB. Hãy ghi âm ngắn hơn rồi thử lại.");
     return;
   }
   const extension = recording.mimeType.includes("mp4") ? "m4a" : recording.mimeType.includes("ogg") ? "ogg" : "webm";
-  voiceDraft = { ...recording, file: new File([recording.blob], `voice-message.${extension}`, { type: recording.mimeType }), prepared: null };
+  voiceDraft = { ...recording, origin, file: new File([recording.blob], `voice-message.${extension}`, { type: recording.mimeType }), prepared: null };
   voicePreviewURL = URL.createObjectURL(recording.blob);
   voicePreviewPlayer.src = voicePreviewURL;
   voicePreviewDuration.textContent = formatDuration(recording.durationMs);
@@ -420,8 +429,9 @@ function updateVoiceState(nextState) {
   if (voiceTimer !== null) window.clearInterval(voiceTimer);
   voiceTimer = null;
   if (nextState === "recording") {
+    const startedAt = voiceRecorder.startedAt;
     voiceTimer = window.setInterval(() => {
-      voiceRecordingDuration.textContent = formatDuration(performance.now() - voiceRecorder?.startedAt);
+      voiceRecordingDuration.textContent = formatDuration(Math.min(120_000, performance.now() - startedAt));
     }, 250);
   }
   if (nextState === "requesting") voiceRecordingDuration.textContent = "00:00";
@@ -430,11 +440,21 @@ function updateVoiceState(nextState) {
 function initializeVoiceRecorder() {
   enhanceVoiceComposer();
   if (!window.MiniHermesVoiceRecorder) return;
-  voiceRecorder = new window.MiniHermesVoiceRecorder({
-    onState: updateVoiceState,
-    onReady: displayVoicePreview,
-    onError: (error) => showError(error instanceof Error ? error.message : "Không thể ghi âm."),
+  const origin = cacheSnapshot(state.currentCache);
+  const recorder = new window.MiniHermesVoiceRecorder({
+    onState(next) {
+      if (voiceRecorder === recorder) updateVoiceState(next);
+    },
+    onReady(recording) {
+      if (voiceRecorder === recorder && origin.cache === state.currentCache && membershipSnapshotMatches(origin)) {
+        displayVoicePreview(recording, origin);
+      }
+    },
+    onError(error) {
+      if (voiceRecorder === recorder) showError(error instanceof Error ? error.message : "Không thể ghi âm.");
+    },
   });
+  voiceRecorder = recorder;
 }
 function voiceIcon(pathData, extra = null) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -585,8 +605,7 @@ function resetConversation() {
   closeThreadSearch();
   revokeAttachmentURLs();
   clearSelectedAttachment();
-  if (voiceRecorder && voiceState !== "idle") voiceRecorder.cancel();
-  clearVoiceDraft();
+  resetVoiceComposer();
   state.threadID = "";
   state.currentCache = null;
   state.conversationVersion += 1;
@@ -614,8 +633,7 @@ function clearSession() {
   if (addMemberDialog.open) addMemberDialog.close();
   clearAvatarCache();
   renderInvitationNotice([]);
-  if (voiceRecorder && voiceState !== "idle") voiceRecorder.cancel();
-  clearVoiceDraft();
+  resetVoiceComposer();
   const previousE2EE = state.e2ee;
   state.e2ee = null;
   if (previousE2EE) void previousE2EE.close();
@@ -2013,6 +2031,10 @@ async function sendE2EEFromForm() {
 async function sendVoiceDraft() {
   const cache = state.currentCache, client = state.e2ee, draft = voiceDraft;
   if (!draft || !canSendE2EE(cache) || cache.e2eeSending) return;
+  if (!draft.origin || draft.origin.cache !== cache || !membershipSnapshotMatches(draft.origin)) {
+    clearVoiceDraft();
+    return;
+  }
   const replyTo = cache.replyTo;
   const snapshot = conversationSnapshot();
   cache.e2eeSending = true;
@@ -2149,7 +2171,8 @@ async function openThread(threadID) {
   cache.searchHighlightSeq = null;
   const previousFocus = document.activeElement;
   if (state.currentCache) state.currentCache.draftContent = contentInput.value;
-  if (state.threadID !== threadID) {
+  if (state.threadID !== threadID || state.currentCache !== cache) {
+    resetVoiceComposer();
     clearSelectedAttachment();
     revokeAttachmentURLs();
   }
@@ -2190,6 +2213,7 @@ async function openDirect(peerID) {
     return;
   }
   if (state.currentCache) state.currentCache.draftContent = contentInput.value;
+  resetVoiceComposer();
   const version = ++state.conversationVersion;
   const sessionVersion = state.sessionVersion, token = state.token;
   state.currentCache = null;
@@ -3247,7 +3271,8 @@ voiceRecordButton.addEventListener("click", () => {
     showNotice("Tin nhắn thoại mã hóa đầu cuối hiện chỉ hỗ trợ chat cá nhân.");
     return;
   }
-  if (!voiceRecorder) initializeVoiceRecorder();
+  if (voiceState !== "idle" || voiceDraft || !canSendE2EE(state.currentCache)) return;
+  initializeVoiceRecorder();
   if (!voiceRecorder) { showError("Không thể khởi tạo chức năng ghi âm."); return; }
   void voiceRecorder.start();
 });
@@ -3256,8 +3281,7 @@ voiceCancelButton.addEventListener("click", () => voiceRecorder?.cancel());
 voiceDiscardButton.addEventListener("click", () => clearVoiceDraft());
 voiceSendButton.addEventListener("click", () => void sendVoiceDraft());
 window.addEventListener("pagehide", () => {
-  if (voiceRecorder && voiceState !== "idle") voiceRecorder.cancel();
-  clearVoiceDraft();
+  resetVoiceComposer();
 });
 
 refreshUsersButton.addEventListener("click", async () => {
