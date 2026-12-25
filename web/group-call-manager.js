@@ -8,7 +8,7 @@
   };
   let currentCall = null, localStream = null, currentThread = null, selfUserID = "", serial = Promise.resolve(), joining = null;
   let heartbeatTimer = null, heartbeatPending = false, starting = false;
-  let qualityTimer = null, speaker;
+  let qualityTimer = null, speaker, sharing;
   const ui = {};
   const $ = (id) => document.getElementById(id);
 
@@ -73,6 +73,7 @@
       }
       currentCall = { ...joined, selfSessionId: joined.self_session_id };
       mountSelf();
+      sharing?.attach(localStream.getVideoTracks().length ? currentCall : null);
       ui.camera.hidden = !localStream.getVideoTracks().length;
       for (const [button,label] of [[ui.mic,"Tắt mic"],[ui.camera,"Tắt camera"]]) {
         button.disabled = false;
@@ -179,7 +180,7 @@
     state.mediaQueue = state.mediaQueue.then(async () => {
       if (state.closed) return;
       const camera = localStream?.getVideoTracks()[0];
-      const track = camera?.enabled ? camera : null;
+      const track = sharing?.track() || (camera?.enabled ? camera : null);
       const sender = state.videoSender;
       if (sender.track !== track) {
         await sender.replaceTrack(track);
@@ -386,6 +387,7 @@
   }
   function cleanup(refreshCard = true) {
     joining = null;
+    sharing?.attach(null);
     clearInterval(heartbeatTimer);
     clearInterval(qualityTimer);
     heartbeatTimer = qualityTimer = null;
@@ -423,6 +425,14 @@
     ui.waitingAvatar = $("group-waiting-avatar");
     ui.network = $("group-call-network");
     speaker = api.createSpeakerControl($("group-speaker-btn"),() => ui.grid.querySelectorAll("audio"));
+    sharing = api.screenControl?.($("group-share-screen"), track => {
+      if (!currentCall) return;
+      ui.camera.disabled = Boolean(track);
+      const tile = mountTile(currentCall.selfSessionId);
+      tile.querySelector("video").srcObject = track ? new MediaStream([track]) : localStream;
+      tile.classList.toggle("has-video",Boolean(track || localStream.getVideoTracks()[0]?.enabled));
+      for (const state of peers.values()) syncOutgoingVideo(state);
+    });
     ui.mic.onclick = () => { const track = localStream?.getAudioTracks()[0]; if (track) { track.enabled = !track.enabled; ui.mic.setAttribute("aria-pressed", String(!track.enabled)); ui.mic.textContent = track.enabled ? "Tắt mic" : "Bật mic"; } };
     ui.camera.onclick = () => {
       const track = localStream?.getVideoTracks()[0];
@@ -450,5 +460,9 @@
   document.addEventListener("visibilitychange",() => {
     if (document.visibilityState === "visible") void refreshMembership();
   });
-  window.MiniHermesGroupCalls = { start, observeThread, reconcile, handleEvent: (event) => { serial = serial.then(() => handle(event)).catch(console.error); } };
+  window.MiniHermesGroupCalls = { start, observeThread, reconcile, shutdown: leave,
+    closeThread(id) {
+      if (currentCall?.thread_id === id || (joining && currentThread?.id === id)) cleanup(false);
+      if (currentThread?.id === id) setCard(null);
+    }, handleEvent: (event) => { serial = serial.then(() => handle(event)).catch(console.error); } };
 })();

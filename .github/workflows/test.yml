@@ -1,0 +1,46 @@
+name: Mini Hermes tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MINI_HERMES_SEED_DEMO: "false"
+      MINI_HERMES_JWT_SECRET: "temporary-ci-only-key-for-disposable-chat-api"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check Go and compile the browser module
+        run: |
+          go vet ./...
+          go test ./...
+          go test -race ./internal/gateway
+          make wasm
+      - name: Start a disposable stack and apply migrations
+        run: |
+          cp config/config.yml.example config/config.yml
+          docker compose build api
+          docker compose up -d --no-build
+          curl --retry 30 --retry-all-errors --retry-delay 2 --fail --silent --show-error http://localhost:8080/health
+      - name: Run integration tests
+        run: |
+          CHAT_API_INTEGRATION=1 go test -count=1 ./internal/route
+          CHAT_API_TEST_URL=http://localhost:8080 node --test web/e2ee-client.test.cjs
+      - name: Show service status on failure
+        if: failure()
+        run: docker compose ps -a
+      - name: Stop the disposable stack
+        if: always()
+        run: docker compose down

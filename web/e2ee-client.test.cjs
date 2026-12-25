@@ -661,7 +661,7 @@ test("composer only submits once with Enter and leaves Shift+Enter and IME input
   assert.equal(ui.nodes.get("send-label").textContent, "Gửi");
 });
 
-function voiceFixture(handler = () => apiResponse([])) {
+function voiceFixture(handler = () => apiResponse([]), size = 512) {
   const ui = frontendFixture(handler);
   const track = { stopped: false, stop() { this.stopped = true; } };
   class Recorder {
@@ -670,7 +670,7 @@ function voiceFixture(handler = () => apiResponse([])) {
     stop() {
       this.state = "inactive";
       queueMicrotask(() => {
-        this.ondataavailable({ data: new Blob(["sample"], { type: "audio/webm" }) });
+        this.ondataavailable({ data: new Blob([new Uint8Array(size)], { type: "audio/webm" }) });
         this.onstop();
       });
     }
@@ -687,6 +687,17 @@ function voiceFixture(handler = () => apiResponse([])) {
   ui.nodes.get("voice-record-button").events.click();
   return { ui, track };
 }
+
+test("an empty WebM header is never offered as a voice message", async () => {
+  const { ui, track } = voiceFixture(undefined, 110);
+  await new Promise(setImmediate);
+  ui.time = 1400;
+  ui.run("voiceRecorder.stop()");
+  await new Promise(setImmediate);
+  assert.equal(track.stopped, true);
+  assert.equal(ui.run("voiceDraft"), null);
+  assert.equal(ui.run("voiceState"), "idle");
+});
 
 test("a late voice timeout preserves a valid preview only in the original chat", async () => {
   const { ui, track } = voiceFixture();
@@ -1471,6 +1482,19 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     assert.ok(groupHistory.messages.some((message) => message.id === groupMessage.id && message.content === "real group plaintext"));
     assert.ok((await eventFor(eventsA2, groupMessage.id)).recipient_id === a1.id);
     const groupPath = "/threads/"+group.id;
+    const groupEdit = groupPath+"/messages/"+groupMessage.id;
+    const put = value=>({method:"PUT",body:JSON.stringify(value)});
+    await assert.rejects(b1.request(groupEdit+"/text",put({content:"invalid"})),{status:404});
+    await a1.request(groupEdit+"/text",put({revision:0,content:"Nội dung nhóm đã sửa"}));
+    await assert.rejects(a2.request(groupEdit+"/text",put({revision:0,content:"obsolete"})),{status:409});
+    await b1.request(groupEdit+"/reaction",put({emoji:"👍"}));
+    const changes=await a2.request(groupPath+"/interactions");
+    const edited=changes.items.find(i=>i.id===groupMessage.id);
+    assert.equal(edited.content,"Nội dung nhóm đã sửa");
+    assert.equal(edited.revision,1);
+    assert.deepEqual(edited.reactions,[{emoji:"👍",mine:false}]);
+    await b1.request(groupEdit+"/reaction",put({emoji:""}));
+    assert.deepEqual((await a2.request(groupPath+"/interactions")).items.find(i=>i.id===groupMessage.id).reactions,[]);
     const groupFile = new TextEncoder().encode("Group attachment fixture");
     const groupForm = new FormData();
     groupForm.append("file",new Blob([groupFile]),"attachment.bin");
@@ -1545,6 +1569,15 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     const directReply = await a1.client.send(ab,"encrypted reply",[],replied.id);
     assert.equal(directReply.reply_to,replied.id);
     assert.equal((await b1.client.receive(ba,directReply)).plaintext,"encrypted reply");
+    const editPath="/threads/"+thread.id+"/messages/"+directReply.id+"/text";
+    const sealed=await a1.client.sealEdit(ab,directReply,"Chỉnh sửa cá nhân");
+    await a1.request(editPath,put({content:sealed,revision:0}));
+    const editedCopy=(await b1.request("/threads/"+thread.id+"/messages")).messages.find(m=>m.id===directReply.id);
+    assert.equal(editedCopy.revision,1);
+    assert.equal((await b1.client.receive(ba,editedCopy)).plaintext,"Chỉnh sửa cá nhân");
+    await b1.request("/threads/"+thread.id+"/received",put({seq:directReply.seq}));
+    assert.equal((await a1.request("/threads/"+thread.id+"/interactions")).delivered_seq,directReply.seq);
+    assert.ok((await a1.request("/calls/history")).some(row=>row.thread_id===thread.id && row.outgoing));
     await assert.rejects(b1.request(groupPath+"/pins/"+reply.id,{method:"PUT"}),{status:403});
     for(let retry=0;retry<2;retry++) await a1.request(groupPath+"/pins/"+reply.id,{method:"PUT"});
     assert.equal((await b1.request(groupPath+"/pins")).filter(p=>p.id===reply.id).length,1);
@@ -1609,6 +1642,7 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     assert.equal((await b1.request(groupPath+"/group-calls/active")).id,room.id);
     const left = await b1.request(roomPath+"/leave",{method:"POST",headers:bDevice,body:JSON.stringify({sessionId:bSession})});
     assert.equal(left.status,"ended");
+    assert.ok((await b1.request(groupPath+"/messages")).messages.some(m=>m.content==="Cuộc gọi nhóm đã kết thúc"));
     await assert.rejects(b1.request(roomPath+"/join",{method:"POST",headers:bDevice}),{status:409});
     assert.equal(await b1.request(groupPath+"/group-calls/active"), null);
     const hosted = await a1.request(groupPath+"/group-calls",{method:"POST",body:JSON.stringify({mediaType:"audio"})});
@@ -1628,7 +1662,9 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     await recovered.request(groupPath+"/history",{method:"DELETE"});
     assert.ok((await recovered.request(groupPath+"/members")).some(member=>member.id===recovered.id));
     assert.ok(!(await recovered.request("/threads")).some(room=>room.id===group.id));
+    const ending=await b1.request(groupPath+"/group-calls",{method:"POST",body:JSON.stringify({mediaType:"audio"})});
     await b1.request(groupPath+"/group",{method:"DELETE"});
+    await callEventFor(eventsA2,"group-call.ended",ending.id);
     for(const account of [b1,a1,recovered]) assert.ok(!(await account.request("/threads")).some(t=>t.id===group.id));
     const directPath = "/threads/"+thread.id;
     const saved = directPath+"/saved";
@@ -1692,4 +1728,102 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     for (const socket of sockets) socket.close();
     await Promise.all(clients.map((client) => client.close()));
   }
+});
+
+test("recall sync consumes all pages despite a newer socket event",async()=>{
+  const changes=Array.from({length:250},(_,i)=>({message_id:crypto.randomUUID(),thread_id:T,
+    change_seq:i+1,recalled_at:"2026-10-19T10:02:00Z",sender_id:B,type:"message.recalled",recipient_id:A}));
+  const ui=frontendFixture(call=>{
+    const after=Number(call.url.split("after=")[1]);
+    const page=changes.slice(after,after+100);
+    return apiResponse({changes:page,next_cursor:page.at(-1)?.change_seq??after});
+  });
+  ui.socketEvent(changes.at(-1));
+  await ui.run("syncRecallChanges()");
+  assert.deepEqual(ui.calls.map(c=>c.url),[0,100,200].map(n=>"/message-changes?after="+n));
+  assert.equal(ui.run("state.currentCache.recalls.size"),250);
+});
+
+test("a failed group reply can retry the original even when its quote was cancelled",async()=>{
+  const ui=frontendFixture(call=>ui.calls.length<3?apiResponse({error:"offline"},503):apiResponse(sentMessage(call)));
+  ui.run('state.currentCache.replyTo=crypto.randomUUID();contentInput.value="Reply";updateSendButton()');
+  await ui.submit();
+  ui.nodes.get("cancel-reply").events.click();
+  await ui.submit();
+  assert.equal(ui.calls[2].raw,ui.calls[0].raw);
+  assert.equal(ui.run("state.currentCache.pendingSend"),null);
+});
+
+test("definitive attachment conflict frees the composer and allows re-upload",async()=>{
+  const ui=frontendFixture(()=>apiResponse({code:"attachment_conflict",error:"expired"},409));
+  ui.context.FormData=FormData;
+  ui.context.fixtureFile=new File(["abc"],"abc.txt",{type:"text/plain"});
+  ui.context.XMLHttpRequest=class {
+    handlers={};upload={addEventListener(){}};
+    open(){} setRequestHeader(){} addEventListener(n,fn){this.handlers[n]=fn}
+    send(){this.status=201;this.response={attachmentId:crypto.randomUUID()};this.handlers.load();this.handlers.loadend()}
+  };
+  ui.run("selectAttachment(fixtureFile)");
+  await ui.submit();
+  assert.equal(ui.run("state.currentCache.pendingSend"),null);
+  assert.equal(ui.nodes.get("remove-attachment").disabled,false);
+  await ui.submit();
+  assert.notEqual(ui.calls[0].body.attachment_ids[0],ui.calls[1].body.attachment_ids[0]);
+});
+
+test("typing in a newly selected group does not inherit the previous cooldown",()=>{
+  const ui=frontendFixture(()=>apiResponse(null,204));
+  ui.run("contentInput.value='A'; notifyTyping(state.currentCache)");
+  ui.context.next={...ui.context.fixtureThread,id:OFFLINE};
+  ui.run("state.currentCache=reconcileThreadSummary(next); state.threadID=next.id; renderThreadHeading(); contentInput.value='B'; notifyTyping(state.currentCache)");
+  assert.deepEqual(ui.calls.map(c=>c.url),[T,OFFLINE].map(id=>"/threads/"+id+"/typing"));
+});
+
+test("a slow voice load is cancelled when navigating away",async()=>{
+  const ui=frontendFixture(()=>apiResponse({})),slow=deferred();
+  ui.context.slow=slow;
+  ui.context.URL=class extends URL { static createObjectURL(){return "blob:fixture"} };
+  const card=ui.run("loadAttachment=()=>slow.promise;voiceMessageCard({},4000)");
+  card.isConnected=true;
+  const audio=card.children[0];audio.paused=true;
+  let plays=0;
+  audio.play=async()=>{plays++};
+  card.children[1].events.click();
+  ui.run("resetConversation()");
+  slow.resolve(new Blob(["fixture"]));
+  await new Promise(setImmediate);
+  assert.equal(plays,0);
+});
+
+test("initial history fetches one page and keeps an unread gap until older pages load",async()=>{
+  const ui=frontendFixture(()=>apiResponse({messages:Array.from({length:30},(_,i)=>
+    sentMessage({body:{message_id:crypto.randomUUID(),content:"page"}},271+i)),next_cursor:271}));
+  await ui.run("state.currentCache.messagesLoaded=false;state.currentCache.summary.last_seq=300;loadInitialHistory()");
+  assert.equal(ui.calls.length,1);
+  assert.equal(ui.run("state.currentCache.messages.size"),30);
+  assert.equal(ui.run("state.currentCache.nextCursor"),271);
+  assert.equal(ui.run("renderedReadSequence(conversationSnapshot())"),0);
+});
+
+test("edits survive delayed duplicate delivery but same-revision conflicts are rejected",()=>{
+  const ui=frontendFixture(()=>apiResponse({}));
+  ui.context.msg=sentMessage({body:{message_id:crypto.randomUUID(),content:"first"}});
+  ui.run('mergeMessages(state.currentCache,[msg]);mergeMessages(state.currentCache,[{...msg,content:"new",revision:1}]);mergeMessages(state.currentCache,[msg])');
+  assert.equal(ui.run("state.currentCache.messages.get(1).content"),"new");
+  assert.throws(()=>ui.run('mergeMessages(state.currentCache,[{...msg,revision:1}])'));
+});
+
+test("outgoing call shows the peer and pagehide ends the attempt",async()=>{
+  const ui=frontendFixture(()=>apiResponse({id:OFFLINE,caller_id:A,callee_id:B,caller_name:"alice",status:"ringing",media_type:"audio",thread_id:T}));
+  ui.context.navigator={mediaDevices:{getUserMedia:async()=>({getTracks:()=>[],getVideoTracks:()=>[]})}};
+  ui.context.MediaStream=class {};
+  ui.context.RTCPeerConnection=class {close(){}};
+  ui.context.window.MiniHermesCallAPI.paintAvatar=(node,id,name)=>{node.textContent=name;node.dataset.peer=id};
+  ui.run(fs.readFileSync(path.join(__dirname,"call-manager.js"),"utf8"));
+  ui.windowEvents.DOMContentLoaded();
+  ui.context.direct=toB();
+  await ui.run("window.MiniHermesCalls.start(direct,'audio')");
+  assert.equal(ui.nodes.get("call-waiting-avatar").dataset.peer,B);
+  ui.windowEvents.pagehide();
+  assert.equal(ui.calls.at(-1).url,"/calls/"+OFFLINE+"/end");
 });

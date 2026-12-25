@@ -192,6 +192,7 @@ func (h *Hub) writeLoop(c *client) {
 }
 
 type wireMessage struct {
+	Revision      int32     `json:"revision,omitempty"`
 	Type          string    `json:"type"`
 	MessageID     string    `json:"message_id"`
 	ThreadID      string    `json:"thread_id"`
@@ -223,7 +224,7 @@ func (h *Hub) dispatchTo(event messageevent.MessageCreated, recipientID string) 
 		Type: messageevent.MessageCreatedType, MessageID: event.MessageID,
 		ThreadID: event.ThreadID, ThreadKind: event.ThreadKind, SenderID: event.SenderID, RecipientID: recipientID,
 		Seq: event.Seq, Kind: event.Kind, ContentFormat: event.ContentFormat, ReplyTo: event.ReplyTo,
-		Content: event.Content, CreatedAt: event.CreatedAt,
+		Revision: event.Revision, Content: event.Content, CreatedAt: event.CreatedAt,
 	})
 	if err != nil {
 		return err

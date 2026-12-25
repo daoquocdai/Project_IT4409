@@ -121,8 +121,9 @@ func (c *Consumer) handleStreams(ctx context.Context, streams []redis.XStream) e
 			if err := c.client.XAck(ctx, c.stream, c.group, entry.ID).Err(); err != nil {
 				return fmt.Errorf("ack entry id=%s: %w", entry.ID, err)
 			}
-			if entry.Values["event"] == "thread.typing" {
-				_ = c.client.XDel(ctx, c.stream, entry.ID).Err()
+			// This stream has one consumer group. Never remove undelivered entries.
+			if err := c.client.XDel(ctx, c.stream, entry.ID).Err(); err != nil {
+				c.logger.Printf("delete acknowledged stream entry %s: %v", entry.ID, err)
 			}
 		}
 	}
@@ -143,6 +144,18 @@ func decode(values map[string]interface{}) (decodedEvent, error) {
 		return decodedEvent{}, fmt.Errorf("missing event")
 	}
 	switch typeName {
+	case "contacts.changed":
+		recipients, err := notificationRecipients(values)
+		if err != nil {
+			return decodedEvent{}, err
+		}
+		return decodedEvent{raw: map[string]any{"type": typeName}, recipients: recipients}, nil
+	case "thread.interactions":
+		event, err := decodeThreadUpdated(values)
+		if err != nil {
+			return decodedEvent{}, err
+		}
+		return decodedEvent{raw: map[string]any{"type": typeName, "thread_id": event.ThreadID}, recipients: event.RecipientIDs}, nil
 	case threadevent.ThreadUpdatedType:
 		event, err := decodeThreadUpdated(values)
 		if err != nil {
@@ -187,7 +200,7 @@ func decodeTypingEvent(values map[string]interface{}) (decodedEvent, error) {
 		return decodedEvent{raw: map[string]any{}, recipients: nil}, nil
 	}
 	return decodedEvent{
-		raw: map[string]any{"type": "thread.typing", "thread_id": threadID, "sender_id": sender, "expires_at": expires},
+		raw:        map[string]any{"type": "thread.typing", "thread_id": threadID, "sender_id": sender, "expires_at": expires},
 		recipients: recipients,
 	}, nil
 }
@@ -285,23 +298,31 @@ func decodeThreadUpdated(values map[string]interface{}) (threadevent.ThreadUpdat
 	if !ok || !validPublicUUID(threadID) {
 		return threadevent.ThreadUpdated{}, fmt.Errorf("invalid thread_id")
 	}
+	recipients, err := notificationRecipients(values)
+	if err != nil {
+		return threadevent.ThreadUpdated{}, err
+	}
+	return threadevent.ThreadUpdated{ThreadID: threadID, RecipientIDs: recipients}, nil
+}
+
+func notificationRecipients(values map[string]interface{}) ([]string, error) {
 	text, ok := values["recipient_ids"].(string)
 	var recipients []string
 	if !ok || json.Unmarshal([]byte(text), &recipients) != nil || len(recipients) == 0 {
-		return threadevent.ThreadUpdated{}, fmt.Errorf("invalid recipient_ids")
+		return nil, fmt.Errorf("invalid recipient_ids")
 	}
-	event := threadevent.ThreadUpdated{ThreadID: threadID}
+	unique := make([]string, 0, len(recipients))
 	seen := make(map[string]bool, len(recipients))
 	for _, recipientID := range recipients {
 		if !validPublicUUID(recipientID) {
-			return threadevent.ThreadUpdated{}, fmt.Errorf("invalid recipient UUID")
+			return nil, fmt.Errorf("invalid recipient UUID")
 		}
 		if !seen[recipientID] {
-			event.RecipientIDs = append(event.RecipientIDs, recipientID)
+			unique = append(unique, recipientID)
 			seen[recipientID] = true
 		}
 	}
-	return event, nil
+	return unique, nil
 }
 
 func validPublicUUID(value string) bool {
@@ -362,6 +383,14 @@ func decodeMessageCreated(values map[string]interface{}) (messageevent.MessageCr
 	event.ThreadKind, _ = values["thread_kind"].(string)
 	if event.ThreadKind == "" {
 		event.ThreadKind = "direct"
+	}
+	if _, present := values["revision"]; present {
+		text, _ := values["revision"].(string)
+		revision, err := strconv.ParseInt(text, 10, 32)
+		if err != nil || revision < 0 {
+			return messageevent.MessageCreated{}, fmt.Errorf("invalid revision")
+		}
+		event.Revision = int32(revision)
 	}
 	seqText, err := get("seq")
 	if err != nil {

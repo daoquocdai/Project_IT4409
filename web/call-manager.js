@@ -4,7 +4,7 @@
   let call = null, peer = null, stream = null, pendingIce = [], serial = Promise.resolve();
   let connectedReported = false, durationTimer = null, connectedAt = 0, disconnectTimer = null;
   let recoveries = 0;
-  let speaker;
+  let speaker, sharing, heartbeatTimer, cameraSender, session = 0;
   let starting = false;
   let ringAudio, ringBuffer, ringSource, ringingCall, ringTimer;
   const byID = (id) => document.getElementById(id);
@@ -63,17 +63,32 @@
   // Browsers may suspend playback until the first interaction with this page.
   document.addEventListener("pointerup", unlockRingtone, { passive: true });
   document.addEventListener("keydown", unlockRingtone);
-  window.addEventListener("pagehide", stopRinging);
+  function shutdown() {
+    session++;
+    if (call && (call.isCaller || call.acceptedHere)) void finish();
+    else if (call) cleanup();
+    else stopRinging();
+  }
+  window.addEventListener("pagehide", shutdown);
+  async function heartbeat(owner) {
+    if (call !== owner || peer?.connectionState !== "connected") return;
+    try { await api.connected(owner.id); }
+    catch (error) {
+      if (call === owner && [401,403,404,409].includes(error.status)) cleanup();
+    }
+  }
   function peerName(value) { return value?.peerName || value?.caller_name || "Người dùng Mini Hermes"; }
   function showPanel(value) {
     ui.incoming.hidden = true;
     ui.panel.hidden = false;
     ui.peer.textContent = peerName(value);
+    ui.camera.disabled = false;
     ui.camera.hidden = value.media_type !== "video";
     ui.panel.classList.remove("has-remote-video","has-local-video");
     speaker.reset();
-    api.paintAvatar(ui.waitingAvatar,value.caller_id,value.caller_name);
-    api.paintAvatar(byID("call-blurred-avatar"),value.caller_id,value.caller_name);
+    const remoteID = value.isCaller ? value.callee_id : value.caller_id;
+    api.paintAvatar(ui.waitingAvatar,remoteID,peerName(value));
+    api.paintAvatar(byID("call-blurred-avatar"),remoteID,peerName(value));
   }
   async function prepare(value) {
     showPanel(value); setStatus("Đang xin quyền thiết bị…");
@@ -92,7 +107,11 @@
     const config = await api.ice(value.id);
     if (call !== value) throw new Error("Cuộc gọi đã kết thúc.");
     peer = new RTCPeerConnection({ iceServers: config.iceServers || [] });
-    stream.getTracks().forEach((track) => peer.addTrack(track, stream));
+    stream.getTracks().forEach((track) => {
+      const sender = peer.addTrack(track, stream);
+      if (track.kind === "video") cameraSender = sender;
+    });
+    sharing?.attach(cameraSender ? value : null);
     const remote = new MediaStream(); ui.remote.srcObject = remote;
     peer.ontrack = ({track}) => {
       remote.addTrack(track);
@@ -109,7 +128,11 @@
     peer.onicecandidate = ({ candidate }) => { if (candidate && call) void api.signal(call.id, "call.ice", candidate.toJSON()).catch(() => {}); };
     peer.onconnectionstatechange = () => {
       if (!peer || !call) return;
-      if (peer.connectionState === "connected") { clearTimeout(disconnectTimer); disconnectTimer = null; recoveries = 0; setStatus("Đã kết nối"); startDuration(); if (!connectedReported) { connectedReported = true; void api.connected(call.id).catch(() => {}); } }
+      if (peer.connectionState === "connected") { clearTimeout(disconnectTimer); disconnectTimer = null; recoveries = 0; setStatus("Đã kết nối"); startDuration(); if (!connectedReported) {
+        connectedReported = true;
+        void heartbeat(value);
+        heartbeatTimer = setInterval(()=>void heartbeat(value),30000);
+      } }
       else if (peer.connectionState === "connecting") setStatus("Đang kết nối…");
       else if (["disconnected","failed"].includes(peer.connectionState)) scheduleRecovery();
     };
@@ -153,7 +176,12 @@
     pendingIce = [];
     for (const candidate of queued) if (peer && iceMatchesDescription(peer,candidate)) await addIce(candidate);
   }
-  function cleanup(){stopRinging();clearInterval(durationTimer);clearTimeout(disconnectTimer);durationTimer=null;disconnectTimer=null;recoveries=0;peer?.close();peer=null;stream?.getTracks().forEach((track)=>track.stop());stream=null;ui.local.srcObject=null;ui.remote.srcObject=null;speaker.reset();ui.panel.hidden=true;ui.incoming.hidden=true;ui.duration.textContent="00:00";pendingIce=[];connectedReported=false;call=null;}
+  function cleanup(){
+    sharing?.attach(null);
+    cameraSender = null;
+    byID("restore-call").hidden = true;
+    clearInterval(heartbeatTimer);
+    stopRinging();clearInterval(durationTimer);clearTimeout(disconnectTimer);durationTimer=null;disconnectTimer=null;recoveries=0;peer?.close();peer=null;stream?.getTracks().forEach((track)=>track.stop());stream=null;ui.local.srcObject=null;ui.remote.srcObject=null;speaker.reset();ui.panel.hidden=true;ui.incoming.hidden=true;ui.duration.textContent="00:00";pendingIce=[];connectedReported=false;call=null;}
   async function finish(reason=""){const id=call?.id;cleanup();if(id)try{await api.end(id,reason);}catch(_) {}}
   async function reconcile() {
     const observed = call;
@@ -179,8 +207,10 @@
     if (call) { setStatus("Bạn đang trong một cuộc gọi."); return; }
     starting = true;
     let outgoing;
+    const generation = session;
     try {
       const created = await api.create(thread.id, mediaType);
+      if (session !== generation || call) return;
       outgoing = call = { ...created, peerName: thread.peer?.username, isCaller: true };
       if (created.status === "ringing") void startRinging(outgoing);
       outgoing.ready = prepare(outgoing);
@@ -264,6 +294,27 @@
       local:byID("local-video"), remote:byID("remote-media"), mic:byID("mic-btn"), camera:byID("camera-btn")
     });
     speaker = api.createSpeakerControl(byID("speaker-btn"),() => [ui.remote]);
+    sharing = api.screenControl?.(byID("share-screen"), track => {
+      const owner = call, sender = cameraSender;
+      if (!owner || !sender) return;
+      const camera = stream.getVideoTracks()[0];
+      void sender.replaceTrack(track || camera).catch(() => {
+        if (call !== owner) return;
+        if (track) sharing.stop();
+        showError("Không thể chuyển nguồn hình ảnh.");
+      });
+      ui.local.srcObject = track ? new MediaStream([track]) : stream;
+      ui.camera.disabled = Boolean(track);
+      ui.panel.classList.toggle("has-local-video",Boolean(track || camera.enabled));
+    });
+    byID("minimize-call").onclick = () => {
+      ui.panel.hidden = true;
+      byID("restore-call").hidden = false;
+    };
+    byID("restore-call").onclick = () => {
+      byID("restore-call").hidden = true;
+      if (call) ui.panel.hidden = false;
+    };
     byID("accept-call-btn").onclick = () => void accept();
     byID("reject-call-btn").onclick = () => {
       const id = call?.id;
@@ -287,5 +338,5 @@
       ui.panel.classList.toggle("has-local-video",track.enabled);
     };
   });
-  window.MiniHermesCalls={start,reconcile,handleEvent:(event)=>{serial=serial.then(()=>handle(event)).catch((error)=>{console.error(error);void finish("failed")})}};
+  window.MiniHermesCalls={start,reconcile,shutdown,handleEvent:(event)=>{serial=serial.then(()=>handle(event)).catch((error)=>{console.error(error);void finish("failed")})}};
 })();

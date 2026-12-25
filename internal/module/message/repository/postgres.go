@@ -120,6 +120,7 @@ func (r *PostgresRepository) send(
 				existing.SenderExternalID, existing.Seq, existing.ThreadKind, existing.Kind,
 				existing.ContentFormat, existing.Content, existing.CreatedAt, existing.RecalledAt,
 			)
+			result.Revision = existing.Revision
 			result.ReplyTo = existing.ReplyTo.String()
 			return nil
 		}
@@ -190,6 +191,9 @@ func (r *PostgresRepository) send(
 			}
 		}
 
+		if _, err := tx.Exec(ctx, `INSERT INTO message_delivery_queue(message_id) VALUES ($1)`, message.ID); err != nil {
+			return err
+		}
 		created = true
 		result = messageFromValues(
 			message.ID, message.ExternalID, message.ThreadExternalID,
@@ -322,6 +326,7 @@ func (r *PostgresRepository) List(
 			row.ContentFormat, row.Content, row.CreatedAt, row.RecalledAt,
 		)
 		messages[i].ReplyTo = row.ReplyTo.String()
+		messages[i].Revision = row.Revision
 	}
 
 	var nextCursor *int64
@@ -425,6 +430,16 @@ func (r *PostgresRepository) Recall(ctx context.Context, actorID int64, messageE
 			return err
 		}
 		result.EventID = uuid.NewString()
+		if _, err := tx.Exec(ctx, `DELETE FROM message_reactions WHERE message_id=$1`, internalMessageID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM message_delivery_queue WHERE message_id=$1`, internalMessageID); err != nil {
+			return err
+		}
+		// A later change_seq must not become visible before an earlier one commits.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(4409,1)`); err != nil {
+			return err
+		}
 		if err := tx.QueryRow(ctx, `INSERT INTO message_change_events(id,event_type,message_id,thread_id,recalled_at) VALUES($1,'message.recalled',$2,$3,$4) RETURNING change_seq`, result.EventID, internalMessageID, internalThreadID, result.RecalledAt).Scan(&result.ChangeSeq); err != nil {
 			return err
 		}

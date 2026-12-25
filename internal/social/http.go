@@ -19,7 +19,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type Handler struct{ Pool *pgxpool.Pool }
+type Handler struct {
+	Pool           *pgxpool.Pool
+	NotifyContacts func(context.Context, string, string)
+}
 
 func WriteError(c *gin.Context, err error) bool {
 	status := 0
@@ -130,6 +133,9 @@ func (h Handler) Change(c *gin.Context) {
 	if err != nil {
 		fail(c, err)
 		return
+	}
+	if h.NotifyContacts != nil {
+		h.NotifyContacts(ctx, actor, id.String())
 	}
 	c.Status(204)
 }

@@ -182,7 +182,8 @@ SELECT
     COALESCE(m.content, '') AS content,
     m.recalled_at,
     m.created_at,
-    m.reply_to
+    m.reply_to,
+    m.revision
 FROM messages AS m
 JOIN threads AS t ON t.id = m.thread_id
 JOIN users AS sender ON sender.id = m.sender_id
@@ -204,6 +205,7 @@ type GetMessageByExternalIDRow struct {
 	RecalledAt       pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
 	ReplyTo          pgtype.UUID
+	Revision         int32
 }
 
 func (q *Queries) GetMessageByExternalID(ctx context.Context, messageExternalID pgtype.UUID) (GetMessageByExternalIDRow, error) {
@@ -224,6 +226,7 @@ func (q *Queries) GetMessageByExternalID(ctx context.Context, messageExternalID 
 		&i.RecalledAt,
 		&i.CreatedAt,
 		&i.ReplyTo,
+		&i.Revision,
 	)
 	return i, err
 }
@@ -313,7 +316,8 @@ SELECT
     COALESCE(m.content, '') AS content,
     m.recalled_at,
     m.created_at,
-    m.reply_to
+    m.reply_to,
+    m.revision
 FROM messages AS m
 JOIN threads AS t ON t.id = m.thread_id
 JOIN users AS sender ON sender.id = m.sender_id
@@ -355,6 +359,7 @@ type ListThreadMessagesPageRow struct {
 	RecalledAt       pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
 	ReplyTo          pgtype.UUID
+	Revision         int32
 }
 
 func (q *Queries) ListThreadMessagesPage(ctx context.Context, arg ListThreadMessagesPageParams) ([]ListThreadMessagesPageRow, error) {
@@ -384,6 +389,7 @@ func (q *Queries) ListThreadMessagesPage(ctx context.Context, arg ListThreadMess
 			&i.RecalledAt,
 			&i.CreatedAt,
 			&i.ReplyTo,
+			&i.Revision,
 		); err != nil {
 			return nil, err
 		}

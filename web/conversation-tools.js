@@ -19,6 +19,7 @@ function renderTypingStatus() {
   if (thread !== typingThread) {
     typingUsers.clear();
     typingThread = thread;
+    nextTypingSignal = 0;
   }
   const now = Date.now();
   for (const [id, expires] of typingUsers) {
@@ -274,6 +275,9 @@ function renderReplyDraft(cache) {
 }
 document.querySelector("#cancel-reply").addEventListener("click",()=>{
   if (!state.currentCache) return;
+  if (state.currentCache.pendingSend?.replyTo) {
+    showNotice("Tin đang chờ vẫn giữ trích dẫn ban đầu. Chọn Bỏ chờ nếu muốn soạn lại.");
+  }
   state.currentCache.replyTo = "";
   renderReplyDraft(state.currentCache);
   contentInput.focus();
@@ -299,11 +303,11 @@ function messageActions(cache,message,sent,media) {
     return button;
   };
   action("Trả lời",() => {
+    if (cache.e2eeSending || cache.pendingSend) { showNotice("Hãy xử lý tin đang gửi trước.");return; }
     cache.replyTo = message.id;
     renderReplyDraft(cache);
     contentInput.focus();
-  }).disabled = cache.e2eeSending || Boolean(cache.pendingSend) ||
-    (cache.summary.kind === "direct" ? !canSendE2EE(cache) : !canSendPlaintext(cache));
+  }).disabled = cache.summary.kind === "direct" ? !canSendE2EE(cache) : !canSendPlaintext(cache);
   if (media && media.type !== "voice") {
     for (const file of media.attachments) {
       const label = previewImageTypes.has(file.mimeType) ? "Lưu ảnh về máy" : "Lưu tệp về máy";
@@ -311,6 +315,7 @@ function messageActions(cache,message,sent,media) {
         button => saveAttachmentToDevice(file,button));
     }
   }
+  window.HermesTools?.actions(action,cache,message,sent,media);
   if (canPin(cache)) {
     const pinned = cache.pins.some(item => item.id === message.id);
     const pinButton = action(pinned ? "Bỏ ghim" : "Ghim tin nhắn",() => {
@@ -720,7 +725,7 @@ setInterval(()=>{
   if (!state.token || document.hidden) return;
   void refreshNotifications();
   if (state.currentCache?.active) void refreshPins(state.currentCache);
-},8000);
+},15000);
 
 const groupIdentityDialog = document.querySelector("#group-identity-dialog");
 const groupIdentityForm = document.querySelector("#group-identity-form");
@@ -1019,6 +1024,7 @@ function renderComposerDelivery(cache) {
   if (delivery.percent === undefined) composerProgress.removeAttribute("value");
   else composerProgress.value = delivery.percent;
   composerRetry.hidden = !delivery.retry;
+  document.querySelector("#discard-pending").hidden = !(delivery.retry && cache.pendingSend);
   composerStatus.classList.toggle("delivery-error",Boolean(delivery.retry));
 }
 
@@ -1029,7 +1035,18 @@ function setComposerDelivery(cache, delivery) {
 composerRetry.addEventListener("click",()=>{
   if (state.currentCache?.delivery?.voice) void sendVoiceDraft();
   else if (state.currentCache?.delivery?.messageID) void sendE2EEFromForm(state.currentCache.delivery.messageID);
+  else if (state.currentCache?.pendingSend) void submitComposer({preventDefault(){}},true);
   else messageForm.requestSubmit();
+});
+document.querySelector("#discard-pending").addEventListener("click",async ()=>{
+  const cache = state.currentCache, pending = cache?.pendingSend;
+  if (!pending || pending.inFlight) return;
+  if (!await confirmAction({title:"Bỏ chờ xác nhận?", detail:"Tin có thể đã được gửi. Kiểm tra lịch sử trước khi gửi lại để tránh trùng tin.",label:"Bỏ chờ"})) return;
+  if (state.currentCache !== cache || cache.pendingSend !== pending || pending.inFlight) return;
+  cache.pendingSend = cache.delivery = null;
+  showError("");
+  updateSendButton();
+  void catchUpConversation(cache);
 });
 
 function uploadComposerAttachment(snapshot, blob, fileName) {

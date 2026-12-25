@@ -61,10 +61,16 @@
           const type = this.recorder?.mimeType || this.chunks[0]?.type || "application/octet-stream";
           const blob = new Blob(this.chunks, { type });
           this.reset();
-          if (!cancelled && blob.size > 0) this.onReady({ blob, mimeType: type, durationMs });
+          if (cancelled) return;
+          // A microphone still starting up may return only the WebM header.
+          if (durationMs < 250 || !blob.size || (type.startsWith("audio/webm") && blob.size < 128)) {
+            this.onError(new Error("Chưa thu được âm thanh. Hãy kiểm tra mic và ghi lại lâu hơn."));
+            return;
+          }
+          this.onReady({ blob, mimeType: type, durationMs });
         };
         this.startedAt = performance.now();
-        this.recorder.start();
+        this.recorder.start(500);
         this.setState("recording");
         this.timer = window.setTimeout(() => this.stop(), maximumDurationMs);
       } catch (error) {
@@ -81,7 +87,7 @@
         this.durationMs = Math.min(maximumDurationMs, Math.max(0, performance.now() - this.startedAt));
         this.setState("stopping");
         this.recorder.stop();
-        this.stream?.getTracks().forEach((track) => track.stop());
+        if (this.cancelled) this.stream?.getTracks().forEach((track) => track.stop());
       }
     }
 

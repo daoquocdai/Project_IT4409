@@ -104,6 +104,7 @@ func NewWithCalls(userHandler UserHandler, threadHandler ThreadHandler, messageH
 	router.GET("/app", pageHandler("web/app.html"))
 	router.StaticFile("/social.js", "web/social.js")
 	router.StaticFile("/conversation-tools.js", "web/conversation-tools.js")
+	router.StaticFile("/message-tools.js", "web/message-tools.js")
 	router.StaticFile("/app.js", "web/app.js")
 	router.StaticFile("/auth.js", "web/auth.js")
 	router.StaticFile("/landing.js", "web/landing.js")

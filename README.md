@@ -11,7 +11,7 @@ flowchart LR
     GW["WebSocket Gateway :8081"]
     DB[("PostgreSQL 16<br/>nghiệp vụ + outbox")]
     R[("Redis 7<br/>Streams + ticket + cache")]
-    FS[("attachment_data<br/>ciphertext tệp")]
+    FS[("attachment_data<br/>tệp cá nhân và nhóm")]
     B -->|"JWT + REST"| API
     B <-->|"vé một lần + WebSocket"| GW
     API --> DB
@@ -31,7 +31,7 @@ flowchart LR
 | WebSocket Gateway | Xác thực bằng vé dùng một lần, đọc Redis Stream và định tuyến sự kiện tới các kết nối của đúng người nhận. Không xử lý media. |
 | PostgreSQL | Nguồn dữ liệu chuẩn cho tài khoản, hội thoại, tin nhắn, khóa E2EE, attachment, thu hồi và cuộc gọi. |
 | Redis | Event bus API → Gateway, cache membership và vé WebSocket ngắn hạn; không phải nơi lưu lịch sử chuẩn. |
-| Attachment volume | Lưu ciphertext của tệp; metadata và quyền truy cập nằm trong PostgreSQL. |
+| Attachment volume | Lưu tệp cá nhân đã mã hóa và tệp nhóm. PostgreSQL lưu thông tin tệp và quyền truy cập. |
 | Migration container | Chạy Goose trước API/Gateway để cập nhật schema. |
 
 ### Luồng tin nhắn và realtime
@@ -49,10 +49,11 @@ sequenceDiagram
     A->>R: message.created + recipient_ids
     R->>G: XREADGROUP
     G-->>C: WebSocket realtime
-    G->>R: XACK
+    G->>R: XACK rồi XDEL
 ```
 
-- PostgreSQL được ghi trước khi phát realtime.
+- Giao dịch gửi tin ghi cả tin và mã tin cần phát vào `message_delivery_queue`. Khi Redis xác nhận, API xóa mục chờ. Nếu lần đầu thất bại, worker lấy lại mục chờ sau 5 giây. Mỗi lượt lấy tối đa 10 mục, giữ quyền xử lý trong 30 giây. Tin thu hồi được gỡ khỏi hàng đợi.
+- Bản sửa mang `revision` tăng dần để tin gửi lại chậm không ghi đè nội dung mới. Các sự kiện `thread.interactions` và `contacts.changed` yêu cầu giao diện đồng bộ lại từ API.
 - UUID do client tạo giúp retry không sinh tin trùng; `seq` quyết định thứ tự trong từng thread.
 - Khi WebSocket gián đoạn, client lấy bù lịch sử qua REST.
 - Thu hồi giữ ID/vị trí nhưng xóa payload cũ khỏi dữ liệu phục vụ; thiết bị offline đồng bộ qua cursor thay đổi.
@@ -75,7 +76,8 @@ sequenceDiagram
 | Tài khoản | `users`, `prekeys` | Username, credential hash, KDF, public bundle, vault mã hóa và prekey. |
 | Hội thoại | `threads`, `participants` | Direct/group, role, khoảng membership, read marker và sequence. |
 | Tin nhắn | `messages`, `message_change_events` | Text/system, envelope E2EE, metadata, recall và cursor thay đổi. |
-| Tệp | `attachments` + volume `attachment_data` | Metadata/quyền trong DB; ciphertext vật lý trong volume. |
+| Tương tác và gửi lại | `message_reactions`, `messages.revision`, `participants.delivered_seq`, `message_delivery_queue` | Cảm xúc, phiên bản, mốc nhận tin cá nhân và hàng đợi phát sự kiện. |
+| Tệp | `attachments` + volume `attachment_data` | Quyền trong DB, dữ liệu tệp trong volume. |
 | E2EE | `e2ee_epochs`, `e2ee_epoch_backups` | Bootstrap và backup khóa phiên mã hóa. |
 | Gọi 1–1 | `calls`, `active_call_users`, `call_events` | Trạng thái, busy lock và outbox. |
 | Gọi nhóm | `group_calls`, `group_call_sessions`, `group_call_events` | Phòng, session thiết bị, version và outbox. |
@@ -153,6 +155,16 @@ docker compose up -d --build
 - Trong màn tìm tin nhắn, lọc theo người gửi, loại nội dung và khoảng ngày. Bộ lọc có thể dùng cùng từ khóa hoặc độc lập.
 - Khi soạn tin nhóm, gõ **@** để hiện gợi ý thành viên. Tệp chat cá nhân hiển thị tiến độ tải, còn tin gửi lỗi có nút **Thử lại** gần ô soạn.
 
+### Nhắn tin, ghi âm và gọi điện
+
+- Mở menu của tin nhắn để **Thả cảm xúc**, **Chỉnh sửa** hoặc **Chuyển tiếp**. Bạn có thể sửa tin văn bản của mình và chuyển tiếp văn bản tới cuộc trò chuyện hiện có. Khi chuyển sang nhóm, ứng dụng yêu cầu xác nhận vì nhóm không dùng mã hóa đầu cuối.
+- Trong chat cá nhân, **Đã nhận** cho biết ứng dụng phía bên kia đã nhận tin. **Đã xem** dựa vào mốc đọc. Mỗi trang lịch sử có tối đa 30 tin. Lượt tải đầu hiển thị trang mới nhất.
+- Chọn, dán hoặc kéo tệp vào vùng chat. Mỗi tệp tối đa 20 MiB. Một lần gửi tối đa 3 tệp cá nhân hoặc 5 tệp nhóm. Tên tệp, thông tin đính kèm và lời nhắn cùng tính vào giới hạn nội dung. Nhấn vào ảnh để xem và phóng to.
+- Ghi âm tối đa 5 phút và 5 MiB. Có thể nghe lại hoặc hủy trước khi gửi. Tin và ghi âm cá nhân được mã hóa đầu cuối. Máy chủ kiểm soát quyền đọc tin, tệp và ghi âm nhóm theo thành viên. Cảm xúc được lưu riêng trên máy chủ.
+- Nếu mất kết nối khi gửi, chọn **Thử lại** để giữ nguyên tin và mã gửi. **Bỏ chờ** chỉ bỏ bản chờ trên máy. Nếu máy chủ đã lưu tin, thao tác này không thu hồi tin.
+- Trong menu tài khoản, mở **Lịch sử cuộc gọi** để lọc và gọi lại, chọn giao diện sáng hoặc tối, hoặc bật thông báo trên máy. Thông báo hoạt động khi tab đang mở ở nền, trong phiên hiện tại và khi trình duyệt cấp quyền. Nội dung tin được ẩn.
+- Trong cuộc gọi video trên trình duyệt hỗ trợ, chọn **Chia sẻ màn hình**, chọn cửa sổ cần chia sẻ rồi **Dừng chia sẻ** để trở lại camera. Trình duyệt chỉ chia sẻ hình ảnh màn hình. Có thể thu nhỏ cuộc gọi để tiếp tục nhắn tin.
+
 ### Xóa đoạn chat và tắt thông báo
 
 Nút **…** cạnh mỗi cuộc trò chuyện ở danh sách bên trái mở thao tác **Xóa đoạn chat** và **Tắt thông báo**. Xóa đoạn chat ẩn lịch sử hiện tại khỏi tài khoản đã chọn. Thành viên khác vẫn đọc được bản của họ. Khi có tin mới, cuộc trò chuyện sẽ xuất hiện lại với các tin gửi sau mốc xóa. Bạn có thể tắt thông báo trong 30 phút, 1 giờ, 8 giờ hoặc đến khi bật lại. Bộ đếm tin chưa đọc vẫn được giữ.
@@ -228,7 +240,7 @@ Cả API và WebSocket gateway đọc cấu hình nền từ `config/config.yml`
 | `MINI_HERMES_REDIS_ADDRESS` | Địa chỉ Redis (`host:port`) cho API và gateway |
 | `MINI_HERMES_REDIS_PASSWORD` | Mật khẩu Redis (tùy chọn) |
 | `MINI_HERMES_JWT_SECRET` | Khóa ký HS256 dùng chung giữa API và gateway |
-| `ATTACHMENT_DIR` | Thư mục lưu ciphertext tệp đính kèm |
+| `ATTACHMENT_DIR` | Thư mục lưu dữ liệu tệp cá nhân và nhóm |
 
 Xác thực tài khoản sử dụng credential dẫn xuất 32 byte (Base64 chuẩn) kết hợp bcrypt phía server và JWT HS256 (`Authorization: Bearer <access_token>`); các trang công khai gồm `/` (landing), `/login` và `/register`.
 
@@ -270,6 +282,10 @@ Trừ health và auth, endpoint nghiệp vụ yêu cầu `Authorization: Bearer 
 | `POST` | `/threads/:id/leave` | Rời nhóm. |
 | `GET/POST` | `/threads/:id/messages` | Lịch sử/gửi tin. |
 | `PUT` | `/threads/:id/read` | Cập nhật read marker. |
+| `PUT` | `/threads/:id/messages/:message/text` | Sửa văn bản với `content` và `revision` hiện tại. Phiên bản cũ trả về 409. |
+| `PUT` | `/threads/:id/messages/:message/reaction` | Đặt `emoji` hoặc truyền chuỗi rỗng để bỏ cảm xúc. |
+| `GET` | `/threads/:id/interactions?from=1` | Bản sửa, cảm xúc từ số thứ tự yêu cầu và mốc nhận của bên kia. |
+| `PUT` | `/threads/:id/received` | Cập nhật mốc nhận `seq` của chat cá nhân. |
 | `POST` | `/messages/:id/recall` | Thu hồi tin của actor. |
 | `GET` | `/message-changes` | Đồng bộ thay đổi theo cursor. |
 | `POST` | `/threads/:id/attachments` | Upload ciphertext tối đa 20 MiB + tag. |
@@ -289,10 +305,11 @@ Trừ health và auth, endpoint nghiệp vụ yêu cầu `Authorization: Bearer 
 | Method | Endpoint | Chức năng |
 | --- | --- | --- |
 | `POST` | `/threads/:id/calls` | Tạo audio/video call. |
+| `GET` | `/calls/history` | Tối đa 100 cuộc gọi đã kết thúc còn hiển thị, gồm cả gọi nhóm. |
 | `GET` | `/calls/:id` | Trạng thái call. |
 | `POST` | `/calls/:id/accept` | Chấp nhận. |
 | `POST` | `/calls/:id/reject` | Từ chối. |
-| `POST` | `/calls/:id/connected` | Báo media đã kết nối. |
+| `POST` | `/calls/:id/connected` | Báo media đã kết nối và xác nhận lại mỗi 30 giây. |
 | `POST` | `/calls/:id/end` | Kết thúc/hủy. |
 | `GET` | `/calls/:id/ice-config` | ICE servers. |
 | `POST` | `/calls/:id/signal` | Offer/answer/ICE. |
@@ -315,6 +332,8 @@ Dùng các nút **Loa**, **Mic** và **Camera** để điều khiển cuộc g�
 Chi tiết xem [Kiến trúc gọi thoại và video](docs/calling-architecture.md).
 
 ## Kiểm tra
+
+Quy trình [test.yml](.github/workflows/test.yml) kiểm tra Go, biên dịch WASM, tạo môi trường Compose riêng và chạy kiểm thử tích hợp. Khi chạy thủ công ngoài Docker, dùng Go theo `go.mod`, Node.js 22 trở lên và bản sao `config/config.yml.example` tại `config/config.yml`. Kiểm thử tích hợp Go chỉ cho phép cơ sở dữ liệu thử tên `chat_api` trên máy cục bộ. Chạy đủ migration trước khi khởi động phiên bản mới.
 
 ```powershell
 docker compose ps
@@ -342,11 +361,14 @@ Kiểm tra thủ công:
 2. Ngắt mạng một bên rồi kết nối lại; client lấy bù mà không nhân đôi UUID.
 3. Thu hồi text/emoji/attachment; payload cũ biến mất và download mới bị chặn.
 4. Gọi 1–1 hai chiều rồi kết thúc; lịch sử có system message.
-5. Cho 2–4 tài khoản gọi nhóm; người vào muộn kết nối được với peer hiện có.
-6. Một người rời không đóng phòng; vào lại có session mới; người thứ 5 nhận `409`.
+5. Cho 2–6 tài khoản gọi nhóm; người vào muộn kết nối được với peer hiện có.
+6. Một người rời không đóng phòng; vào lại có session mới; người thứ 7 nhận `409`.
 7. Kiểm tra Wi‑Fi/4G sau khi cấu hình TURN.
 
 ```powershell
+$env:CHAT_API_INTEGRATION = '1'
+go test -count=1 ./internal/route
+Remove-Item Env:CHAT_API_INTEGRATION
 $env:CHAT_API_TEST_URL = 'http://localhost:8080'
 node --test web/e2ee-client.test.cjs
 Remove-Item Env:CHAT_API_TEST_URL

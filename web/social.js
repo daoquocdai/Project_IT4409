@@ -249,4 +249,4 @@ document.querySelector("#delete-account").addEventListener("click",async () => {
 
 setInterval(() => {
   if (state.token && !document.hidden) refreshContacts().catch(showError);
-}, 8000);
+}, 60000);

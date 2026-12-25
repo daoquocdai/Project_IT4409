@@ -3,6 +3,7 @@ package model
 import "time"
 
 type Message struct {
+	Revision         int32
 	ID               int64
 	ExternalID       string
 	ThreadExternalID string

@@ -61,7 +61,48 @@
     if (!response.ok) { const error = new Error(body.error || "Không thể thực hiện cuộc gọi."); error.status = response.status; throw error; }
     return body;
   }
+  // Only replace a negotiated video track. No display capture until the user clicks.
+  function screenControl(button, onChange) {
+    let owner = null, display = null, generation = 0;
+    function stop() {
+      generation++;
+      const old = display;
+      display = null;
+      button.disabled = false;
+      button.textContent = "Chia sẻ màn hình";
+      old?.getTracks().forEach(track => track.stop());
+      if (old && owner) onChange(null);
+    }
+    button.onclick = async () => {
+      if (display) { stop(); return; }
+      if (!owner || button.disabled) return;
+      const attempt = ++generation;
+      button.disabled = true;
+      try {
+        const media = await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});
+        if (attempt !== generation) { media.getTracks().forEach(t=>t.stop()); return; }
+        display = media;
+        const track = media.getVideoTracks()[0];
+        track.onended = () => { if (display === media) stop(); };
+        button.textContent = "Dừng chia sẻ";
+        onChange(track);
+      } catch (error) {
+        if (attempt === generation && error.name !== "NotAllowedError") showError("Không thể chia sẻ màn hình.");
+      } finally { if (attempt === generation) button.disabled = false; }
+    };
+    return {
+      attach(value) {
+        owner = null;
+        stop();
+        owner = value;
+        button.hidden = !value || !navigator.mediaDevices?.getDisplayMedia;
+      },
+      track: () => display?.getVideoTracks()[0] || null,
+      stop
+    };
+  }
   window.MiniHermesCallAPI = {
+    screenControl,
     videoConstraints,
     paintAvatar,
     createSpeakerControl,
@@ -69,7 +110,7 @@
     get: (id) => request(`/calls/${id}`),
     accept: (id) => request(`/calls/${id}/accept`, { method: "POST" }),
     reject: (id) => request(`/calls/${id}/reject`, { method: "POST" }),
-    end: (id, reason = "") => request(`/calls/${id}/end`, { method: "POST", body: JSON.stringify({ reason }) }),
+    end: (id, reason = "") => request(`/calls/${id}/end`, { method: "POST", keepalive:true, body: JSON.stringify({ reason }) }),
     connected: (id) => request(`/calls/${id}/connected`, { method: "POST" }),
     ice: (id) => request(`/calls/${id}/ice-config`),
     signal: (id, type, payload) => request(`/calls/${id}/signal`, { method: "POST", body: JSON.stringify({ type, payload }) }),

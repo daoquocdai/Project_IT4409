@@ -112,7 +112,10 @@ func (r *PostgresRepository) ChangeMember(ctx context.Context, threadExternalID 
 			_, err = tx.Exec(ctx, `WITH ended AS (UPDATE group_calls SET status='ended',ended_at=now(),version=version+1 WHERE thread_id=$1 AND status='open' RETURNING id),
  sessions AS (UPDATE group_call_sessions SET status='left',left_at=now() WHERE call_id IN (SELECT id FROM ended) AND status IN ('joining','ready')),
  released AS (DELETE FROM active_call_users WHERE group_call_id IN (SELECT id FROM ended))
- INSERT INTO group_call_events(call_id,event_type) SELECT id,'group-call.ended' FROM ended`, thread.ID)
+ INSERT INTO group_call_events(call_id,event_type,payload)
+ SELECT id,'group-call.ended',jsonb_build_object('recipients',ARRAY(
+   SELECT u.external_id FROM participants p JOIN users u ON u.id=p.user_id
+   WHERE p.thread_id=$1 AND p.left_seq IS NULL)) FROM ended`, thread.ID)
 			if err != nil {
 				return err
 			}

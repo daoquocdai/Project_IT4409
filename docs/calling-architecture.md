@@ -125,6 +125,10 @@ sequenceDiagram
 
 ICE nhận trước `remoteDescription` được giữ trong `pendingIce`; chỉ gọi `addIceCandidate()` sau khi remote description đã tồn tại.
 
+Sau khi kết nối, mỗi bên gọi lại `POST /calls/:id/connected` mỗi 30 giây. Máy chủ lưu thời điểm liên lạc riêng cho từng bên. Cuộc gọi đang kết nối quá 60 giây hoặc đã kết nối nhưng một bên mất tín hiệu quá 3 phút sẽ tự kết thúc với lý do `failed`. Khi đóng trang, trình duyệt cũng thử gửi yêu cầu kết thúc.
+
+Trong cuộc gọi video, người dùng có thể chia sẻ màn hình nếu trình duyệt hỗ trợ `getDisplayMedia`. Trình duyệt thay video đang gửi bằng hình ảnh màn hình và khôi phục camera khi dừng chia sẻ.
+
 ### 4.3 Kết thúc
 
 Transaction kết thúc sẽ:
