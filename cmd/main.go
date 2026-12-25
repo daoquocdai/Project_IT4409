@@ -130,7 +130,9 @@ func run() error {
 	)
 
 	accounts := router.Group("", authmiddleware.RequireAuthentication(jwtManager, profiles.Active))
-	chattools.Handler{Pool: pool, PublishActivity: messageService.PublishMessage}.Register(accounts)
+	chattools.Handler{
+		Pool: pool, PublishActivity: messageService.PublishMessage, TypingRedis: redisClient, TypingStream: cfg.Redis.Stream,
+	}.Register(accounts)
 	accounts.POST("/contacts/:peer/:action", profiles.Change)
 	accounts.PUT("/account/avatar", profiles.Upload)
 	accounts.DELETE("/account", profiles.Delete)

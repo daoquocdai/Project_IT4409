@@ -14,11 +14,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 )
 
 type Handler struct {
 	Pool            *pgxpool.Pool
 	PublishActivity func(context.Context, messagemodel.Message) error
+	TypingRedis     redis.Cmdable
+	TypingStream    string
 }
 
 var errPinLimit = errors.New("Mỗi cuộc trò chuyện có thể ghim tối đa 10 tin.")
@@ -52,6 +55,9 @@ func (h Handler) Register(r *gin.RouterGroup) {
 	r.PUT("/threads/:id/preferences", h.ThreadPreference)
 	r.DELETE("/threads/:id/history", h.ClearHistory)
 	r.GET("/chat/notifications", h.Notifications)
+	if h.TypingRedis != nil {
+		r.POST("/threads/:id/typing", h.Typing)
+	}
 }
 
 func threadActor(c *gin.Context) (uuid.UUID, string, bool) {

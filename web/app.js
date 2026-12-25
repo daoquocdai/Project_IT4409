@@ -527,6 +527,7 @@ function closeEmojiPicker({ restoreFocus = false } = {}) {
 function renderThreadHeading() {
   const cache = state.currentCache;
   const thread = cache?.summary;
+  renderTypingStatus();
   emptyConversation.hidden = Boolean(thread);
   activeConversation.hidden = !thread;
   if (!thread) {
@@ -1639,6 +1640,7 @@ async function syncCurrentConversation() {
 
 function stopWebSocket(resetBackoff = true) {
   updatePresence(null);
+  clearTypingStatus();
   state.socketGeneration += 1;
   state.socketTicketAbort?.abort();
   state.socketTicketAbort = null;
@@ -1751,6 +1753,10 @@ function handleSocketMessage(data) {
     updatePresence(event);
     return;
   }
+  if (event.type === "thread.typing") {
+    receiveTypingStatus(event);
+    return;
+  }
   if (event.type?.startsWith("call.")) {
     window.MiniHermesCalls?.handleEvent(event);
     if (event.type === "call.ended") {
@@ -1789,6 +1795,7 @@ function handleSocketMessage(data) {
     return;
   }
   if (seq <= cacheForThread(event.thread_id).clearedThrough) return;
+  clearTypingStatus(event);
   const { cache, changed, conflict } = acceptMessage(event);
   if (!conflict) updateThreadFromMessage(event);
   if (state.currentCache === cache) renderThreadHeading();
@@ -1874,6 +1881,7 @@ async function connectWebSocket() {
       clearSocketHealthTimer();
       state.socket = null;
       updatePresence(null);
+      clearTypingStatus();
       state.socketConnecting = false;
       state.socketSummaryStale = true;
       scheduleReconnect(generation, sessionVersion, token);
@@ -3219,7 +3227,7 @@ messageForm.addEventListener("submit", async (event) => {
 contentInput.addEventListener("blur", event => {
   if (!mentionSuggestions.contains(event.relatedTarget)) mentionSuggestions.hidden = true;
 });
-contentInput.addEventListener("input", () => {
+contentInput.addEventListener("input", (event) => {
   updateMentionSuggestions();
   if (contentInput.style) {
     contentInput.style.height = "auto";
@@ -3229,6 +3237,7 @@ contentInput.addEventListener("input", () => {
   if (!cache) return;
   cache.draftContent = contentInput.value;
   cache.draftRevision = (cache.draftRevision || 0) + 1;
+  if (event?.isTrusted) notifyTyping(cache);
   if (cache.pendingSend && contentInput.value !== cache.pendingSend.content) {
     showError(pendingSendMismatchMessage);
   } else if (errorElement.textContent === pendingSendMismatchMessage) {

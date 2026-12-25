@@ -989,3 +989,5 @@ button.conversation-tool-row:hover { background:#e6effe; }
 .presence[hidden] { display: none; }
 .conversation-presence { margin: 0; flex: 0 0 auto; }
 .contact-actions [data-action="remove-friend"] { color: #b91c1c; }
+.chat-typing { display: block; margin-top: 3px; color: var(--chat-accent, #2563eb); font-size: .72rem; font-weight: 600; }
+.chat-typing[hidden] { display: none; }
