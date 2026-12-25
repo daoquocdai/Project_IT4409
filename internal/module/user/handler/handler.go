@@ -31,7 +31,7 @@ func New(service UserService) *Handler {
 	return &Handler{service: service}
 }
 
-// Register handles POST /api/register with a bounded body size and no-store cache headers.
+// Register handles POST /auth/register with a bounded body size and no-store cache headers.
 func (h *Handler) Register(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128*1024)
@@ -50,7 +50,7 @@ func (h *Handler) Register(c *gin.Context) {
 	c.JSON(http.StatusCreated, dto.ToUserResponse(user))
 }
 
-// Login handles POST /api/login, returning a Bearer JWT token on valid credentials.
+// Login handles POST /auth/login, returning a Bearer JWT token on valid credentials.
 func (h *Handler) Login(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
@@ -73,7 +73,7 @@ func (h *Handler) Login(c *gin.Context) {
 	})
 }
 
-// AuthParams handles GET /api/auth/params?username=... so clients can fetch KDF settings.
+// AuthParams handles GET /auth/params?username=... so clients can fetch KDF settings.
 func (h *Handler) AuthParams(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	values, present := c.Request.URL.Query()["username"]
@@ -89,7 +89,7 @@ func (h *Handler) AuthParams(c *gin.Context) {
 	c.JSON(http.StatusOK, params)
 }
 
-// List handles GET /api/users and returns public user summaries for authenticated callers.
+// List handles GET /users and returns public user summaries for authenticated callers.
 func (h *Handler) List(c *gin.Context) {
 	if h.Directory != nil {
 		h.Directory(c)
