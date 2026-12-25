@@ -2,6 +2,7 @@ package model
 
 import "errors"
 
+// Sentinel domain errors returned by the user repository and service layers.
 var (
 	ErrUserNotFound          = errors.New("user not found")
 	ErrUsernameTaken         = errors.New("username already exists")

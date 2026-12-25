@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// Sentinel errors returned when constructing, creating, or verifying JWT session tokens.
 var (
 	ErrSecretRequired  = errors.New("JWT secret is required")
 	ErrInvalidLifetime = errors.New("JWT lifetime must be at least one second")
@@ -18,22 +19,26 @@ var (
 	ErrExpiredToken    = errors.New("token has expired")
 )
 
+// header represents the JOSE header of an HS256-signed JWT.
 type header struct {
 	Algorithm string `json:"alg"`
 	Type      string `json:"typ"`
 }
 
+// claims holds the registered subject and lifetime timestamps embedded in a token.
 type claims struct {
 	Subject   string `json:"sub"`
 	IssuedAt  int64  `json:"iat"`
 	ExpiresAt int64  `json:"exp"`
 }
 
+// JWT creates and verifies HMAC-SHA256 access tokens with a fixed lifetime.
 type JWT struct {
 	secret   []byte
 	lifetime time.Duration
 }
 
+// NewJWT validates the signing secret and token lifetime before constructing a JWT helper.
 func NewJWT(secret string, lifetime time.Duration) (*JWT, error) {
 	if secret == "" {
 		return nil, ErrSecretRequired
@@ -48,6 +53,7 @@ func NewJWT(secret string, lifetime time.Duration) (*JWT, error) {
 	}, nil
 }
 
+// Create issues a signed HS256 JWT whose subject claim is the authenticated user's public ID.
 func (j *JWT) Create(userID string) (string, error) {
 	if userID == "" {
 		return "", ErrUserIDRequired
@@ -75,6 +81,8 @@ func (j *JWT) Create(userID string) (string, error) {
 	return unsignedToken + "." + encodedSignature, nil
 }
 
+// Verify checks the JWT structure, HS256 header, HMAC signature, and expiration,
+// returning the authenticated user's subject ID on success.
 func (j *JWT) Verify(value string) (string, error) {
 	parts := strings.Split(value, ".")
 	if len(parts) != 3 {
@@ -117,6 +125,7 @@ func (j *JWT) Verify(value string) (string, error) {
 	return tokenClaims.Subject, nil
 }
 
+// sign computes the raw HMAC-SHA256 digest over the base64url-encoded header and claims.
 func (j *JWT) sign(value string) []byte {
 	mac := hmac.New(sha256.New, j.secret)
 	_, _ = mac.Write([]byte(value))

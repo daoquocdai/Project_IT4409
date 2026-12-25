@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// UserService defines the application service contract consumed by HTTP handlers.
 type UserService interface {
 	Register(ctx context.Context, username, authCredential string, kdf e2ee.KDFProfile, publicBundle e2ee.UploadRequest, accountVault e2ee.EncryptedRecord) (model.User, error)
 	Login(ctx context.Context, username, authCredential string) (model.LoginResult, error)
@@ -19,15 +20,18 @@ type UserService interface {
 	List(ctx context.Context) ([]model.User, error)
 }
 
+// Handler serves HTTP endpoints for user registration, login, auth params, and user listing.
 type Handler struct {
 	service   UserService
 	Directory gin.HandlerFunc
 }
 
+// New constructs a user HTTP Handler backed by the provided UserService.
 func New(service UserService) *Handler {
 	return &Handler{service: service}
 }
 
+// Register handles POST /auth/register with a bounded body size and no-store cache headers.
 func (h *Handler) Register(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128*1024)
@@ -46,6 +50,7 @@ func (h *Handler) Register(c *gin.Context) {
 	c.JSON(http.StatusCreated, dto.ToUserResponse(user))
 }
 
+// Login handles POST /auth/login, returning a Bearer JWT token on valid credentials.
 func (h *Handler) Login(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
@@ -68,6 +73,7 @@ func (h *Handler) Login(c *gin.Context) {
 	})
 }
 
+// AuthParams handles GET /auth/params?username=... so clients can fetch KDF settings.
 func (h *Handler) AuthParams(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	values, present := c.Request.URL.Query()["username"]
@@ -83,6 +89,7 @@ func (h *Handler) AuthParams(c *gin.Context) {
 	c.JSON(http.StatusOK, params)
 }
 
+// List handles GET /users and returns public user summaries for authenticated callers.
 func (h *Handler) List(c *gin.Context) {
 	if h.Directory != nil {
 		h.Directory(c)
@@ -97,6 +104,7 @@ func (h *Handler) List(c *gin.Context) {
 	c.JSON(http.StatusOK, dto.ToUserSummaryResponses(users))
 }
 
+// writeError maps domain user errors to their corresponding HTTP status codes.
 func writeError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, model.ErrInvalidUsername),

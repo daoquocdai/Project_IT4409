@@ -1,3 +1,5 @@
+// Client-side controller for /login and /register pages.
+// Derives E2EE credentials via WASM, authenticates against /auth/*, and redirects to /app.
 (() => {
   "use strict";
 
@@ -41,6 +43,7 @@
     }
     return body;
   }
+  // Persists the verified JWT and E2EE vault key in sessionStorage for /app.
   function saveSession(response, username, credential) {
     const userID = decodeSubject(response.access_token);
     if (!userID || response.user_id !== userID || !MiniHermesE2EEClient.validKey(credential.vault_key)) {
@@ -58,6 +61,7 @@
     });
     saveSession(response, username, credential);
   }
+  // Ensures the Go WASM crypto module and E2EE client helper are ready before submitting.
   async function waitForCrypto() {
     if (!globalThis.MiniHermesWASM) throw new Error("Không thể tải bộ mã hóa. Hãy tải lại trang.");
     await MiniHermesWASM.load();

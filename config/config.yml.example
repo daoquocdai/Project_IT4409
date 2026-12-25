@@ -1,15 +1,34 @@
+# Mini-Hermes example configuration.
+# Copy this file to config/config.yml and replace secret values before running locally.
+# Container deployments can override sensitive values via environment variables:
+#   MINI_HERMES_DATABASE_URL, MINI_HERMES_REDIS_ADDRESS,
+#   MINI_HERMES_REDIS_PASSWORD, MINI_HERMES_JWT_SECRET, ATTACHMENT_DIR
+
+# HTTP API server listen address
 http_address: ":8080"
+
+# WebSocket gateway settings
 ws_address: ":8081"
 ws_public_url: "ws://localhost:8081/ws"
 ws_allowed_origins: ["localhost:8080", "127.0.0.1:8080"]
 # Deploy: set MINI_HERMES_WS_PUBLIC_URL and MINI_HERMES_WS_ALLOWED_ORIGINS.
 # TURN is optional locally; set MINI_HERMES_TURN_URLS and MINI_HERMES_TURN_SECRET together.
+# Single-use WebSocket ticket lifetime (must be between 1s and 1m)
 ws_ticket_ttl: 30s
+
+# PostgreSQL connection string (override with MINI_HERMES_DATABASE_URL)
 database_url: "postgres://chat:chat@localhost:5432/chat_api?sslmode=disable"
+
+# Local directory for encrypted attachment blobs (override with ATTACHMENT_DIR)
 attachment_dir: "data/attachments"
+
+# JWT authentication settings (override secret with MINI_HERMES_JWT_SECRET; jwt_ttl >= 1s)
 auth:
   jwt_secret: "replace-with-a-long-random-secret"
   jwt_ttl: 24h
+
+# Redis connection and event stream settings
+# Override address/password with MINI_HERMES_REDIS_ADDRESS and MINI_HERMES_REDIS_PASSWORD.
 redis:
   address: "localhost:6379"
   password: ""

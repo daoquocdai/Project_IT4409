@@ -6,6 +6,7 @@ import (
 	"github.com/daoquocdai/chat-api/internal/e2ee"
 )
 
+// User represents a persisted account with both internal numeric ID and public UUID.
 type User struct {
 	ID         int64
 	ExternalID string
@@ -13,11 +14,14 @@ type User struct {
 	CreatedAt  time.Time
 }
 
+// Credentials pairs a User record with the stored password-derived auth credential hash.
 type Credentials struct {
 	User               User
 	AuthCredentialHash string
 }
 
+// AccountRegistration contains the normalized username, derived auth hash, and
+// E2EE key material required to create a new account atomically.
 type AccountRegistration struct {
 	Username           string
 	AuthCredentialHash string
@@ -26,11 +30,13 @@ type AccountRegistration struct {
 	AccountVault       e2ee.EncryptedRecord
 }
 
+// AuthParams exposes the KDF parameters needed by a client to derive login credentials.
 type AuthParams struct {
 	Username string          `json:"username"`
 	KDF      e2ee.KDFProfile `json:"kdf"`
 }
 
+// LoginResult is returned after successful authentication with a signed JWT and public user ID.
 type LoginResult struct {
 	AccessToken string
 	UserID      string
