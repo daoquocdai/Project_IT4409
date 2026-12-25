@@ -10,6 +10,6 @@
     link.className = "button button-primary";
     link.href = "/app";
     link.textContent = "Mở ứng dụng"; 
-    container.querySelector('a[href="/login"]')?.replaceWith(link);
+    container.replaceChildren(link);
   }
 })();

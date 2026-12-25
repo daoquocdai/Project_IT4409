@@ -112,7 +112,7 @@
     let tile = ui.grid.querySelector(`[data-session-id="${CSS.escape(sessionID)}"]`); if (tile) return tile;
     tile = document.createElement("article"); tile.className = "group-call-tile"; tile.dataset.sessionId = sessionID;
     const media = document.createElement("video"); media.autoplay = true; media.playsInline = true; media.muted = true;
-    const avatar = document.createElement("span"); avatar.className = "group-call-avatar"; avatar.textContent = (name || "?").trim().charAt(0).toUpperCase();
+    const avatar = document.createElement("span"); avatar.className = "group-call-avatar";
     api.paintAvatar?.(avatar,participant(sessionID)?.user_id,name);
     const label = document.createElement("strong"); label.textContent = own ? `${name || "Bạn"} (Bạn)` : name || "Thành viên";
     const status = document.createElement("small"); status.textContent = own ? "Đã kết nối" : "Đang kết nối…";

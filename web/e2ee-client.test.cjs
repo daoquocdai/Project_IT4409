@@ -1827,3 +1827,21 @@ test("outgoing call shows the peer and pagehide ends the attempt",async()=>{
   ui.windowEvents.pagehide();
   assert.equal(ui.calls.at(-1).url,"/calls/"+OFFLINE+"/end");
 });
+
+test("initials use one normalized Vietnamese character", () => {
+  const ui = frontendFixture();
+  assert.equal(ui.run('avatarInitial("  đào quốc đại")'), "Đ");
+  assert.equal(ui.run('avatarInitial("a\u0306\u0301nh")'), "Ắ");
+  ui.run('paintInitial(accountAvatar,fixtureUsers[1].username)');
+  assert.equal(ui.nodes.get("account-avatar").textContent, "B");
+});
+
+test("poll cards only accept complete single-choice group message templates", () => {
+  const ui = frontendFixture();
+  ui.context.sample = { kind: "text", content_format: "plaintext", content: "📊 Bình chọn: Đi đâu?\n👍 Huế\n❤️ Đà Lạt" };
+  assert.deepEqual(Array.from(ui.run("groupPoll(sample).options")), ["Huế", "Đà Lạt"]);
+  assert.equal(ui.run('groupPoll({...sample, content_format:"e2ee_v2"})'), null);
+  assert.equal(ui.run('groupPoll({...sample, recalled_at:"today"})'), null);
+  assert.equal(ui.run('groupPoll({...sample, content:sample.content.replace("Đà Lạt","Huế")})'), null);
+  assert.equal(ui.run('groupPoll({...sample, content:sample.content.split("❤️")[0]})'), null);
+});

@@ -105,6 +105,8 @@ const emojiOnlyPattern = /^(?:(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|
 const maximumAttachmentBytes = 20 * 1024 * 1024;
 const maximumVoiceBytes = 5 * 1024 * 1024;
 const previewImageTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+const wideChat = window.matchMedia?.("(min-width: 1160px)");
+let keepInfoOpen = true;
 const compactChat = window.matchMedia?.("(max-width: 680px)");
 let selectedAttachmentFile = null;
 const attachmentObjectURLs = new Set();
@@ -306,6 +308,7 @@ async function startE2EE() {
   await client.start();
 }
 function updateSendButton() {
+  if (!contentInput.value && contentInput.style) contentInput.style.height = "";
   const cache = state.currentCache;
   renderReplyDraft(cache);
   renderComposerDelivery(cache);
@@ -328,6 +331,9 @@ function updateSendButton() {
   voiceRecordButton.disabled = !allowed || busy || Boolean(pending);
   voiceRecordButton.title = encrypted ? "Ghi âm tin nhắn thoại" : "Ghi âm cho nhóm · không mã hóa đầu cuối";
   contentInput.disabled = !allowed || recording || hasVoice;
+  const pollButton = document.querySelector("#create-poll");
+  pollButton.hidden = cache?.summary?.kind !== "group" || hasTextOrFile || recording || hasVoice;
+  pollButton.disabled = !allowed || busy || Boolean(pending);
   emojiToggle.disabled = contentInput.disabled;
   attachmentButton.disabled = !allowed || busy || recording || hasVoice || Boolean(pending);
   removeAttachmentButton.disabled = busy || Boolean(pending?.file);
@@ -538,6 +544,7 @@ function clearSelectedAttachment() {
   attachmentSize.textContent = "";
 }
 function revokeAttachmentURLs() {
+  albumObserver?.disconnect();
   window.HermesTools?.closePreview();
   stopVoicePlayback();
   for (const url of attachmentObjectURLs) URL.revokeObjectURL(url);
@@ -560,7 +567,7 @@ function renderThreadHeading() {
   }
   peerName.textContent = thread ? threadTitle(thread) : "Chọn cuộc trò chuyện";
   renderThreadColor(cache);
-  conversationAvatar.textContent = avatarInitial(threadTitle(thread));
+  paintInitial(conversationAvatar, threadTitle(thread));
   const group = thread?.kind === "group";
   threadStatus.textContent = group
     ? !cache.active ? "Bạn không còn trong nhóm này."
@@ -666,7 +673,7 @@ function clearSession() {
   resetConversationTools();
   if (memberDialog.open) memberDialog.close();
   if (addMemberDialog.open) addMemberDialog.close();
-  clearAvatarCache();
+
   renderInvitationNotice([]);
   resetVoiceComposer();
   const previousE2EE = state.e2ee;
@@ -725,8 +732,8 @@ function showChatView() {
   chatView.hidden = false;
   logoutButton.hidden = false;
   currentUsername.textContent = state.currentUsername;
-  accountAvatar.textContent = avatarInitial(state.currentUsername);
-  displayAvatar(accountAvatar,peerByID(state.currentUserID));
+  paintInitial(accountAvatar, state.currentUsername);
+
 }
 function currentSessionMatches(sessionVersion, token) {
   return sessionVersion === state.sessionVersion && token === state.token && Boolean(token);
@@ -767,7 +774,17 @@ function membershipSnapshotMatches(snapshot) {
 function peerByID(id) { return state.users.find((user) => user.id === id); }
 function threadTitle(thread) { return thread.kind === "group" ? thread.name : peerByID(thread.peer?.id)?.username || thread.peer?.username || "Chat 1-1"; }
 function avatarInitial(value) {
-  return [...String(value || "H").trim()][0]?.toLocaleUpperCase("vi-VN") || "H";
+  const first = Array.from(String(value || "").trim().normalize("NFC"))[0];
+  return first?.toLocaleUpperCase("vi-VN") || "H";
+}
+function paintInitial(node, name) {
+  node.textContent = avatarInitial(name);
+  // A stable palette makes similar names easier to distinguish across views.
+  let tone = 0;
+  for (const ch of String(name || "").trim().normalize("NFC").toLocaleLowerCase("vi-VN")) {
+    tone = (tone * 47 + ch.codePointAt(0)) % 7;
+  }
+  node.dataset.tone = String(tone);
 }
 function threadTimestamp(thread) {
   return new Date(thread.last_message?.created_at || thread.created_at || 0).getTime();
@@ -783,6 +800,8 @@ function threadPreview(thread) {
   if (!thread.last_message) return thread.kind === "group" ? `${thread.member_count} thành viên` : "Bắt đầu trò chuyện";
   if (thread.last_message.recalled_at) return "Tin nhắn đã được thu hồi";
   if (thread.kind === "direct") return "Tin nhắn được mã hóa đầu cuối";
+  const poll = groupPoll(thread.last_message);
+  if (poll) return "Bình chọn · " + displayMentions(poll.question);
   const attachment = parseAttachmentMessage(thread.last_message.content,true);
   if (attachment?.type==="voice") return "Tin nhắn thoại · "+formatDuration(attachment.durationMs);
   if (attachment) return attachment.text ? displayMentions(attachment.text) : "Tệp · " + attachment.attachments[0].name;
@@ -798,7 +817,7 @@ function renderPeerList() {
     const peer = peerByID(cache.summary?.peer?.id);
     return cache.active && !historyWasCleared(cache) && !unavailable(peer) && peer?.inbox === "incoming";
   }).length;
-  document.querySelector("#requests-filter").textContent = requests ? `Tin nhắn từ người lạ (${requests})` : "Tin nhắn từ người lạ";
+  document.querySelector("#requests-filter").textContent = requests ? `Người lạ (${requests})` : "Người lạ";
   directThreadList.replaceChildren();
   groupThreadList.replaceChildren();
   const query = state.conversationSearch.toLocaleLowerCase("vi-VN");
@@ -824,8 +843,8 @@ function renderPeerList() {
     button.type = "button";
     const unread = cache.active ? Number(thread.unread_count || 0) : 0;
     button.className = `conversation-item${thread.id === state.threadID ? " active" : ""}${unread ? " unread" : ""}`;
-    const avatar = document.createElement("span"); avatar.className = `avatar ${thread.kind === "group" ? "avatar-group" : ""}`; avatar.textContent = avatarInitial(threadTitle(thread));
-    displayAvatar(avatar,threadAvatar(thread));
+    const avatar = document.createElement("span"); avatar.className = `avatar ${thread.kind === "group" ? "avatar-group" : ""}`; paintInitial(avatar, threadTitle(thread));
+
     const copy = document.createElement("span"); copy.className = "conversation-copy";
     const top = document.createElement("span"); top.className = "conversation-top";
     const name = document.createElement("strong"); name.textContent = threadTitle(thread);
@@ -895,8 +914,8 @@ function renderPeerList() {
     button.type = "button";
     button.className = "person-option";
     button.dataset.name = user.username.toLocaleLowerCase("vi-VN");
-    const avatar = document.createElement("span"); avatar.className = "avatar"; avatar.textContent = avatarInitial(user.username);
-    displayAvatar(avatar,user);
+    const avatar = document.createElement("span"); avatar.className = "avatar"; paintInitial(avatar, user.username);
+
     const label = document.createElement("span"); label.textContent = user.username;
     button.append(avatar, label);
     button.disabled = !state.e2ee?.canRead();
@@ -919,15 +938,17 @@ async function loadUsers() {
       if (!me) { clearSession(); throw new Error("Tài khoản không còn tồn tại."); }
       const selected = new Set([...groupUsers.querySelectorAll('input:checked')].map((input) => input.value));
       state.users = users;
-      refreshAvatarCache();
+
       state.currentUsername = me.username;
       currentUsername.textContent = me.username;
-      accountAvatar.textContent = avatarInitial(me.username);
-      displayAvatar(accountAvatar,me);
+      paintInitial(accountAvatar, me.username);
+
       renderInvitationNotice(users);
       renderNotificationBadge();
       const invites = users.filter(p => p.contact === "incoming").length;
-      document.querySelector("#contacts-open").textContent = invites ? `Danh bạ và lời mời (${invites})` : "Danh bạ và lời mời";
+      const contacts = document.querySelector("#contacts-open");
+      contacts.title = invites ? "Danh bạ và lời mời (" + invites + ")" : "Danh bạ và lời mời";
+      contacts.setAttribute("aria-label", contacts.title);
       groupUsers.replaceChildren();
       for (const user of users.filter((user) => eligibleGroupContact(user) && user.id !== state.currentUserID)) {
         const label = document.createElement("label");
@@ -1095,7 +1116,7 @@ async function loadThreads(catchUpCached = false) {
           }
         }
         renderPeerList();
-        refreshAvatarCache();
+
         renderThreadHeading();
         const cache = state.currentCache;
         if (cache?.messagesLoaded) renderMessages("preserve");
@@ -1279,7 +1300,17 @@ async function saveAttachmentToDevice(descriptor, button) {
   }
 }
 
-function attachmentCard(descriptor) {
+// Automatically preview small album images only as they enter the chat viewport.
+// Keep large files and metered connections on explicit download.
+const albumObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    albumObserver.unobserve(entry.target);
+    if (entry.target.isConnected) void entry.target.previewAlbumImage?.();
+  }
+}, {root: historyElement}) : null;
+
+function attachmentCard(descriptor, album = false) {
   const button = document.createElement("button");
   const canPreview = previewImageTypes.has(descriptor.mimeType);
   const action = canPreview ? "Xem ảnh" : "Lưu tệp về máy";
@@ -1310,8 +1341,9 @@ function attachmentCard(descriptor) {
   card.append(button,save);
   let image = null;
   button.setAttribute("aria-expanded","false");
-  button.addEventListener("click", async () => {
+  async function reveal(preload = false) {
     if (button.disabled) return;
+    if (preload && image) return;
     if (image && window.HermesTools) { window.HermesTools.preview(image.src,descriptor.name); return; }
     if (image) {
       image.hidden = !image.hidden;
@@ -1328,17 +1360,36 @@ function attachmentCard(descriptor) {
       attachmentObjectURLs.add(url);
       image = document.createElement("img");
       image.className = "attachment-image"; image.src = url; image.alt = descriptor.name; image.decoding = "async";
-      button.before(image);
-      image.addEventListener("click",()=>window.HermesTools?.preview(image.src,descriptor.name));
+      if (album) {
+        button.prepend(image);
+        button.classList.add("has-preview");
+        button.title = descriptor.name;
+        image.addEventListener("error", () => {
+          button.classList.remove("has-preview");
+          attachmentObjectURLs.delete(url);
+          URL.revokeObjectURL(url);
+          image.remove();
+          image = null;
+          size.textContent = "Không thể xem trước";
+          button.setAttribute("aria-expanded","false");
+        }, {once:true});
+      } else {
+        button.before(image);
+        image.addEventListener("click",()=>window.HermesTools?.preview(image.src,descriptor.name));
+      }
       button.setAttribute("aria-expanded","true");
       size.textContent = `${formatBytes(descriptor.sizeBytes)} · Ẩn ảnh`;
     } catch (error) {
       size.textContent = `${formatBytes(descriptor.sizeBytes)} · Thử lại`;
-      if (currentConversationMatches(snapshot)) showError(error.message || "Không mở được tệp đính kèm.");
+      if (!preload && currentConversationMatches(snapshot)) showError(error.message || "Không mở được tệp đính kèm.");
     } finally {
       button.disabled = false;
     }
-  });
+  }
+  button.addEventListener("click", () => reveal());
+  if (album && albumObserver && descriptor.sizeBytes <= 2 * 1024 * 1024 && !navigator.connection?.saveData) {
+    button.previewAlbumImage = () => reveal(true);
+  }
   return card;
 }
 
@@ -1588,6 +1639,7 @@ function renderMessages(scrollMode = "preserve") {
         item.tabIndex = -1;
       }
       item.dataset.kind = message.kind;
+      if (cache.summary?.kind === "group" && !sent && message.kind === "text") item.classList.add("from-member");
 
       const missedCallType = missedCallMedia(cache, message);
       if (missedCallType) {
@@ -1642,14 +1694,33 @@ function renderMessages(scrollMode = "preserve") {
       meta.textContent=item.timeText+receipt;
       if (cache.summary?.kind === "group" && !sent && message.kind === "text" &&
           (previousSender !== message.sender_id || previousKind !== "text")) {
-        const sender = document.createElement("strong"); sender.className = "message-sender"; sender.textContent = displayName(message.sender_id); item.append(sender);
+        const sender = document.createElement("strong");
+        sender.className = "message-sender";
+        sender.textContent = displayName(message.sender_id);
+        const badge = document.createElement("span");
+        badge.className = "avatar sender-initial";
+        badge.setAttribute("aria-hidden", "true");
+        paintInitial(badge, sender.textContent);
+        item.append(badge, sender);
       }
       if (!recalled && message.reply_to) item.append(replyQuote(cache,message.reply_to));
-      if (!attachmentMessage || renderedContent) item.append(content);
-      if (attachmentMessage) for (const attachment of attachmentMessage.attachments) {
-        item.append(attachmentMessage.type === "voice" ? voiceMessageCard(attachment, attachmentMessage.durationMs) : attachmentCard(attachment));
+      const poll = !recalled && !encrypted && !attachmentMessage && window.HermesTools?.pollCard(cache, message);
+      if (poll) item.append(poll);
+      else if (!attachmentMessage || renderedContent) item.append(content);
+      if (attachmentMessage) {
+        const files = attachmentMessage.attachments;
+        const album = files.length > 1 && files.every(file => previewImageTypes.has(file.mimeType));
+        const container = album ? document.createElement("div") : item;
+        if (album) {
+          container.className = "photo-album";
+          item.append(container);
+        }
+        for (const attachment of files) {
+          container.append(attachmentMessage.type === "voice"
+            ? voiceMessageCard(attachment, attachmentMessage.durationMs) : attachmentCard(attachment, album));
+        }
       }
-      if (!recalled) window.HermesTools?.reactions(item,cache,message);
+      if (!recalled && !poll) window.HermesTools?.reactions(item,cache,message);
       item.append(meta);
       if (message.kind === "text" && !recalled && canUseThread(cache)) {
         item.append(messageActions(cache,message,sent,attachmentMessage));
@@ -1660,6 +1731,7 @@ function renderMessages(scrollMode = "preserve") {
     }
   }
 
+  albumObserver?.disconnect();
   if (historyElement.insertBefore) {
     const keep = new Set(ordered);
     for (const el of [...historyElement.children]) {
@@ -1676,6 +1748,11 @@ function renderMessages(scrollMode = "preserve") {
       else historyElement.insertBefore(el,next);
     }
   } else historyElement.replaceChildren(...ordered);
+  if (albumObserver) {
+    for (const button of historyElement.querySelectorAll(".photo-album .attachment-card:not(.has-preview)")) {
+      if (button.previewAlbumImage) albumObserver.observe(button);
+    }
+  }
   if (scrollMode === "initial" || scrollMode === "bottom" || (scrollMode === "new" && wasAtBottom)) {
     historyElement.scrollTop = historyElement.scrollHeight;
   } else if (scrollMode === "older") {
@@ -2387,11 +2464,13 @@ async function openThread(threadID) {
   state.currentCache = cache;
   chatView.hidden = false;
   contentInput.value = cache.draftContent;
+  fitComposer();
   if (cache.pendingSend?.file && !selectedAttachmentFile) {
     selectedAttachmentFile = cache.pendingSend.file;
     renderAttachmentDraft(selectedAttachmentFile);
   }
-  membersPanel.hidden = true;
+  membersPanel.hidden = !wideChat?.matches || !keepInfoOpen;
+  memberSearch.value = "";
   if (composeDialog.open) composeDialog.close();
   renderPeerList();
   renderThreadHeading();
@@ -2615,8 +2694,8 @@ function searchResultRow(search, result, dayLabel) {
   const avatar = document.createElement("span");
   avatar.className = "avatar";
   avatar.setAttribute("aria-hidden", "true");
-  avatar.textContent = avatarInitial(sender?.username || author.textContent);
-  displayAvatar(avatar, sender);
+  paintInitial(avatar, sender?.username || author.textContent);
+
   const copy = document.createElement("span");
   copy.className = "thread-search-copy";
   copy.append(meta, snippet);
@@ -2730,8 +2809,8 @@ openThreadSearchButton.addEventListener("click", () => {
   const title = threadTitle(thread);
   document.querySelector("#thread-search-name").textContent = title;
   const avatar = document.querySelector("#thread-search-avatar");
-  avatar.textContent = avatarInitial(title);
-  displayAvatar(avatar, threadAvatar(thread));
+  paintInitial(avatar, title);
+
   threadSearchDialog.showModal();
   renderThreadSearch();
 });
@@ -2782,8 +2861,8 @@ function openMemberActions(cache, member) {
   document.querySelector("#selected-member-name").textContent = member.nickname || member.username;
   document.querySelector("#selected-member-role").textContent = memberRole(member);
   const avatar = document.querySelector("#selected-member-avatar");
-  avatar.textContent = avatarInitial(member.username);
-  displayAvatar(avatar, peerByID(member.id));
+  paintInitial(avatar, member.username);
+
   memberChoices.hidden = false;
   memberConfirm.hidden = true;
   memberConfirmation.hidden = true;
@@ -2849,8 +2928,8 @@ function renderMembers(cache) {
     row.className = "group-member-row";
     const avatar = document.createElement("span");
     avatar.className = "avatar";
-    avatar.textContent = avatarInitial(member.username);
-    displayAvatar(avatar, peerByID(member.id));
+    paintInitial(avatar, member.username);
+
     const label = document.createElement("span");
     label.className = "group-member-name";
     const name = member.nickname || member.username;
@@ -2891,9 +2970,9 @@ function renderConversationInfo(cache = state.currentCache) {
   if (!cache?.summary || membersPanel.hidden) return;
   const thread = cache.summary;
   const title = threadTitle(thread);
-  infoAvatar.textContent = avatarInitial(title);
+  paintInitial(infoAvatar, title);
   const person = peerByID(thread.peer?.id);
-  displayAvatar(infoAvatar,threadAvatar(thread));
+
   const actions = document.querySelector("#info-contact-actions");
   actions.replaceChildren();
   contactActions(actions,person,true);
@@ -3027,6 +3106,15 @@ groupTab.addEventListener("click", () => setComposeMode("group"));
 composeDialog.addEventListener("click", (event) => {
   if (event.target === composeDialog) composeDialog.close();
 });
+wideChat?.addEventListener?.("change", () => {
+  membersPanel.hidden = !wideChat.matches || !keepInfoOpen || !state.currentCache?.active;
+  renderThreadHeading();
+});
+document.querySelector("#nav-chats").addEventListener("click", () => {
+  conversationSearch.value = state.conversationSearch = "";
+  conversationFilters.querySelector('[data-filter="all"]').click();
+  conversationSearch.focus();
+});
 conversationSearch.addEventListener("input", () => {
   state.conversationSearch = conversationSearch.value.trim();
   renderPeerList();
@@ -3059,6 +3147,7 @@ groupUserSearch.addEventListener("input", () => {
 });
 groupUsers.addEventListener("change", renderSelectedMembers);
 function closeConversationInfo() {
+  if (wideChat?.matches) keepInfoOpen = false;
   membersPanel.hidden = true;
   membersButton.setAttribute("aria-expanded","false");
   membersButton.focus();
@@ -3127,6 +3216,7 @@ membersButton.addEventListener("click", () => {
   const cache = state.currentCache;
   if (!cache?.active) return;
   membersPanel.hidden = !membersPanel.hidden;
+  if (wideChat?.matches) keepInfoOpen = !membersPanel.hidden;
   membersButton.setAttribute("aria-expanded",String(!membersPanel.hidden));
   if (!membersPanel.hidden) memberSearch.value = "";
   if (!membersPanel.hidden) {
@@ -3151,8 +3241,8 @@ function renderInviteOptions(cache) {
     row.dataset.invitee = user.id;
     row.setAttribute("aria-pressed", String(user.id === inviteSelection));
     const avatar = document.createElement("span");
-    avatar.className = "avatar"; avatar.textContent = avatarInitial(user.username);
-    displayAvatar(avatar, user);
+    avatar.className = "avatar"; paintInitial(avatar, user.username);
+
     const label = document.createElement("span");
     label.className = "group-member-name"; label.textContent = user.username;
     const check = document.createElement("span");
@@ -3418,12 +3508,14 @@ async function submitComposer(event, retryOriginal = false) {
 contentInput.addEventListener("blur", event => {
   if (!mentionSuggestions.contains(event.relatedTarget)) mentionSuggestions.hidden = true;
 });
+function fitComposer() {
+  if (!contentInput.style) return;
+  contentInput.style.height = "auto";
+  if (contentInput.value) contentInput.style.height = Math.min(contentInput.scrollHeight, 144) + "px";
+}
 contentInput.addEventListener("input", (event) => {
   updateMentionSuggestions();
-  if (contentInput.style) {
-    contentInput.style.height = "auto";
-    contentInput.style.height = `${Math.min(contentInput.scrollHeight, 144)}px`;
-  }
+  fitComposer();
   const cache = state.currentCache;
   if (!cache) return;
   cache.draftContent = contentInput.value;

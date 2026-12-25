@@ -145,7 +145,7 @@ docker compose up -d --build
 
 - Trong **Danh bạ và lời mời**, tìm tài khoản để gửi hoặc chấp nhận lời mời kết bạn, chặn và bỏ chặn.
 - Tin nhắn đầu tiên từ người chưa kết bạn xuất hiện trong **Tin nhắn từ người lạ** của người nhận. Người gửi có tối đa 5 tin cho đến khi người nhận chấp nhận tin nhắn hoặc hai bên trở thành bạn bè. Chấp nhận tin nhắn chỉ mở cuộc trò chuyện. Những đoạn chat đã có lịch sử trước khi cập nhật vẫn nhắn được.
-- Trong menu tài khoản, chọn **Đổi ảnh đại diện** để tải ảnh JPEG hoặc PNG, tối đa 2 MB và 4096 × 4096 pixel.
+- Mini Hermes hiển thị chữ cái đầu tên người dùng hoặc tên nhóm trên nền màu. Ảnh trong tin nhắn vẫn được hiển thị bình thường.
 - Chọn **Xóa tài khoản** để bắt đầu thời hạn 30 ngày. Đăng nhập đúng trong thời hạn này sẽ kích hoạt lại tài khoản. Khi hết hạn, hệ thống từ chối đăng nhập và dọn thông tin xác thực, ảnh cùng khóa riêng đã sao lưu. Định danh nội bộ được giữ để hiển thị các cuộc trò chuyện cũ.
 
 ### Tổ chức đoạn chat và tìm nội dung
@@ -156,6 +156,8 @@ docker compose up -d --build
 - Khi soạn tin nhóm, gõ **@** để hiện gợi ý thành viên. Tệp chat cá nhân hiển thị tiến độ tải, còn tin gửi lỗi có nút **Thử lại** gần ô soạn.
 
 ### Nhắn tin, ghi âm và gọi điện
+
+- Trong nhóm, nhấn biểu tượng biểu đồ khi ô soạn đang trống để tạo bình chọn với 2–4 lựa chọn. Chọn phương án khác để đổi phiếu, nhấn lại để hủy. Bình chọn dùng tin nhắn nhóm và cảm xúc hiện có. Phiên bản cũ hiển thị câu hỏi và các lựa chọn dạng văn bản kèm emoji.
 
 - Mở menu của tin nhắn để **Thả cảm xúc**, **Chỉnh sửa** hoặc **Chuyển tiếp**. Bạn có thể sửa tin văn bản của mình và chuyển tiếp văn bản tới cuộc trò chuyện hiện có. Khi chuyển sang nhóm, ứng dụng yêu cầu xác nhận vì nhóm không dùng mã hóa đầu cuối.
 - Trong chat cá nhân, **Đã nhận** cho biết ứng dụng phía bên kia đã nhận tin. **Đã xem** dựa vào mốc đọc. Mỗi trang lịch sử có tối đa 30 tin. Lượt tải đầu hiển thị trang mới nhất.
@@ -177,7 +179,7 @@ Nút **…** cạnh mỗi cuộc trò chuyện ở danh sách bên trái mở th
 
 ### Quản lý nhóm
 
-Trong bảng **…**, quản trị viên có thể đổi tên và ảnh đại diện nhóm. Ảnh dùng JPEG hoặc PNG, tối đa 2 MB và chỉ thành viên hiện tại có thể tải. Mỗi thành viên có thể đặt hoặc xóa **Biệt danh của tôi** cho lần tham gia nhóm hiện tại. Quản trị viên có thể đặt biệt danh cho thành viên trong menu cạnh tên. Biệt danh chỉ thay đổi tên hiển thị trong nhóm, còn tên tài khoản vẫn dùng để đăng nhập và nhắc tên.
+Trong bảng thông tin, quản trị viên có thể đổi tên nhóm. Mỗi thành viên có thể đặt hoặc xóa **Biệt danh của tôi** cho lần tham gia nhóm hiện tại. Quản trị viên có thể đặt biệt danh cho thành viên trong menu cạnh tên. Biệt danh chỉ thay đổi tên hiển thị trong nhóm, còn tên tài khoản vẫn dùng để đăng nhập và nhắc tên.
 
 Trong **Danh bạ → Đã gửi**, chọn **Thu hồi lời mời** để hủy yêu cầu kết bạn còn chờ.
 Khi tạo nhóm hoặc thêm thành viên, danh sách tìm kiếm chỉ hiện bạn bè và những người đã chấp nhận cuộc trò chuyện riêng với người mời.

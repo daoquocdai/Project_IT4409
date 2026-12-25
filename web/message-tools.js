@@ -129,6 +129,69 @@ window.HermesTools = (() => {
     });
     if (state.threads.get(cache.threadID) === cache) refresh(cache);
   }
+  byID("create-poll").onclick = () => {
+    const snapshot = conversationSnapshot();
+    if (!canSendPlaintext(snapshot.cache)) return;
+    open("Tạo bình chọn", "poll");
+    const form = node("form", "", "poll-form");
+    const fields = ["Câu hỏi", "Lựa chọn 1", "Lựa chọn 2", "Lựa chọn 3 (tùy chọn)", "Lựa chọn 4 (tùy chọn)"]
+      .map((title, i) => {
+        const input = node("input");
+        input.setAttribute("aria-label", title);
+        input.placeholder = title;
+        input.required = i < 3;
+        input.maxLength = i ? 110 : 180;
+        return input;
+      });
+    const error = node("small");
+    error.setAttribute("role", "alert");
+    const submit = node("button", "Gửi bình chọn", "primary");
+    form.append(...fields, node("small", "Mỗi thành viên chọn một phương án. Nhấn lại để bỏ phiếu đã chọn."), error, submit);
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (!currentConversationMatches(snapshot) || !membershipSnapshotMatches(snapshot) ||
+          !canSendPlaintext(snapshot.cache) || byID("create-poll").disabled || byID("create-poll").hidden) {
+        error.textContent = "Cuộc trò chuyện đã thay đổi. Vui lòng mở lại.";
+        return;
+      }
+      const [question, ...answers] = fields.map(input => input.value.trim());
+      const options = answers.filter(Boolean);
+      if (!question || !answers[0] || !answers[1] || new Set(options).size !== options.length) {
+        error.textContent = "Nhập câu hỏi và ít nhất hai lựa chọn khác nhau.";
+        return;
+      }
+      const lines = options.map((label, i) => pollMarks[i] + " " + label);
+      contentInput.value = ["📊 Bình chọn: " + question, ...lines].join("\n");
+      contentInput.dispatchEvent(new Event("input", { bubbles: true }));
+      dialog.close();
+      messageForm.requestSubmit(sendButton);
+    };
+    body.append(form);
+    fields[0].focus();
+  };
+
+  function pollCard(cache, msg) {
+    if (cache.summary.kind !== "group") return null;
+    const poll = groupPoll(msg);
+    if (!poll) return null;
+    const votes = cache.reactions?.get(msg.id) || [];
+    const total = votes.filter(v => pollMarks.slice(0, poll.options.length).includes(v.emoji)).length;
+    const card = node("div", "", "poll-card");
+    card.append(node("b", "Bình chọn"), node("strong", displayMentions(poll.question)));
+    poll.options.forEach((option, index) => {
+      const emoji = pollMarks[index];
+      const rows = votes.filter(v => v.emoji === emoji);
+      const choice = button("", () => react(cache, msg, emoji), "poll-choice");
+      choice.disabled = !canUseThread(cache);
+      choice.setAttribute("aria-pressed", String(rows.some(v => v.mine)));
+      choice.style.setProperty("--fill", (100 * rows.length / (total || 1)) + "%");
+      choice.append(node("span", displayMentions(option)), node("b", String(rows.length)));
+      card.append(choice);
+    });
+    card.append(node("small", total + " người đã bình chọn"));
+    return card;
+  }
+
   function reactions(item, cache, msg) {
     const rows = cache.reactions?.get(msg.id);
     if (!rows?.length) return;
@@ -145,6 +208,7 @@ window.HermesTools = (() => {
   function actions(action, cache, msg, sent, media) {
     const direct = cache.summary.kind === "direct";
     if (direct && !canSendE2EE(cache)) return;
+    if (!direct && groupPoll(msg)) return;
     action("Thả cảm xúc", () => {
       const version = open("Thả cảm xúc", "react");
       const row = node("div", "", "emoji-row");
@@ -325,6 +389,17 @@ window.HermesTools = (() => {
       localStorage.setItem("hermes.theme", document.documentElement.dataset.theme);
     } catch {}
   };
+  byID("rail-theme").onclick = () => theme.click();
+  const account = document.querySelector(".account-menu");
+  document.addEventListener("click", (event) => {
+    if (!account.contains(event.target) || event.target.closest("button,a")) account.open = false;
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && account.open) {
+      account.open = false;
+      account.querySelector("summary").focus();
+    }
+  });
   let enabled = false;
   alerts.hidden = !("Notification" in window);
   alerts.onclick = async () => {
@@ -361,5 +436,5 @@ window.HermesTools = (() => {
     enabled = false;
     alerts.textContent = "Bật thông báo trên máy";
   }
-  return { actions, reactions, refresh, received, notify, preview, closePreview, reset };
+  return { actions, pollCard, reactions, refresh, received, notify, preview, closePreview, reset };
 })();

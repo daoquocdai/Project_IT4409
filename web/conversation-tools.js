@@ -162,6 +162,24 @@ function scheduleMuteExpiry() {
   }, next-now+50);
 }
 
+// Keep the text legible in older clients. One reaction per member = one vote.
+const pollMarks = ["👍", "❤️", "😮", "🔥"];
+function groupPoll(message) {
+  if (message?.kind !== "text" || message.content_format !== "plaintext" || message.recalled_at ||
+      !message.content?.startsWith("📊 Bình chọn: ")) return null;
+  const [title, ...rows] = message.content.split("\n");
+  const question = title.slice("📊 Bình chọn: ".length).trim();
+  if (!question || rows.length < 2 || rows.length > pollMarks.length) return null;
+  const options = [];
+  for (const [i, row] of rows.entries()) {
+    const prefix = pollMarks[i] + " ";
+    const label = row.slice(prefix.length).trim();
+    if (!row.startsWith(prefix) || !label || options.includes(label)) return null;
+    options.push(label);
+  }
+  return {question, options};
+}
+
 function displayMentions(text) {
   return text.replace(/@\{([^{}\n]+)\}/g, "@$1");
 }
@@ -462,7 +480,7 @@ function openThreadColors(cache) {
   if (!cache?.active) return;
   openTools("colors","Màu đoạn chat",cache);
   const selected = threadPreference(cache.threadID)?.color || "blue";
-  const colors = {blue:"Xanh dương", violet:"Tím", teal:"Xanh ngọc", rose:"Hồng", slate:"Xám xanh"};
+  const colors = {blue:"Tím Hermes", violet:"Tím", teal:"Xanh ngọc", rose:"Hồng", slate:"Xám xanh"};
   for (const [color, label] of Object.entries(colors)) {
     const row = toolRow(label,color === selected ? "Đang dùng" : "",() => void saveThreadPreference(cache,"color",color));
     row.dataset.chatColor = color;
@@ -730,31 +748,14 @@ setInterval(()=>{
 const groupIdentityDialog = document.querySelector("#group-identity-dialog");
 const groupIdentityForm = document.querySelector("#group-identity-form");
 const groupIdentityLabel = document.querySelector("#group-identity-label");
-const groupIdentityFile = document.querySelector("#group-identity-file");
-const groupIdentityPreview = document.querySelector("#group-identity-preview");
 const groupIdentityError = document.querySelector("#group-identity-error");
 const groupIdentitySave = document.querySelector("#save-group-identity");
-const groupIdentityRemovePhoto = document.querySelector("#remove-group-avatar");
 let groupIdentityEdit = null;
-let groupIdentityPreviewURL = "";
-
-function threadAvatar(thread) {
-  return thread?.kind === "group" ? {avatar:thread.avatar, groupAvatar:true} : peerByID(thread?.peer?.id);
-}
-
-function refreshAvatarCache() {
-  const visible = new Set(state.users.map(person => person.avatar).filter(Boolean));
-  for (const cache of state.threads.values()) {
-    if (cache.active && cache.summary?.avatar) visible.add(cache.summary.avatar);
-  }
-  clearAvatarCache(visible);
-}
 
 function renderGroupIdentityControls(cache) {
   const group = canUseThread(cache) && cache.summary.kind === "group";
   const admin = group && cache.summary.role === "admin";
   document.querySelector("#edit-group-name").hidden = !admin;
-  document.querySelector("#edit-group-avatar").hidden = !admin;
   document.querySelector("#edit-own-nickname").hidden = !group;
 }
 
@@ -763,70 +764,37 @@ function showIdentityError(message) {
   groupIdentityError.hidden = !message;
 }
 
-function releaseIdentityPreview() {
-  if (groupIdentityPreviewURL) URL.revokeObjectURL(groupIdentityPreviewURL);
-  groupIdentityPreviewURL = "";
-  groupIdentityPreview.removeAttribute("src");
-  groupIdentityPreview.hidden = true;
-  document.querySelector("#group-identity-current-avatar").hidden = false;
-}
-
 function openGroupIdentity(cache, kind, member = null) {
   if (!canUseThread(cache) || cache.summary.kind !== "group") return;
   const ownNickname = kind === "nickname" && member?.id === state.currentUserID;
   if (!ownNickname && cache.summary.role !== "admin") return;
   groupIdentityEdit = { cache, kind, member, busy:false };
-  const photo = kind === "avatar";
-  groupIdentityFile.value = "";
-  releaseIdentityPreview();
   showIdentityError("");
   document.querySelector("#group-identity-title").textContent =
-    photo ? "Ảnh đại diện nhóm" : kind === "name" ? "Đổi tên nhóm" : ownNickname ? "Biệt danh của tôi" : "Biệt danh của " + member.username;
-  document.querySelector("#group-identity-label-field").hidden = photo;
-  document.querySelector("#group-identity-photo-field").hidden = !photo;
+    kind === "name" ? "Đổi tên nhóm" : ownNickname ? "Biệt danh của tôi" : "Biệt danh của " + member.username;
   document.querySelector("#group-identity-label-title").textContent = kind === "name" ? "Tên nhóm" : "Biệt danh";
   document.querySelector("#group-identity-hint").textContent = kind === "nickname"
     ? "Biệt danh chỉ hiển thị trong nhóm này. Để trống để xóa biệt danh." : "";
-  groupIdentityLabel.value = photo ? "" : kind === "name" ? cache.summary.name : member.nickname || "";
+  groupIdentityLabel.value = kind === "name" ? cache.summary.name : member.nickname || "";
   groupIdentityLabel.required = kind === "name";
   groupIdentityLabel.maxLength = kind === "name" ? 100 : 50;
-  groupIdentitySave.disabled = photo;
-  groupIdentitySave.textContent = photo ? "Lưu ảnh" : "Lưu thay đổi";
-  groupIdentityRemovePhoto.hidden = !photo || !cache.summary.avatar;
-  groupIdentityRemovePhoto.disabled = false;
-  if (photo) {
-    const avatar = document.querySelector("#group-identity-current-avatar");
-    avatar.textContent = avatarInitial(cache.summary.name);
-    displayAvatar(avatar,threadAvatar(cache.summary));
-  }
+  groupIdentitySave.disabled = false;
   groupIdentityDialog.showModal();
-  (photo ? groupIdentityFile : groupIdentityLabel).focus();
+  groupIdentityLabel.focus();
 }
 
-async function saveGroupIdentity(removePhoto = false) {
+async function saveGroupIdentity() {
   const edit = groupIdentityEdit;
   if (!edit || edit.busy || state.currentCache !== edit.cache || !canUseThread(edit.cache)) return;
   const {cache,kind,member} = edit;
   const snapshot = conversationSnapshot();
   const base = `/threads/${cache.threadID}`;
-  let path, options;
-  if (kind === "avatar") {
-    const photo = groupIdentityFile.files[0];
-    if (!removePhoto && (!photo || photo.size > 2*1024*1024)) {
-      showIdentityError("Chọn ảnh JPEG hoặc PNG tối đa 2 MB.");
-      return;
-    }
-    path = base + "/group/avatar";
-    options = removePhoto ? {method:"DELETE"} : {method:"PUT",body:photo};
-  } else {
-    const field = kind === "name" ? "name" : "nickname";
-    path = kind === "name" ? base + "/group/name" : base + "/members/" + member.id + "/nickname";
-    options = {method:"PUT",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({[field]:groupIdentityLabel.value.trim()})};
-  }
+  const field = kind === "name" ? "name" : "nickname";
+  const path = kind === "name" ? base + "/group/name" : base + "/members/" + member.id + "/nickname";
+  const options = {method:"PUT",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({[field]:groupIdentityLabel.value.trim()})};
   edit.busy = true;
   groupIdentitySave.disabled = true;
-  groupIdentityRemovePhoto.disabled = true;
   showIdentityError("");
   try {
     await apiRequest(path,options);
@@ -835,10 +803,7 @@ async function saveGroupIdentity(removePhoto = false) {
     return;
   } finally {
     edit.busy = false;
-    if (groupIdentityEdit === edit) {
-      groupIdentitySave.disabled = kind === "avatar" && !groupIdentityFile.files[0];
-      groupIdentityRemovePhoto.disabled = false;
-    }
+    if (groupIdentityEdit === edit) groupIdentitySave.disabled = false;
   }
   if (groupIdentityEdit === edit) groupIdentityDialog.close();
   if (!currentSessionMatches(snapshot.sessionVersion,snapshot.token)) return;
@@ -853,7 +818,6 @@ async function saveGroupIdentity(removePhoto = false) {
 }
 
 document.querySelector("#edit-group-name").addEventListener("click",()=>openGroupIdentity(state.currentCache,"name"));
-document.querySelector("#edit-group-avatar").addEventListener("click",()=>openGroupIdentity(state.currentCache,"avatar"));
 document.querySelector("#edit-own-nickname").addEventListener("click",async ()=>{
   const cache = state.currentCache;
   if (!canUseThread(cache)) return;
@@ -873,26 +837,8 @@ document.querySelector("#member-nickname").addEventListener("click",()=>{
 });
 document.querySelector("#close-group-identity").addEventListener("click",()=>groupIdentityDialog.close());
 groupIdentityDialog.addEventListener("close",()=>{
-  if (!groupIdentityDialog.open) {
-    groupIdentityEdit = null;
-    groupIdentityFile.value = "";
-    releaseIdentityPreview();
-  }
+  if (!groupIdentityDialog.open) groupIdentityEdit = null;
 });
-groupIdentityFile.addEventListener("change",()=>{
-  const photo = groupIdentityFile.files[0];
-  releaseIdentityPreview();
-  const valid = photo && photo.size <= 2*1024*1024 && (!photo.type || ["image/jpeg","image/png"].includes(photo.type));
-  groupIdentitySave.disabled = !valid;
-  showIdentityError(photo && !valid ? "Chọn ảnh JPEG hoặc PNG tối đa 2 MB." : "");
-  if (valid) {
-    groupIdentityPreviewURL = URL.createObjectURL(photo);
-    groupIdentityPreview.src = groupIdentityPreviewURL;
-    groupIdentityPreview.hidden = false;
-    document.querySelector("#group-identity-current-avatar").hidden = true;
-  }
-});
-groupIdentityRemovePhoto.addEventListener("click",()=>void saveGroupIdentity(true));
 groupIdentityForm.addEventListener("submit",event=>{
   event.preventDefault();
   void saveGroupIdentity();

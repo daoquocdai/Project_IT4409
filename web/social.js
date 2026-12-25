@@ -56,36 +56,6 @@ function socialCanSend(thread) {
   return Boolean(p && !unavailable(p) && p.inbox !== "incoming" && !(p.inbox === "outgoing" && p.sent >= 5));
 }
 
-const avatarImages = new Map();
-
-function clearAvatarCache(visible = new Set()) {
-  for (const [version, promise] of avatarImages) {
-    if (visible.has(version)) continue;
-    avatarImages.delete(version);
-    promise.then(url => { if (url) URL.revokeObjectURL(url); });
-  }
-}
-
-function displayAvatar(node, person) {
-  const version = person?.avatar;
-  node.dataset.avatarVersion = version || "";
-  node.classList.toggle("has-photo", Boolean(version));
-  if (!version) { node.style.backgroundImage = ""; return; }
-  if (!avatarImages.has(version)) {
-    const url = (person.groupAvatar ? "/group-avatars/" : "/avatars/") + encodeURIComponent(version);
-    const request = fetch(url, {
-      headers:{Authorization:"Bearer "+state.token}, signal:state.sessionAbort.signal
-    }).then(async response => response.ok ? URL.createObjectURL(await response.blob()) : null)
-      .catch(() => null);
-    avatarImages.set(version,request);
-  }
-  avatarImages.get(version).then(url => {
-    if (node.dataset.avatarVersion !== version) return;
-    node.style.backgroundImage = url ? `url("${url}")` : "";
-    if (url) node.textContent = "";
-  });
-}
-
 async function refreshContacts(afterMutation = false) {
   if (afterMutation && state.usersRequest) await state.usersRequest.promise;
   await loadUsers();
@@ -172,8 +142,7 @@ function renderContacts() {
     row.className = "contact-row";
     const avatar = document.createElement("span");
     avatar.className = "avatar";
-    avatar.textContent = avatarInitial(p.username);
-    displayAvatar(avatar,p);
+    paintInitial(avatar, p.username);
     const label = document.createElement("span");
     label.className = "contact-name";
     label.textContent = p.username;
@@ -210,7 +179,6 @@ function renderSocialHeader(thread) {
     panel.append(document.createTextNode(notice));
     if (p.contact === "blocked" || (p.inbox === "incoming" && !unavailable(p))) contactActions(panel,p,false);
   }
-  displayAvatar(conversationAvatar,threadAvatar(thread));
   for (const id of ["call-button","video-call-button"]) document.getElementById(id).disabled = unavailable(p);
 }
 
@@ -220,18 +188,6 @@ document.querySelector("#contacts-open").addEventListener("click", () => {
 document.querySelector("#contacts-close").addEventListener("click", () => contactsDialog.close());
 contactSearch.addEventListener("input",renderContacts);
 
-const photoInput = document.querySelector("#profile-photo");
-document.querySelector("#choose-photo").addEventListener("click",() => photoInput.click());
-photoInput.addEventListener("change",async () => {
-  const photo = photoInput.files[0];
-  if (!photo) return;
-  try {
-    if (photo.size > 2 * 1024 * 1024) throw new Error("Chọn ảnh JPEG hoặc PNG tối đa 2 MB.");
-    await apiRequest("/account/avatar",{method:"PUT",body:photo});
-    await refreshContacts(true);
-  } catch(error) { showError(error.message); }
-  finally { photoInput.value = ""; }
-});
 document.querySelector("#delete-account").addEventListener("click",async () => {
   const { sessionVersion, token } = state;
   const confirmed = await confirmAction({

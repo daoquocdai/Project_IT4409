@@ -12,9 +12,7 @@
   }
   function paintAvatar(node,userID,name) {
     if (!node) return;
-    node.textContent = avatarInitial(name || "Mini Hermes");
-    node.style.backgroundImage = "";
-    displayAvatar(node,peerByID(userID));
+    paintInitial(node, name || peerByID(userID)?.username || "Mini Hermes");
   }
   function createSpeakerControl(button, getMedia) {
     let muted = false, playbackBlocked = false, revision = 0;

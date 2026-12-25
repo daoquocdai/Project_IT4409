@@ -9,12 +9,18 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/site.css?v=20261019">
+  <link rel="icon" href="/hermes-mark.svg">
+  <link rel="stylesheet" href="/social-chat.css?v=1">
 </head>
 <body class="auth-page" data-auth-page="login">
   <main class="auth-shell"> 
-    <a class="brand auth-brand" href="/" aria-label="Mini Hermes — về trang chủ"><span class="brand-mark" aria-hidden="true">H</span><span>Mini Hermes</span></a>
+    <a class="brand auth-brand" href="/" aria-label="Mini Hermes — về trang chủ"><img class="hermes-mark" src="/hermes-mark.svg" width="42" height="42" alt=""><span>Mini Hermes</span></a>
+    <div class="hermes-poster" aria-hidden="true">
+          <div><span>H</span>Đà Lạt cuối tuần này nha! 🌲</div>
+          <div>Chốt kèo luôn! 🛵<span>M</span></div>
+        </div>
     <section class="auth-card" aria-labelledby="auth-title">
-      <div class="auth-heading"><p class="kicker">Chào mừng trở lại</p><h1 id="auth-title">Đăng nhập</h1><p>Tiếp tục những cuộc trò chuyện của bạn.</p></div>
+      <div class="auth-heading"><p class="kicker">Đăng nhập</p><h1 id="auth-title">Chào bạn trở lại!</h1><p>Hội bạn đang chờ bạn đấy.</p></div>
       <p id="notice" class="form-message success" role="status" hidden></p>
       <p id="error" class="form-message error" role="alert" hidden></p>
       <form id="login-form">
