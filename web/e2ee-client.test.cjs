@@ -18,7 +18,7 @@ globalThis.fetch = async (url) => {
   const bytes = fs.readFileSync(path.join(__dirname, "e2ee.wasm"));
   return { ok: true, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
 };
-require("./wasm_exec.js");
+
 require("./e2ee-wasm.js");
 require("./e2ee-state.js");
 require("./e2ee.js");
@@ -214,6 +214,7 @@ function server(accounts) {
 }
 
 test("fixed multi-device sessions, concurrent initialization, password recovery and exact retries", { timeout: 300000 }, async () => {
+  require("./wasm_exec.js");
   const alice = await MiniHermesE2EEClient.createAccount("alice", "Alice portable password!");
   const bob = await MiniHermesE2EEClient.createAccount("bob", "Bob portable password!");
   const api = server(new Map([[A, alice], [B, bob]]));
@@ -283,6 +284,8 @@ test("fixed multi-device sessions, concurrent initialization, password recovery 
   await assert.rejects(() => a2.send(toB(), "retry unchanged"), /response lost/);
   const pending = a2.snapshot().pending[0];
   const original = api.log.filter((item) => item.body?.message_id === pending.message_id).at(-1).raw;
+  const separate = await a2.send(toB(), "retry unchanged");
+  assert.notEqual(separate.id, pending.message_id, "a new send must not reuse the earlier pending message");
   const retried = await a2.retry(pending.message_id);
   assert.equal(retried.id, pending.message_id);
   assert.equal(api.log.filter((item) => item.body?.message_id === pending.message_id).at(-1).raw, original);
@@ -297,6 +300,7 @@ test("fixed multi-device sessions, concurrent initialization, password recovery 
 });
 
 test("UI registration/login never send password, reload recovers the vault, groups remain plaintext", { timeout: 300000 }, async () => {
+  require("./wasm_exec.js");
   const password = "One password for ui account!";
   const userID = crypto.randomUUID();
   const groupID = crypto.randomUUID();
@@ -383,6 +387,109 @@ test("UI registration/login never send password, reload recovers the vault, grou
   for (const instance of [first, reload, fresh]) instance.nodes.get("logout-button").events.click();
 });
 
+test("composer only submits once with Enter and leaves Shift+Enter and IME input alone", async () => {
+  const request = deferred();
+  const ui = frontendFixture(() => request.promise);
+  const input = ui.nodes.get("content"), send = ui.nodes.get("send-button");
+  let sending;
+  ui.nodes.get("message-form").requestSubmit = (button) => {
+    assert.equal(button, send);
+    sending = ui.submit();
+  };
+  const enter = (options = {}) => {
+    let prevented = false;
+    input.events.keydown({ key: "Enter", ...options, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  input.value = "  \n ";
+  input.events.input();
+  assert.equal(send.disabled, true);
+  enter();
+  input.value = "Chào bạn\n🙂";
+  input.events.input();
+  assert.equal(send.disabled, false);
+  assert.equal(enter({ shiftKey: true }), false);
+  assert.equal(enter({ isComposing: true }), false);
+  assert.equal(enter({ keyCode: 229 }), false);
+  enter({ repeat: true });
+  assert.equal(ui.calls.length, 0);
+  assert.equal(enter(), true);
+  assert.equal(send.disabled, true);
+  enter();
+  assert.equal(ui.calls.length, 1);
+  request.resolve(apiResponse(sentMessage(ui.calls[0])));
+  await sending;
+  assert.equal(input.value, "");
+  assert.equal(send.disabled, true);
+  assert.equal(ui.nodes.get("send-label").textContent, "Gửi");
+});
+
+function voiceFixture(handler = () => apiResponse([])) {
+  const ui = frontendFixture(handler);
+  const track = { stopped: false, stop() { this.stopped = true; } };
+  class Recorder {
+    static isTypeSupported() { return true; }
+    start() { this.state = "recording"; }
+    stop() {
+      this.state = "inactive";
+      queueMicrotask(() => {
+        this.ondataavailable({ data: new Blob(["sample"], { type: "audio/webm" }) });
+        this.onstop();
+      });
+    }
+  }
+  Object.assign(ui.context, { Blob, File, MediaRecorder: Recorder, performance: { now: () => ui.time },
+    navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track] }) } },
+    direct: toB(), otherID: OFFLINE });
+  ui.time = 0;
+  ui.run(fs.readFileSync(path.join(__dirname, "voice-recorder.js"), "utf8"));
+  ui.run(`Object.assign(window, { setTimeout, clearTimeout, setInterval, clearInterval() {} });
+    voiceRecordingDuration.before = voicePreviewPlayer.after = () => {};
+    state.currentCache.summary = direct;
+    reconcileThreadSummary({ ...fixtureThread, id: otherID }).messagesLoaded = true;`);
+  ui.nodes.get("voice-record-button").events.click();
+  return { ui, track };
+}
+
+test("a late voice timeout preserves a valid preview only in the original chat", async () => {
+  const { ui, track } = voiceFixture();
+  await new Promise(setImmediate);
+  ui.time = 300005;
+  await ui.advance(300000);
+  assert.equal(track.stopped, true);
+  assert.equal(ui.run("voiceDraft.durationMs"), 300000);
+  await ui.run("openThread(direct.id)");
+  assert.equal(ui.run("voiceDraft.origin.cache === state.currentCache"), true);
+  await ui.run("openThread(otherID)");
+  assert.equal(ui.run("voiceDraft"), null);
+  assert.equal(ui.run("voicePreviewURL"), null);
+});
+
+test("switching chats stops the microphone and ignores delayed recorder callbacks", async () => {
+  const { ui, track } = voiceFixture();
+  await new Promise(setImmediate);
+  assert.equal(ui.run("voiceState"), "recording");
+  ui.run("globalThis.oldRecorder = voiceRecorder");
+  await ui.run("openThread(otherID)");
+  assert.equal(track.stopped, true);
+  ui.run("oldRecorder.onState('recording'); oldRecorder.onReady({ blob: new Blob(['late']), mimeType: 'audio/webm', durationMs: 500 })");
+  assert.equal(ui.run("voiceState"), "idle");
+  assert.equal(ui.run("voiceDraft"), null);
+});
+
+test("opening an uncached direct chat cancels pending microphone access before the API responds", async () => {
+  const reply = deferred();
+  const { ui, track } = voiceFixture(() => reply.promise);
+  assert.equal(ui.run("voiceState"), "requesting");
+  const opening = ui.run("openDirect(otherID)");
+  await new Promise(setImmediate);
+  assert.equal(track.stopped, true);
+  assert.equal(ui.run("voiceState"), "idle");
+  reply.resolve(apiResponse({ error: "unavailable" }, 503));
+  await opening;
+  assert.equal(ui.run("voiceDraft"), null);
+});
+
 test("group validation precedes UUID/pending and uses Go whitespace and Unicode code points", async () => {
   const ui = frontendFixture((call) => apiResponse(sentMessage(call)));
   let generated = 0;
@@ -394,7 +501,7 @@ test("group validation precedes UUID/pending and uses Go whitespace and Unicode 
     assert.equal(ui.calls.length, 0);
     assert.equal(generated, 0, "invalid content must not allocate a request UUID");
     assert.equal(ui.nodes.get("content").value, content);
-    assert.equal(ui.nodes.get("send-button").textContent, "Gửi");
+    assert.equal(ui.nodes.get("send-label").textContent, "Gửi");
     assert.doesNotMatch(ui.nodes.get("error").textContent, /Gửi lại/);
   }
   const content = "\u0085 " + "🙂".repeat(1000) + " \u3000";
@@ -422,7 +529,7 @@ test("definite 400/413 rejection releases pending, preserves edited draft, and p
     assert.equal(ui.run("state.currentCache.pendingSend"), null);
     assert.equal(ui.nodes.get("content").value, "edited while waiting");
     assert.equal(ui.run("state.currentCache.draftContent"), "edited while waiting");
-    assert.equal(ui.nodes.get("send-button").textContent, "Gửi");
+    assert.equal(ui.nodes.get("send-label").textContent, "Gửi");
     assert.equal(ui.nodes.get("send-button").disabled, false);
     assert.doesNotMatch(ui.nodes.get("error").textContent, /Gửi lại|nội dung cũ|chưa được xác nhận/);
     await ui.submit();
@@ -451,7 +558,7 @@ test("network errors, timeouts and 503 retain the exact group UUID and body on e
     assert.equal(pending.content, original);
     assert.equal(ui.calls.length, 2);
     assert.equal(ui.calls[0].raw, ui.calls[1].raw);
-    assert.equal(ui.nodes.get("send-button").textContent, "Gửi lại");
+    assert.equal(ui.nodes.get("send-label").textContent, "Gửi lại");
     ui.nodes.get("content").value = "different draft";
     ui.nodes.get("content").events.input();
     await ui.submit();
@@ -477,7 +584,7 @@ test("a definite rejection clears only the pending belonging to that request", a
   await sending;
   assert.equal(ui.run("state.currentCache.pendingSend"), replacement);
   assert.equal(ui.nodes.get("content").value, "new pending");
-  assert.equal(ui.nodes.get("send-button").textContent, "Gửi lại");
+  assert.equal(ui.nodes.get("send-label").textContent, "Gửi lại");
 });
 
 test("old send responses preserve another conversation and a replacement account session", async () => {
@@ -530,7 +637,7 @@ test("403 refreshes permissions and 409 preserves the existing uncertain pending
     ui.nodes.get("content").value = "keep request";
     await ui.submit();
     assert.ok(ui.run("state.currentCache.pendingSend"));
-    assert.equal(ui.nodes.get("send-button").textContent, "Gửi lại");
+    assert.equal(ui.nodes.get("send-label").textContent, "Gửi lại");
     assert.equal(ui.calls.filter((call) => call.method === "POST").length, 1);
     assert.equal(ui.calls.filter((call) => call.url === "/threads").length, status === 403 ? 1 : 0);
   }
@@ -914,6 +1021,7 @@ test("stranger inbox, disabled composer and blocked identities follow the curren
 test("real HTTP/Redis/WebSocket round trip and password-only history recovery", {
   skip: !process.env.CHAT_API_TEST_URL, timeout: 300000,
 }, async () => {
+  require("./wasm_exec.js");
   const base = process.env.CHAT_API_TEST_URL.replace(/\/$/, "");
   const suffix = Date.now().toString(36);
   const password = "fetest account password 2026!";
@@ -1121,6 +1229,9 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     const organization = (await a2.request("/chat/notifications")).preferences.find(item=>item.thread_id===group.id);
     assert.equal(organization.pinned_at,pinPreference.pinned_at);
     assert.equal(organization.archived,true);
+    await a1.request(groupPath+"/preferences",{method:"PUT",body:JSON.stringify({color:"teal"})});
+    assert.equal((await a2.request("/chat/notifications")).preferences.find(item=>item.thread_id===group.id).color,"teal");
+    assert.ok(!(await b1.request("/chat/notifications")).preferences.some(item=>item.thread_id===group.id && item.color==="teal"));
     assert.ok(!(await b1.request("/chat/notifications")).preferences.some(item=>item.thread_id===group.id));
     await assert.rejects(recovered.request(groupPath+"/preferences",{method:"PUT",body:JSON.stringify({pinned:true})}),{status:404});
     const restored = await a1.request(groupPath+"/preferences",{method:"PUT",body:JSON.stringify({archived:false})});
@@ -1209,6 +1320,13 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     await b1.request(groupPath+"/group",{method:"DELETE"});
     for(const account of [b1,a1,recovered]) assert.ok(!(await account.request("/threads")).some(t=>t.id===group.id));
     const directPath = "/threads/"+thread.id;
+    const saved = directPath+"/saved";
+    await a1.request(saved+"/"+directReply.id,{method:"PUT"});
+    await a1.request(saved+"/"+directReply.id,{method:"PUT"});
+    assert.deepEqual((await a2.request(saved)).map(item=>item.id),[directReply.id]);
+    assert.deepEqual(await b1.request(saved),[]);
+    await a2.request(saved+"/"+directReply.id,{method:"DELETE"});
+    assert.deepEqual(await a1.request(saved),[]);
     const cleared = await a1.request(directPath+"/history",{method:"DELETE"});
     assert.ok(cleared.cleared_through > 0);
     assert.equal((await a2.request("/chat/notifications")).cleared[thread.id],cleared.cleared_through);
@@ -1224,6 +1342,10 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     const shown = (await a1.request("/threads")).find(room=>room.id===thread.id);
     assert.equal(shown.unread_count,1);
     assert.equal(shown.cleared_through,cleared.cleared_through);
+    await b1.request("/contacts/"+a1.id+"/remove-friend",{method:"POST"});
+    const formerFriend = (await a1.request("/users")).find(person=>person.id===b1.id);
+    assert.equal(formerFriend.contact,"none");
+    assert.equal(formerFriend.inbox,"accepted");
     assert.equal(JSON.stringify(calls).includes(password), false);
     assert.equal(calls.some((item) => item.body?.includes('"vault_key"')), false);
   } finally {

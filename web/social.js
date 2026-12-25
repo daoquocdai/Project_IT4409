@@ -1,6 +1,38 @@
 const contactsDialog = document.querySelector("#contacts-dialog");
 const contactsList = document.querySelector("#contacts-list");
 const contactSearch = document.querySelector("#contact-search");
+let onlineUsers = null;
+let presenceRevision = -1;
+
+function updatePresence(event) {
+  if (!event) {
+    if (!onlineUsers) return;
+    onlineUsers = null;
+    presenceRevision = -1;
+  } else if (event.type === "presence.snapshot" && Array.isArray(event.online_user_ids)) {
+    onlineUsers = new Set(event.online_user_ids);
+    presenceRevision = event.revision;
+  } else if (onlineUsers && event.revision > presenceRevision && typeof event.user_id === "string") {
+    if (event.online) onlineUsers.add(event.user_id);
+    else onlineUsers.delete(event.user_id);
+    presenceRevision = event.revision;
+  } else return;
+  for (const node of document.querySelectorAll("[data-presence-user]")) {
+    showPresence(node,node.dataset.presenceUser);
+  }
+}
+
+function showPresence(node, id) {
+  node.dataset.presenceUser = id || "";
+  const friend = peerByID(id)?.contact === "friends";
+  node.hidden = !friend || !onlineUsers || (!node.dataset.presenceLabel && !onlineUsers.has(id));
+  const online = friend && onlineUsers?.has(id);
+  node.classList.toggle("presence-online", Boolean(online));
+  const label = online ? "Đang hoạt động" : "Ngoại tuyến";
+  node.setAttribute("aria-label", label);
+  node.title = label;
+  if (node.dataset.presenceLabel) node.textContent = label;
+}
 
 function unavailable(person) {
   return ["blocked", "missing", "deleted"].includes(person?.contact);
@@ -67,10 +99,16 @@ function contactButton(label, action, person) {
   btn.dataset.action = action;
   btn.textContent = label;
   btn.addEventListener("click", async () => {
+    const { sessionVersion, token } = state;
     btn.disabled = true;
     try {
+      if (action === "remove-friend" && !await confirmAction({
+        title: "Xóa bạn bè?", detail: "Bạn vẫn có thể xem và tiếp tục cuộc trò chuyện đã được chấp nhận.",
+        label: "Xóa bạn", danger: true
+      })) return;
+      if (!currentSessionMatches(sessionVersion, token)) return;
       await apiRequest(`/contacts/${person.id}/${action}`, {method:"POST"});
-      await refreshContacts(true);
+      if (currentSessionMatches(sessionVersion, token)) await refreshContacts(true);
     } catch (error) { showError(error.message); }
     finally { btn.disabled = false; }
   });
@@ -87,6 +125,7 @@ function contactActions(box, p, includeBlock) {
   if (p.contact === "incoming") box.append(contactButton("Chấp nhận kết bạn", "accept-friend", p));
   if (p.contact === "outgoing") box.append(contactButton("Thu hồi lời mời", "cancel-friend", p));
   if (p.contact === "none") box.append(contactButton("Kết bạn", "friend", p));
+  if (p.contact === "friends") box.append(contactButton("Xóa bạn", "remove-friend", p));
   if (includeBlock) box.append(contactButton("Chặn", "block", p));
 }
 
@@ -144,6 +183,13 @@ function renderContacts() {
       detail.textContent = description;
       label.append(detail);
     }
+    if (p.contact === "friends") {
+      const presence = document.createElement("small");
+      presence.className = "presence";
+      presence.dataset.presenceLabel = "true";
+      showPresence(presence,p.id);
+      label.append(presence);
+    }
     const actions = document.createElement("div");
     actions.className = "contact-actions";
     contactActions(actions,p,true);
@@ -155,6 +201,7 @@ function renderContacts() {
 
 function renderSocialHeader(thread) {
   const p = peerByID(thread.peer?.id);
+  showPresence(document.querySelector("#chat-presence"),p?.id);
   const panel = document.querySelector("#contact-status");
   panel.replaceChildren();
   const notice = socialNotice(p);

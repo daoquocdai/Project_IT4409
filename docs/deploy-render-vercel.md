@@ -14,7 +14,7 @@ Tài liệu này hướng dẫn chuẩn bị; chưa tự tạo service hoặc de
 
 Push mã nguồn lên nhánh được Render và Vercel theo dõi. Tạo Render Postgres, Key Value và hai Web Service cùng region. Lưu PostgreSQL internal URL, Redis internal URL, URL public của API và gateway. Không ghi secret vào Git.
 
-`vercel.json` đang dùng `https://CHANGE-ME-API.onrender.com` làm địa chỉ mẫu: **phải thay toàn bộ bằng URL API Render thật** trước khi deploy Vercel. URL gateway được cấu hình riêng trong API.
+`vercel.json` chuyển tiếp API tới `https://mini-hermes-api.onrender.com`. Nếu đổi máy chủ, cập nhật đồng bộ các URL đích, gồm cả hai tệp WASM. Cấu hình URL Gateway riêng trong API bằng `MINI_HERMES_WS_PUBLIC_URL`.
 
 ## 2. Cấu hình Render
 
@@ -57,11 +57,11 @@ Cấu hình coturn dùng cùng shared secret; đừng công khai secret trong fr
 
 Import cùng repository, project root là thư mục chứa `vercel.json`; dùng framework Other. File cấu hình đặt output `web/`, định tuyến `/login`, `/register`, `/app` và rewrite các API về Render. Hai file `e2ee.wasm` và `wasm_exec.js` được rewrite về API Render, nơi Dockerfile tạo từ cùng phiên bản Go. Không commit file WASM tạo sẵn.
 
-Sau khi thay hostname mẫu, deploy và kiểm tra mọi route, nhất là `/auth/ws-ticket`, `/threads`, `/contacts`, `/avatars`, `/e2ee.wasm`, `/wasm_exec.js` và upload/download. Rewrite đi qua hạ tầng Vercel có thể có giới hạn payload hoặc timeout; cần kiểm thử tệp gần giới hạn 20 MiB của ứng dụng trên plan thực tế. Nếu không đáp ứng, chuyển API sang domain riêng và cấu hình CORS nghiêm ngặt hoặc dùng hướng upload phù hợp, không tuyên bố upload lớn đã hoạt động khi chưa kiểm tra.
+Sau khi triển khai, kiểm tra các route qua domain Vercel, nhất là `/auth/ws-ticket`, `/threads`, `/contacts`, `/avatars/:version`, `/group-avatars/:version`, `/chat/notifications`, `/e2ee.wasm`, `/wasm_exec.js` và upload/download. Rewrite đi qua hạ tầng Vercel có thể có giới hạn payload hoặc timeout; cần kiểm thử tệp gần giới hạn 20 MiB của ứng dụng trên plan thực tế. Nếu không đáp ứng, chuyển API sang domain riêng và cấu hình CORS nghiêm ngặt hoặc dùng hướng upload phù hợp, không tuyên bố upload lớn đã hoạt động khi chưa kiểm tra.
 
 ## 5. Xác minh
 
-1. Xác nhận migration thành công và `/health` trả 200; thử cả hostname gateway.
+1. Xác nhận migration thành công. Kiểm tra riêng `GET /health` trên hai dịch vụ HTTP của Render. API và Gateway đều phải trả HTTP 200 với `{"status":"ok"}`. Khi chạy Compose trên máy, dùng `http://localhost:8080/health` và `http://localhost:8081/health`. Đây là kiểm tra tiến trình HTTP. Kiểm tra đăng nhập và gửi tin qua WebSocket ở các bước tiếp theo để xác nhận kết nối PostgreSQL và Redis.
 2. Đăng ký hai tài khoản test riêng, đăng nhập và tải lại trang; kiểm tra WASM và các trang `/login`, `/register`, `/app`.
 3. Gửi tin hai chiều qua WSS; ngắt mạng rồi kết nối lại; kiểm tra lịch sử và thu hồi.
 4. Upload, tải, phát voice; restart/redeploy API và kiểm tra tệp cùng lịch sử vẫn còn. Thử cả upload sát giới hạn.

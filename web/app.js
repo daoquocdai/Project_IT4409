@@ -29,6 +29,7 @@ const threadStatus = document.querySelector("#thread-status");
 const historyElement = document.querySelector("#history");
 const messageForm = document.querySelector("#message-form");
 const contentInput = document.querySelector("#content");
+const sendLabel = document.querySelector("#send-label");
 const sendButton = document.querySelector("#send-button");
 const voiceRecordButton = document.querySelector("#voice-record-button");
 const voiceRecording = document.querySelector("#voice-recording");
@@ -307,10 +308,14 @@ function updateSendButton() {
   const recording = ["requesting", "recording", "stopping", "cancelling"].includes(voiceState);
   const hasVoice = Boolean(voiceDraft);
   const hasTextOrFile = Boolean(contentInput.value.trim() || selectedAttachmentFile);
-  sendButton.textContent = !encrypted && pending ? "Gửi lại" : "Gửi";
-  sendButton.hidden = !hasTextOrFile || recording || hasVoice;
-  sendButton.disabled = !allowed || busy;
-  voiceRecordButton.hidden = hasTextOrFile || recording || hasVoice;
+  const label = busy ? "Đang gửi…" : !encrypted && pending ? "Gửi lại" : "Gửi";
+  sendLabel.textContent = label;
+  sendButton.title = busy ? label : label + " (Enter)";
+  sendButton.setAttribute("aria-label", busy ? label : label + " tin nhắn");
+  sendButton.setAttribute("aria-busy", String(busy));
+  sendButton.hidden = recording || hasVoice;
+  sendButton.disabled = !allowed || busy || !hasTextOrFile || recording || hasVoice || Boolean(pending && pending.content !== contentInput.value);
+  voiceRecordButton.hidden = !encrypted || hasTextOrFile || recording || hasVoice;
   voiceRecordButton.disabled = !allowed || busy || !encrypted;
   voiceRecordButton.title = encrypted ? "Ghi âm tin nhắn thoại" : "Tin nhắn thoại E2EE hiện chỉ hỗ trợ chat cá nhân";
   contentInput.disabled = !allowed || recording || hasVoice;
@@ -373,7 +378,7 @@ function parseAttachmentMessage(value) {
     const parsed = JSON.parse(value);
     if (parsed?.version !== 1 || !["attachment", "voice"].includes(parsed.type) || typeof parsed.text !== "string" ||
         !Array.isArray(parsed.attachments) || parsed.attachments.length < 1 || parsed.attachments.length > 5) return null;
-    if (parsed.type === "voice" && (parsed.attachments.length !== 1 || !Number.isSafeInteger(parsed.durationMs) || parsed.durationMs < 0 || parsed.durationMs > 120_000)) return null;
+    if (parsed.type === "voice" && (parsed.attachments.length !== 1 || !Number.isSafeInteger(parsed.durationMs) || parsed.durationMs < 0 || parsed.durationMs > 300_000)) return null;
     for (const item of parsed.attachments) {
       if (typeof item?.attachmentId !== "string" || item.algorithm !== "AES-256-GCM" ||
           typeof item.key !== "string" || base64ToBytes(item.key).length !== 32 ||
@@ -389,7 +394,16 @@ function formatDuration(durationMs) {
   const seconds = Math.max(0, Math.round(Number(durationMs || 0) / 1000));
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 }
+function resetVoiceComposer() {
+  // Ignore delayed permission and recorder events after switching accounts or threads.
+  const previous = voiceRecorder;
+  voiceRecorder = null;
+  if (previous && voiceState !== "idle") previous.cancel();
+  voiceState = "idle";
+  clearVoiceDraft();
+}
 function clearVoiceDraft() {
+  if (state.currentCache?.delivery?.voice) state.currentCache.delivery = null;
   if (voiceTimer !== null) window.clearInterval(voiceTimer);
   voiceTimer = null;
   voicePreviewPlayer.pause();
@@ -400,14 +414,14 @@ function clearVoiceDraft() {
   voiceDraft = null;
   updateSendButton();
 }
-function displayVoicePreview(recording) {
+function displayVoicePreview(recording, origin) {
   clearVoiceDraft();
   if (recording.blob.size > maximumVoiceBytes) {
     showError("Bản ghi âm vượt quá 5 MiB. Hãy ghi âm ngắn hơn rồi thử lại.");
     return;
   }
   const extension = recording.mimeType.includes("mp4") ? "m4a" : recording.mimeType.includes("ogg") ? "ogg" : "webm";
-  voiceDraft = { ...recording, file: new File([recording.blob], `voice-message.${extension}`, { type: recording.mimeType }), prepared: null };
+  voiceDraft = { ...recording, origin, file: new File([recording.blob], `voice-message.${extension}`, { type: recording.mimeType }), prepared: null };
   voicePreviewURL = URL.createObjectURL(recording.blob);
   voicePreviewPlayer.src = voicePreviewURL;
   voicePreviewDuration.textContent = formatDuration(recording.durationMs);
@@ -420,8 +434,9 @@ function updateVoiceState(nextState) {
   if (voiceTimer !== null) window.clearInterval(voiceTimer);
   voiceTimer = null;
   if (nextState === "recording") {
+    const startedAt = voiceRecorder.startedAt;
     voiceTimer = window.setInterval(() => {
-      voiceRecordingDuration.textContent = formatDuration(performance.now() - voiceRecorder?.startedAt);
+      voiceRecordingDuration.textContent = formatDuration(Math.min(300_000, performance.now() - startedAt));
     }, 250);
   }
   if (nextState === "requesting") voiceRecordingDuration.textContent = "00:00";
@@ -430,11 +445,21 @@ function updateVoiceState(nextState) {
 function initializeVoiceRecorder() {
   enhanceVoiceComposer();
   if (!window.MiniHermesVoiceRecorder) return;
-  voiceRecorder = new window.MiniHermesVoiceRecorder({
-    onState: updateVoiceState,
-    onReady: displayVoicePreview,
-    onError: (error) => showError(error instanceof Error ? error.message : "Không thể ghi âm."),
+  const origin = cacheSnapshot(state.currentCache);
+  const recorder = new window.MiniHermesVoiceRecorder({
+    onState(next) {
+      if (voiceRecorder === recorder) updateVoiceState(next);
+    },
+    onReady(recording) {
+      if (voiceRecorder === recorder && origin.cache === state.currentCache && membershipSnapshotMatches(origin)) {
+        displayVoicePreview(recording, origin);
+      }
+    },
+    onError(error) {
+      if (voiceRecorder === recorder) showError(error instanceof Error ? error.message : "Không thể ghi âm.");
+    },
   });
+  voiceRecorder = recorder;
 }
 function voiceIcon(pathData, extra = null) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -509,6 +534,7 @@ function renderThreadHeading() {
     return;
   }
   peerName.textContent = thread ? threadTitle(thread) : "Chọn cuộc trò chuyện";
+  renderThreadColor(cache);
   conversationAvatar.textContent = avatarInitial(threadTitle(thread));
   const group = thread?.kind === "group";
   threadStatus.textContent = group
@@ -585,8 +611,7 @@ function resetConversation() {
   closeThreadSearch();
   revokeAttachmentURLs();
   clearSelectedAttachment();
-  if (voiceRecorder && voiceState !== "idle") voiceRecorder.cancel();
-  clearVoiceDraft();
+  resetVoiceComposer();
   state.threadID = "";
   state.currentCache = null;
   state.conversationVersion += 1;
@@ -614,8 +639,7 @@ function clearSession() {
   if (addMemberDialog.open) addMemberDialog.close();
   clearAvatarCache();
   renderInvitationNotice([]);
-  if (voiceRecorder && voiceState !== "idle") voiceRecorder.cancel();
-  clearVoiceDraft();
+  resetVoiceComposer();
   const previousE2EE = state.e2ee;
   state.e2ee = null;
   if (previousE2EE) void previousE2EE.close();
@@ -778,6 +802,12 @@ function renderPeerList() {
     const identity = document.createElement("span");
     identity.className = "conversation-name";
     identity.append(name);
+    if (thread.kind === "direct" && peerByID(thread.peer?.id)?.contact === "friends") {
+      const indicator = document.createElement("span");
+      indicator.className = "presence conversation-presence";
+      showPresence(indicator,thread.peer.id);
+      identity.append(indicator);
+    }
     if (threadPreference(thread.id)?.pinned_at) {
       const pin = document.createElement("span");
       pin.className = "conversation-muted";
@@ -826,10 +856,7 @@ function renderPeerList() {
     directThreadList.append(empty);
   }
   peerList.replaceChildren();
-  const newPeers = state.users.filter((user) => {
-    const direct = directThreadForPeer(user.id);
-    return !unavailable(user) && user.id !== state.currentUserID && (!direct || historyWasCleared(direct));
-  });
+  const newPeers = state.users.filter(user => !unavailable(user) && user.id !== state.currentUserID);
   newDirectSection.hidden = newPeers.length === 0;
   for (const user of newPeers) {
     const button = document.createElement("button");
@@ -1611,6 +1638,7 @@ async function syncCurrentConversation() {
 }
 
 function stopWebSocket(resetBackoff = true) {
+  updatePresence(null);
   state.socketGeneration += 1;
   state.socketTicketAbort?.abort();
   state.socketTicketAbort = null;
@@ -1719,6 +1747,10 @@ function handleSocketMessage(data) {
     return;
   }
   if (!event || typeof event !== "object") return;
+  if (event.type === "presence.snapshot" || event.type === "presence.changed") {
+    updatePresence(event);
+    return;
+  }
   if (event.type?.startsWith("call.")) {
     window.MiniHermesCalls?.handleEvent(event);
     if (event.type === "call.ended") {
@@ -1841,6 +1873,7 @@ async function connectWebSocket() {
       }
       clearSocketHealthTimer();
       state.socket = null;
+      updatePresence(null);
       state.socketConnecting = false;
       state.socketSummaryStale = true;
       scheduleReconnect(generation, sessionVersion, token);
@@ -1948,14 +1981,22 @@ function scheduleReadMarker() {
   });
 }
 
-async function sendE2EEFromForm() {
+async function sendE2EEFromForm(retryID = "") {
   const cache = state.currentCache, client = state.e2ee;
   if (!canSendE2EE(cache) || cache.e2eeSending) return;
   const snapshot = conversationSnapshot();
   const content = contentInput.value;
   const replyTo = cache.replyTo;
   const file = selectedAttachmentFile;
-  if (!content.trim() && !file) { showError("Hãy nhập tin nhắn hoặc chọn một tệp."); return; }
+  const draftRevision = cache.draftRevision;
+  const previous = cache.delivery?.attemptedDraft;
+  if (!retryID && cache.delivery?.messageID && previous?.draftRevision === draftRevision &&
+      previous?.content === content && previous?.file === file && previous?.replyTo === replyTo) {
+    retryID = cache.delivery.messageID;
+  }
+  const attemptedDraft = retryID ? cache.delivery?.attemptedDraft : {content,file,replyTo,draftRevision};
+  let messageID = retryID;
+  if (!retryID && !content.trim() && !file) { showError("Hãy nhập tin nhắn hoặc chọn một tệp."); return; }
   cache.draftContent = content;
   cache.e2eeSending = true;
   cache.delivery = {text:"Đang gửi…"};
@@ -1963,7 +2004,7 @@ async function sendE2EEFromForm() {
   showError("");
   try {
     let plaintext = content, attachmentIDs = [];
-    if (file) {
+    if (file && !retryID) {
       let prepared = cache.preparedAttachment;
       if (!prepared || prepared.file !== file || prepared.text !== content) {
         setComposerDelivery(cache,{text:"Đang chuẩn bị tệp…",upload:true});
@@ -1980,22 +2021,28 @@ async function sendE2EEFromForm() {
       attachmentIDs = prepared.attachmentIDs;
     }
     setComposerDelivery(cache,{text:"Đang gửi…"});
-    const message = await client.send(structuredClone(cache.summary), plaintext, attachmentIDs, replyTo);
+    const message = retryID ? (replyOriginal(cache,retryID) || await client.retry(retryID)) :
+      await client.send(structuredClone(cache.summary), plaintext, attachmentIDs, replyTo, id => { messageID = id; });
     if (!membershipSnapshotMatches(snapshot) || state.e2ee !== client) return;
     cache.delivery = null;
     const accepted = acceptMessage(message);
     if (!accepted.conflict) updateThreadFromMessage(message);
-    if (cache.draftContent === content) cache.draftContent = "";
-    cache.preparedAttachment = null;
-    if (cache.replyTo === replyTo) cache.replyTo = "";
+    const unchangedDraft = attemptedDraft && cache.draftRevision === attemptedDraft.draftRevision &&
+      cache.draftContent === attemptedDraft.content && cache.replyTo === attemptedDraft.replyTo &&
+      (state.currentCache !== cache || selectedAttachmentFile === attemptedDraft.file);
+    if (unchangedDraft) {
+      cache.draftContent = "";
+      cache.preparedAttachment = null;
+      if (cache.replyTo === replyTo) cache.replyTo = "";
+    }
     if (state.currentCache === cache) {
-      if (contentInput.value === content) contentInput.value = "";
-      if (selectedAttachmentFile === file) clearSelectedAttachment();
+      if (unchangedDraft && contentInput.value === content) contentInput.value = "";
+      if (unchangedDraft && selectedAttachmentFile === file) clearSelectedAttachment();
       renderMessages(currentConversationMatches(snapshot) ? "bottom" : "new");
     }
   } catch (error) {
     if (membershipSnapshotMatches(snapshot) && state.currentCache === cache && state.e2ee === client) {
-      cache.delivery = {text:errorMessage(error),retry:true};
+      cache.delivery = {text:errorMessage(error),retry:true,messageID,attemptedDraft};
     }
   } finally {
     cache.e2eeSending = false;
@@ -2013,6 +2060,10 @@ async function sendE2EEFromForm() {
 async function sendVoiceDraft() {
   const cache = state.currentCache, client = state.e2ee, draft = voiceDraft;
   if (!draft || !canSendE2EE(cache) || cache.e2eeSending) return;
+  if (!draft.origin || draft.origin.cache !== cache || !membershipSnapshotMatches(draft.origin)) {
+    clearVoiceDraft();
+    return;
+  }
   const replyTo = cache.replyTo;
   const snapshot = conversationSnapshot();
   cache.e2eeSending = true;
@@ -2033,7 +2084,9 @@ async function sendVoiceDraft() {
       draft.prepared = prepared;
     }
     setComposerDelivery(cache,{text:"Đang gửi…"});
-    const message = await client.send(structuredClone(cache.summary), prepared.plaintext, prepared.attachmentIDs, replyTo);
+    const message = draft.messageID ? (replyOriginal(cache,draft.messageID) || await client.retry(draft.messageID)) :
+      await client.send(structuredClone(cache.summary), prepared.plaintext, prepared.attachmentIDs, replyTo,
+        id => { draft.messageID = id; });
     if (!membershipSnapshotMatches(snapshot) || state.e2ee !== client) return;
     cache.delivery = null;
     const accepted = acceptMessage(message);
@@ -2149,7 +2202,8 @@ async function openThread(threadID) {
   cache.searchHighlightSeq = null;
   const previousFocus = document.activeElement;
   if (state.currentCache) state.currentCache.draftContent = contentInput.value;
-  if (state.threadID !== threadID) {
+  if (state.threadID !== threadID || state.currentCache !== cache) {
+    resetVoiceComposer();
     clearSelectedAttachment();
     revokeAttachmentURLs();
   }
@@ -2174,6 +2228,7 @@ async function openThread(threadID) {
   if (state.currentCache === cache) {
     void window.MiniHermesGroupCalls?.observeThread(cache.summary, state.currentUserID);
     void refreshPins(cache);
+    void loadSavedMessages(cache).catch(() => {});
     if (cache.summary.kind === "group" && (!cache.members || cache.membersDirty)) void loadMembers(cache);
     void flushReadMarker();
     if (!contentInput.disabled && (document.activeElement === previousFocus || document.activeElement === document.body)) {
@@ -2190,6 +2245,7 @@ async function openDirect(peerID) {
     return;
   }
   if (state.currentCache) state.currentCache.draftContent = contentInput.value;
+  resetVoiceComposer();
   const version = ++state.conversationVersion;
   const sessionVersion = state.sessionVersion, token = state.token;
   state.currentCache = null;
@@ -2805,6 +2861,13 @@ conversationFilters.addEventListener("click", (event) => {
   }
   renderPeerList();
 });
+for (const [search, list] of [[peopleSearch, peerList], [conversationSearch, directThreadList]]) {
+  search.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.repeat) return;
+    event.preventDefault();
+    list.querySelector(".person-option:not([hidden]):enabled, .conversation-item:not([hidden]):enabled")?.click();
+  });
+}
 peopleSearch.addEventListener("input", () => {
   const query = peopleSearch.value.trim().toLocaleLowerCase("vi-VN");
   for (const option of peerList.querySelectorAll(".person-option")) option.hidden = Boolean(query) && !option.dataset.name.includes(query);
@@ -2831,6 +2894,7 @@ newMessagesButton.addEventListener("click", () => {
   scheduleReadMarker();
 });
 backToListButton.addEventListener("click", () => {
+  resetVoiceComposer();
   membersPanel.hidden = true;
   chatView.hidden = true;
 });
@@ -3069,6 +3133,7 @@ loginForm.addEventListener("submit", async (event) => {
 
 messageForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (event.submitter === sendButton) contentInput.focus({ preventScroll: true });
   if (!contentInput.disabled) contentInput.focus({ preventScroll: true });
   if (state.currentCache?.summary?.kind === "direct") {
     await sendE2EEFromForm();
@@ -3100,6 +3165,7 @@ messageForm.addEventListener("submit", async (event) => {
   }
   cache.draftContent = content;
   pending.inFlight = true;
+  const draftRevision = cache.draftRevision;
   cache.delivery = {text:"Đang gửi…"};
   updateSendButton();
   showError("");
@@ -3113,13 +3179,13 @@ messageForm.addEventListener("submit", async (event) => {
       cache.pendingSend = null;
     }
     if (cache.replyTo === pending.replyTo) cache.replyTo = "";
-    if (cache.draftContent === pending.content) {
+    if (cache.draftRevision === draftRevision && cache.draftContent === pending.content) {
       cache.draftContent = "";
     }
     const accepted = acceptMessage(message);
     if (!accepted.conflict) updateThreadFromMessage(message);
     if (state.currentCache === cache) {
-      if (contentInput.value === pending.content) {
+      if (cache.draftRevision === draftRevision && contentInput.value === pending.content) {
         contentInput.value = "";
       } else {
         cache.draftContent = contentInput.value;
@@ -3162,6 +3228,7 @@ contentInput.addEventListener("input", () => {
   const cache = state.currentCache;
   if (!cache) return;
   cache.draftContent = contentInput.value;
+  cache.draftRevision = (cache.draftRevision || 0) + 1;
   if (cache.pendingSend && contentInput.value !== cache.pendingSend.content) {
     showError(pendingSendMismatchMessage);
   } else if (errorElement.textContent === pendingSendMismatchMessage) {
@@ -3178,9 +3245,9 @@ contentInput.addEventListener("keydown", (event) => {
     mentionSuggestions.firstElementChild.focus();
     return;
   }
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault();
-    if (!sendButton.disabled) messageForm.requestSubmit();
+    if (!event.repeat && !sendButton.disabled) messageForm.requestSubmit(sendButton);
   }
 });
 
@@ -3207,7 +3274,10 @@ document.addEventListener("click", (event) => {
   if (!emojiWrapper.contains(event.target)) closeEmojiPicker();
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !emojiPicker.hidden) {
+  if (event.key === "Escape" && !event.isComposing && voiceState !== "idle") {
+    event.preventDefault();
+    voiceRecorder?.cancel();
+  } else if (event.key === "Escape" && !emojiPicker.hidden) {
     event.preventDefault();
     closeEmojiPicker({ restoreFocus: true });
   }
@@ -3220,9 +3290,15 @@ attachmentButton.addEventListener("click", () => {
   }
   attachmentInput.click();
 });
-attachmentInput.addEventListener("change", () => {
-  const file = attachmentInput.files?.[0] || null;
-  if (!file) { clearSelectedAttachment(); return; }
+attachmentInput.addEventListener("change", () => selectAttachment(attachmentInput.files?.[0]));
+contentInput.addEventListener("paste", (event) => {
+  const file = event.clipboardData?.files?.[0];
+  if (!file || attachmentButton.disabled || state.currentCache?.summary?.kind !== "direct") return;
+  event.preventDefault();
+  selectAttachment(file);
+});
+function selectAttachment(file) {
+  if (!file || attachmentButton.disabled) return;
   if (file.size <= 0 || file.size > maximumAttachmentBytes) {
     clearSelectedAttachment();
     showError(file.size <= 0 ? "Tệp phải lớn hơn 0 byte." : "Tệp không được vượt quá 20 MiB.");
@@ -3235,7 +3311,7 @@ attachmentInput.addEventListener("change", () => {
   showError("");
   updateSendButton();
   contentInput.focus();
-});
+}
 removeAttachmentButton.addEventListener("click", () => {
   clearSelectedAttachment();
   updateSendButton();
@@ -3247,7 +3323,8 @@ voiceRecordButton.addEventListener("click", () => {
     showNotice("Tin nhắn thoại mã hóa đầu cuối hiện chỉ hỗ trợ chat cá nhân.");
     return;
   }
-  if (!voiceRecorder) initializeVoiceRecorder();
+  if (voiceState !== "idle" || voiceDraft || !canSendE2EE(state.currentCache)) return;
+  initializeVoiceRecorder();
   if (!voiceRecorder) { showError("Không thể khởi tạo chức năng ghi âm."); return; }
   void voiceRecorder.start();
 });
@@ -3256,8 +3333,7 @@ voiceCancelButton.addEventListener("click", () => voiceRecorder?.cancel());
 voiceDiscardButton.addEventListener("click", () => clearVoiceDraft());
 voiceSendButton.addEventListener("click", () => void sendVoiceDraft());
 window.addEventListener("pagehide", () => {
-  if (voiceRecorder && voiceState !== "idle") voiceRecorder.cancel();
-  clearVoiceDraft();
+  resetVoiceComposer();
 });
 
 refreshUsersButton.addEventListener("click", async () => {
@@ -3286,6 +3362,8 @@ window.addEventListener("resize", scheduleReadMarker);
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") {
+    if (voiceState === "recording") voiceRecorder?.stop();
+    else if (voiceState === "requesting") voiceRecorder?.cancel();
     if (state.socket?.readyState === WebSocket.OPEN) {
       clearSocketHealthTimer();
     }

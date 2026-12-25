@@ -264,7 +264,7 @@
       this.posts.set(item.message_id, request);
       return request;
     }
-    async send(thread, plaintext, attachmentIDs = [], replyTo = "") {
+    async send(thread, plaintext, attachmentIDs = [], replyTo = "", onQueued) {
       assert(this.canSend(thread), "Chat mã hóa chưa sẵn sàng.");
       assert(Array.isArray(attachmentIDs) && attachmentIDs.length <= 5 && attachmentIDs.every(uuid) &&
         new Set(attachmentIDs).size === attachmentIDs.length, "Danh sách tệp đính kèm không hợp lệ.");
@@ -272,15 +272,6 @@
       const text = String(plaintext).trim();
       assert([...text].length > 0 && [...text].length <= 1000 && !text.includes("\0"),
         "Tin nhắn cần 1–1000 ký tự và không chứa NUL.");
-      // Clicking Send again with an unconfirmed draft retries its exact UUID/envelope.
-      for (const pending of this.outbox.values().filter((item) => item.context?.thread_id === thread.id)) {
-        this._pending(pending);
-        const epoch = await this._epoch(thread, pending.context.epoch_id);
-        const opened = this._crypto("openMessage", { context: pending.context,
-          session_key: epoch.session_key, content: pending.content });
-        if (opened.plaintext === text && (pending.reply_to || "") === replyTo &&
-            attachmentIDs.join() === (pending.attachment_ids || []).join()) return this._post(pending);
-      }
       const epoch = await this._current(thread);
       const context = { thread_id: thread.id, epoch_id: epoch.epoch_id, message_id: crypto.randomUUID(),
         sender_id: this.userID, recipient_id: thread.peer.id };
@@ -291,6 +282,7 @@
       const item = { message_id: context.message_id, context, content: sealed.content, reply_to: replyTo,
         attachment_ids: attachmentIDs, body: JSON.stringify(body) };
       this.outbox.put(item);
+      onQueued?.(item.message_id);
       this._notify();
       return this._post(item);
     }

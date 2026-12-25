@@ -15,6 +15,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// registrationFixture generates a valid derived auth credential, Argon2id KDF profile,
+// signed E2EE prekey bundle, and encrypted account vault for service tests.
 func registrationFixture(t *testing.T) (string, e2ee.KDFProfile, e2ee.UploadRequest, e2ee.EncryptedRecord) {
 	t.Helper()
 	identity, err := e2ee.GenerateKeyPair()
@@ -48,6 +50,8 @@ func registrationFixture(t *testing.T) (string, e2ee.KDFProfile, e2ee.UploadRequ
 	return credential, kdf, bundle, vault
 }
 
+// TestDerivedCredentialRegistrationAndLogin verifies username normalization, bcrypt hashing
+// of canonical Base64 credentials, JWT issuance on valid login, and rejection of wrong credentials.
 func TestDerivedCredentialRegistrationAndLogin(t *testing.T) {
 	credential, kdf, bundle, vault := registrationFixture(t)
 	ctx := context.Background()
@@ -101,6 +105,8 @@ func TestDerivedCredentialRegistrationAndLogin(t *testing.T) {
 	}
 }
 
+// TestRegistrationRejectsInvalidRecoveryDataBeforeDatabase ensures malformed credentials
+// or missing E2EE recovery fields fail validation before reaching the repository layer.
 func TestRegistrationRejectsInvalidRecoveryDataBeforeDatabase(t *testing.T) {
 	credential, kdf, bundle, vault := registrationFixture(t)
 	for _, test := range []struct {
@@ -134,6 +140,8 @@ func TestRegistrationRejectsInvalidRecoveryDataBeforeDatabase(t *testing.T) {
 	}
 }
 
+// TestAuthParamsNormalizesUsernameAndReturnsStoredProfile confirms AuthParams normalizes
+// whitespace and case before querying the repository for the stored KDF profile.
 func TestAuthParamsNormalizesUsernameAndReturnsStoredProfile(t *testing.T) {
 	_, kdf, _, _ := registrationFixture(t)
 	want := model.AuthParams{Username: "alice", KDF: kdf}

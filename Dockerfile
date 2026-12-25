@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
 
+# Stage 1: run tests and compile the API server, WebSocket gateway, and browser WASM module.
 ARG GO_VERSION=1.27.1
 FROM golang:${GO_VERSION}-alpine AS builder
 
@@ -13,6 +14,7 @@ RUN CGO_ENABLED=0 go install github.com/pressly/goose/v3/cmd/goose@v3.24.3
 
 COPY . .
 
+# Verify all Go packages pass tests before producing release binaries.
 RUN go test ./...
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mini-hermes-api ./cmd
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mini-hermes-gateway ./cmd/ws-gateway
@@ -20,6 +22,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mini-hermes-seed-d
 RUN GOOS=js GOARCH=wasm go build -trimpath -o /out/e2ee.wasm ./cmd/e2ee-wasm \
     && cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" /out/wasm_exec.js
 
+# Stage 2: minimal non-root runtime image bundling API, gateway, Goose, static web, and migrations.
 FROM alpine:3.22
 
 RUN apk add --no-cache ca-certificates \

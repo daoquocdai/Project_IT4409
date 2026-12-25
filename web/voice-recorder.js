@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const maximumDurationMs = 120_000;
+  const maximumDurationMs = 300_000;
 
   class VoiceRecorder {
     constructor({ onState = () => {}, onReady = () => {}, onError = () => {} } = {}) {
@@ -77,7 +77,8 @@
     stop() {
       window.clearTimeout(this.timer);
       if (this.recorder?.state === "recording") {
-        this.durationMs = Math.max(0, performance.now() - this.startedAt);
+        // A timer callback can run late. Keep the wire duration within the receiver's limit.
+        this.durationMs = Math.min(maximumDurationMs, Math.max(0, performance.now() - this.startedAt));
         this.setState("stopping");
         this.recorder.stop();
         this.stream?.getTracks().forEach((track) => track.stop());

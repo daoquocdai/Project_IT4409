@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Tạo tài khoản Mini Hermes và khởi tạo khóa mã hóa đầu cuối an toàn ngay trên trình duyệt.">
   <title>Đăng ký | Mini Hermes</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -18,11 +19,11 @@
       <p id="error" class="form-message error" role="alert" hidden></p>
       <form id="register-form">
         <label for="register-username">Tên tài khoản</label>
-        <input id="register-username" name="username" autocomplete="username" maxlength="50" required autofocus>
-        <p class="field-help">Từ 1–50 ký tự, tên được chuẩn hóa thành chữ thường.</p>
+        <input id="register-username" name="username" autocomplete="username" aria-describedby="register-username-help" maxlength="50" required autofocus>
+        <p id="register-username-help" class="field-help">Từ 1–50 ký tự, tên được chuẩn hóa thành chữ thường.</p>
         <label for="register-password">Mật khẩu</label>
-        <input id="register-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="1024" required>
-        <p class="field-help">Dùng ít nhất 8 ký tự. Mật khẩu bảo vệ khóa khôi phục của bạn.</p>
+        <input id="register-password" name="password" type="password" autocomplete="new-password" aria-describedby="register-password-help" minlength="8" maxlength="1024" required>
+        <p id="register-password-help" class="field-help">Dùng ít nhất 8 ký tự. Mật khẩu bảo vệ khóa khôi phục của bạn.</p>
         <button id="register-button" class="button button-primary auth-submit" type="submit">Tạo tài khoản</button>
       </form>
       <p class="auth-switch">Đã có tài khoản? <a href="/login">Đăng nhập</a></p>

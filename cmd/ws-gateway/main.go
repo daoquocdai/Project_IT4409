@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"log"
 	"net/http"
 	"os/signal"
@@ -15,6 +14,7 @@ import (
 	"github.com/daoquocdai/chat-api/internal/gateway"
 	"github.com/daoquocdai/chat-api/internal/token"
 	"github.com/daoquocdai/chat-api/internal/wsticket"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -47,7 +47,6 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	mux := http.NewServeMux()
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
@@ -59,10 +58,21 @@ func run() error {
 		err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM users WHERE external_id=$1 AND delete_after IS NULL)`, id).Scan(&active)
 		return active, err
 	}
-	mux.Handle("GET /ws", handler)
-	server := &http.Server{Addr: cfg.WSAddress, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Addr: cfg.WSAddress, Handler: gatewayRoutes(handler), ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("starting WebSocket gateway on %s", cfg.WSAddress)
 	return serve(ctx, server, hub, consumer, redisClient)
+}
+
+func gatewayRoutes(ws http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /ws", ws)
+	// Liveness only. A WebSocket round trip checks the downstream services.
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	return mux
 }
 
 // serve uses one shutdown deadline for HTTP, all sockets and the stream consumer.

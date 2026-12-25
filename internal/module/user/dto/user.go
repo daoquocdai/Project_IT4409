@@ -11,6 +11,7 @@ import (
 	"github.com/daoquocdai/chat-api/internal/module/user/model"
 )
 
+// RegisterRequest carries the account registration payload including E2EE KDF, bundle, and vault.
 type RegisterRequest struct {
 	Username       string               `json:"username"`
 	AuthCredential string               `json:"auth_credential"`
@@ -19,11 +20,13 @@ type RegisterRequest struct {
 	AccountVault   e2ee.EncryptedRecord `json:"account_vault"`
 }
 
+// LoginRequest carries the username and derived authentication credential for login.
 type LoginRequest struct {
 	Username       string `json:"username"`
 	AuthCredential string `json:"auth_credential"`
 }
 
+// UnmarshalJSON strictly decodes RegisterRequest, rejecting missing, duplicate, or unknown keys.
 func (r *RegisterRequest) UnmarshalJSON(body []byte) error {
 	type wire RegisterRequest
 	var value wire
@@ -34,6 +37,7 @@ func (r *RegisterRequest) UnmarshalJSON(body []byte) error {
 	return nil
 }
 
+// UnmarshalJSON strictly decodes LoginRequest, rejecting missing, duplicate, or unknown keys.
 func (r *LoginRequest) UnmarshalJSON(body []byte) error {
 	type wire LoginRequest
 	var value wire
@@ -44,7 +48,8 @@ func (r *LoginRequest) UnmarshalJSON(body []byte) error {
 	return nil
 }
 
-// Auth requests reject ambiguous fields and the legacy raw-password contract.
+// decodeRequest enforces an exact set of required JSON object keys without duplicates
+// or trailing tokens, rejecting ambiguous fields and the legacy raw-password contract.
 func decodeRequest(body []byte, destination any, names ...string) error {
 	allowed := make(map[string]bool, len(names))
 	for _, name := range names {
@@ -81,23 +86,27 @@ func decodeRequest(body []byte, destination any, names ...string) error {
 	return json.Unmarshal(body, destination)
 }
 
+// UserResponse is the JSON representation returned after account creation.
 type UserResponse struct {
 	ID        string    `json:"id"`
 	Username  string    `json:"username"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// UserSummaryResponse exposes the minimal public identity fields for user directory listings.
 type UserSummaryResponse struct {
 	ID       string `json:"id"`
 	Username string `json:"username"`
 }
 
+// TokenResponse is returned by the login endpoint with a Bearer JWT and public user ID.
 type TokenResponse struct {
 	AccessToken string `json:"access_token"`
 	TokenType   string `json:"token_type"`
 	UserID      string `json:"user_id"`
 }
 
+// ToUserResponse maps a domain User to a UserResponse payload.
 func ToUserResponse(user model.User) UserResponse {
 	return UserResponse{
 		ID:        user.ExternalID,
@@ -106,6 +115,7 @@ func ToUserResponse(user model.User) UserResponse {
 	}
 }
 
+// ToUserSummaryResponses maps a slice of domain Users to directory summary payloads.
 func ToUserSummaryResponses(users []model.User) []UserSummaryResponse {
 	responses := make([]UserSummaryResponse, len(users))
 	for i, user := range users {

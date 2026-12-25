@@ -24,6 +24,8 @@ async function saveThreadPreference(cache, field, enabled) {
     threadPreferences.set(cache.threadID,preference);
     if (toolView?.cache === cache) conversationToolsDialog.close();
     renderPeerList();
+    if (state.currentCache === cache) renderThreadColor(cache);
+    if (field === "color") { showNotice("Đã đổi màu đoạn chat."); return; }
     showNotice(field === "pinned" ? (enabled ? "Đã ghim đoạn chat." : "Đã bỏ ghim đoạn chat.") :
       (enabled ? "Đã lưu trữ đoạn chat." : "Đã đưa đoạn chat về danh sách chính."));
   } catch(error) {
@@ -242,6 +244,13 @@ function messageActions(cache,message,sent) {
     contentInput.focus();
   }).disabled = cache.e2eeSending || Boolean(cache.pendingSend) ||
     (cache.summary.kind === "direct" ? !canSendE2EE(cache) : !canSendPlaintext(cache));
+  if (cache.active) {
+    const button = action(savedMessageLabel(cache,message.id),() => {
+      const remove = cache.savedMessages?.some(item => item.id === message.id) || false;
+      return toggleSavedMessage(cache,message.id,remove);
+    });
+    menu.addEventListener("toggle",() => { button.textContent = savedMessageLabel(cache,message.id); });
+  }
   if (canPin(cache)) {
     const pinned = cache.pins.some(item => item.id === message.id);
     const pinButton = action(pinned ? "Bỏ ghim" : "Ghim tin nhắn",() => {
@@ -380,6 +389,93 @@ function openPinList() {
 document.querySelector("#show-pins").addEventListener("click",openPinList);
 document.querySelector("#show-pins-banner").addEventListener("click",openPinList);
 
+async function loadSavedMessages(cache) {
+  cache.savedRequest ??= apiRequest(`/threads/${cache.threadID}/saved`).finally(() => {
+    cache.savedRequest = null;
+  });
+  const snapshot = cacheSnapshot(cache);
+  const items = await cache.savedRequest;
+  if (!membershipSnapshotMatches(snapshot)) return false;
+  cache.savedMessages = Array.isArray(items) ? items : [];
+  return true;
+}
+
+function savedMessageLabel(cache, id) {
+  return cache.savedMessages?.some(item => item.id === id) ? "Bỏ lưu tin nhắn" : "Lưu tin nhắn";
+}
+
+async function toggleSavedMessage(cache, id, remove = null) {
+  if (!cache.active || cache.savedMutation) return;
+  const snapshot = cacheSnapshot(cache);
+  cache.savedMutation = true;
+  try {
+    if (!cache.savedMessages && !await loadSavedMessages(cache)) return;
+    const deleting = remove ?? cache.savedMessages.some(item => item.id === id);
+    await apiRequest(`/threads/${cache.threadID}/saved/${id}`, {method: deleting ? "DELETE" : "PUT"});
+    if (!membershipSnapshotMatches(snapshot) || !await loadSavedMessages(cache)) return;
+    if (toolView?.kind === "saved" && toolView.cache === cache) renderSavedMessages(cache);
+    if (state.currentCache === cache) showNotice(deleting ? "Đã bỏ lưu tin nhắn." : "Đã lưu tin nhắn.");
+  } catch (error) {
+    if (membershipSnapshotMatches(snapshot)) showError(error.message);
+  } finally {
+    cache.savedMutation = false;
+  }
+}
+
+function renderSavedMessages(cache) {
+  const items = cache.savedMessages.filter(item => !cache.recalls.has(item.id) && item.seq > cache.clearedThrough);
+  toolsList.replaceChildren();
+  showToolsStatus(items.length ? "" : "Chưa có tin nhắn đã lưu.");
+  for (const item of items) {
+    const message = replyOriginal(cache,item.id);
+    const view = cache.decryptedViews.get(item.id);
+    const media = parseAttachmentMessage(view?.status === "ready" ? view.plaintext : message?.content);
+    const preview = media?.type === "voice" ? "Tin nhắn thoại" : media?.attachments.map(file => file.name).join(", ");
+    const row = toolRow(displayName(item.sender_id), preview || quoteSummary(cache,message), () => {
+      conversationToolsDialog.close();
+      void jumpToMessage(cache,item.id,item.seq);
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "tool-row-action";
+    remove.textContent = "Bỏ lưu";
+    remove.addEventListener("click",() => void toggleSavedMessage(cache,item.id,true));
+    row.append(remove);
+    toolsList.append(row);
+  }
+}
+
+async function openSavedMessages(cache) {
+  if (state.currentCache !== cache || !cache?.active) return;
+  const view = openTools("saved","Tin nhắn đã lưu",cache);
+  showToolsStatus("Đang tải…");
+  try {
+    if (await loadSavedMessages(cache) && toolView === view) renderSavedMessages(cache);
+  } catch (error) {
+    if (toolView === view) showToolsStatus(error.message);
+  }
+}
+
+function renderThreadColor(cache) {
+  activeConversation.dataset.chatColor = threadPreference(cache?.threadID)?.color || "blue";
+}
+
+function openThreadColors(cache) {
+  if (!cache?.active) return;
+  openTools("colors","Màu đoạn chat",cache);
+  const selected = threadPreference(cache.threadID)?.color || "blue";
+  const colors = {blue:"Xanh dương", violet:"Tím", teal:"Xanh ngọc", rose:"Hồng", slate:"Xám xanh"};
+  for (const [color, label] of Object.entries(colors)) {
+    const row = toolRow(label,color === selected ? "Đang dùng" : "",() => void saveThreadPreference(cache,"color",color));
+    row.dataset.chatColor = color;
+    row.classList.add("chat-color-option");
+    toolsList.append(row);
+  }
+}
+
+document.querySelector("#show-saved-messages").addEventListener("click",() => void openSavedMessages(state.currentCache));
+document.querySelector("#select-chat-color").addEventListener("click",() => openThreadColors(state.currentCache));
+
 function notificationItems() {
   const muted = new Set(notifications.muted.filter(isThreadMuted));
   const items = state.users.filter(person => person.contact === "incoming").map(person => ({
@@ -425,6 +521,7 @@ async function refreshNotifications(showFailure = false) {
     const preferences = new Map((data.preferences || []).map(item=>[item.thread_id,item]));
     const organizationChanged = JSON.stringify([...threadPreferences.values()]) !== JSON.stringify([...preferences.values()]);
     threadPreferences = preferences;
+    renderThreadColor(state.currentCache);
     notifications = data;
     let cleared = false;
     for (const [id,through] of Object.entries(data.cleared || {})) {
@@ -460,6 +557,10 @@ function openThreadOptions(cache) {
   if (cache.active) {
     toolsList.append(toolRow(isThreadMuted(cache.threadID) ? "Tùy chọn thông báo" : "Tắt thông báo",
       muteDescription(cache.threadID),() => openMuteOptions(cache)));
+    toolsList.append(toolRow("Màu đoạn chat","Chỉ hiển thị với bạn",() => openThreadColors(cache)));
+    if (cache === state.currentCache) {
+      toolsList.append(toolRow("Tin nhắn đã lưu","",() => void openSavedMessages(cache)));
+    }
   }
   const preference = threadPreference(cache.threadID);
   const pinned = Boolean(preference?.pinned_at), archived = Boolean(preference?.archived);
@@ -938,6 +1039,7 @@ function setComposerDelivery(cache, delivery) {
 }
 composerRetry.addEventListener("click",()=>{
   if (state.currentCache?.delivery?.voice) void sendVoiceDraft();
+  else if (state.currentCache?.delivery?.messageID) void sendE2EEFromForm(state.currentCache.delivery.messageID);
   else messageForm.requestSubmit();
 });
 

@@ -9,6 +9,7 @@ import (
 	"github.com/daoquocdai/chat-api/internal/module/user/service"
 )
 
+// fakeRepository stubs service.Repository callbacks for unit tests without a database.
 type fakeRepository struct {
 	get         func(context.Context, string) (model.User, error)
 	list        func(context.Context) ([]model.User, error)
@@ -31,6 +32,7 @@ func (r *fakeRepository) GetAuthParamsByUsername(ctx context.Context, username s
 	return r.params(ctx, username)
 }
 
+// fakeTokenCreator stubs service.TokenCreator to verify JWT creation calls in tests.
 type fakeTokenCreator struct {
 	create func(string) (string, error)
 }
@@ -47,6 +49,7 @@ func (r *fakeRepository) GetByExternalID(ctx context.Context, externalID string)
 	return r.get(ctx, externalID)
 }
 
+// TestGetByExternalID checks empty ID rejection, context propagation, and repository error mapping.
 func TestGetByExternalID(t *testing.T) {
 	dbError := errors.New("database unavailable")
 	validID := "f24d6027-27e9-4f2a-94ec-67b50d30a9cb"
@@ -157,6 +160,7 @@ func TestGetByExternalID(t *testing.T) {
 	}
 }
 
+// TestList verifies that Service.List forwards the context and returns repository results intact.
 func TestList(t *testing.T) {
 	ctx := context.Background()
 	want := []model.User{

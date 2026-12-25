@@ -1,4 +1,5 @@
 -- +goose Up
+-- Core users table mapping internal numeric IDs to public UUIDs and unique usernames.
 CREATE TABLE users (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     external_id UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,

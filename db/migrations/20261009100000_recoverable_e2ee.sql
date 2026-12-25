@@ -62,5 +62,6 @@ ALTER TABLE users
     DROP COLUMN public_bundle,
     DROP COLUMN account_vault,
     ADD COLUMN identity_public_key BYTEA,
-    ADD COLUMN last_prekey_id BIGINT NOT NULL DEFAULT 0;
+    ADD COLUMN last_prekey_id BIGINT NOT NULL DEFAULT 0,
+    ADD CONSTRAINT users_last_prekey_id_nonnegative CHECK (last_prekey_id >= 0);
 ALTER TABLE users RENAME COLUMN auth_credential_hash TO password_hash;

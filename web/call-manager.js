@@ -3,6 +3,7 @@
   const ui = {};
   let call = null, peer = null, stream = null, pendingIce = [], serial = Promise.resolve();
   let connectedReported = false, durationTimer = null, connectedAt = 0, disconnectTimer = null;
+  let recoveries = 0;
   let starting = false;
   let ringAudio, ringBuffer, ringSource, ringingCall, ringTimer;
   const byID = (id) => document.getElementById(id);
@@ -45,9 +46,13 @@
       const gain = context.createGain();
       source.buffer = buffer;
       source.loop = true;
-      gain.gain.value = value.isCaller ? 0.38 : 0.7;
-      source.connect(gain).connect(context.destination);
-      source.onended = () => gain.disconnect();
+      const filter = context.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.value = value.isCaller ? 750 : 1100;
+      gain.gain.setValueAtTime(0,context.currentTime);
+      gain.gain.linearRampToValueAtTime(value.isCaller ? 0.14 : 0.35,context.currentTime + 0.04);
+      source.connect(filter).connect(gain).connect(context.destination);
+      source.onended = () => { filter.disconnect(); gain.disconnect(); };
       source.start();
       ringSource = source;
     } catch (_) {
@@ -72,20 +77,54 @@
     stream.getTracks().forEach((track) => peer.addTrack(track, stream));
     const remote = new MediaStream(); ui.remote.srcObject = remote;
     peer.ontrack = ({ track }) => { remote.addTrack(track); ui.remote.play().catch(() => { ui.resume.hidden = false; }); };
-    peer.onicecandidate = ({ candidate }) => { if (candidate && call) void api.signal(call.id, "call.ice", candidate.toJSON()); };
+    peer.onicecandidate = ({ candidate }) => { if (candidate && call) void api.signal(call.id, "call.ice", candidate.toJSON()).catch(() => {}); };
     peer.onconnectionstatechange = () => {
       if (!peer || !call) return;
-      if (peer.connectionState === "connected") { clearTimeout(disconnectTimer); setStatus("Đã kết nối"); startDuration(); if (!connectedReported) { connectedReported = true; void api.connected(call.id); } }
+      if (peer.connectionState === "connected") { clearTimeout(disconnectTimer); disconnectTimer = null; recoveries = 0; setStatus("Đã kết nối"); startDuration(); if (!connectedReported) { connectedReported = true; void api.connected(call.id).catch(() => {}); } }
       else if (peer.connectionState === "connecting") setStatus("Đang kết nối…");
-      else if (peer.connectionState === "disconnected") { setStatus("Kết nối gián đoạn…"); disconnectTimer = setTimeout(() => void finish("failed"), 10000); }
-      else if (peer.connectionState === "failed") void finish("failed");
+      else if (["disconnected","failed"].includes(peer.connectionState)) scheduleRecovery();
     };
   }
+  function scheduleRecovery() {
+    if (disconnectTimer !== null || !call || !peer) return;
+    const owner = call;
+    const connection = peer;
+    setStatus("Đang kết nối lại…");
+    disconnectTimer = setTimeout(async () => {
+      disconnectTimer = null;
+      if (call !== owner || peer !== connection || connection.connectionState === "connected") return;
+      if (!owner.isCaller || !owner.accepted || recoveries >= 2) { await finish("failed"); return; }
+      recoveries += 1;
+      try {
+        if (connection.signalingState === "have-local-offer") await connection.setLocalDescription({type:"rollback"});
+        if (call !== owner || peer !== connection) return;
+        await sendOffer(true);
+      } catch (_) {}
+      if (call === owner && connection.connectionState !== "connected") scheduleRecovery();
+    }, owner.isCaller ? 6500 : 24000);
+  }
   function startDuration() { if (durationTimer) return; connectedAt = Date.now(); durationTimer = setInterval(() => { const seconds = Math.floor((Date.now()-connectedAt)/1000); ui.duration.textContent = `${String(Math.floor(seconds/60)).padStart(2,"0")}:${String(seconds%60).padStart(2,"0")}`; },1000); }
-  async function sendOffer() { const offer = await peer.createOffer(); await peer.setLocalDescription(offer); await api.signal(call.id,"call.offer",peer.localDescription.toJSON()); }
+  async function sendOffer(restart = false) {
+    const connection = peer, owner = call;
+    const offer = await connection.createOffer(restart ? {iceRestart:true} : undefined);
+    if (peer !== connection || call !== owner) return;
+    await connection.setLocalDescription(offer);
+    if (peer === connection && call === owner) await api.signal(owner.id,"call.offer",connection.localDescription.toJSON());
+  }
   async function receiveOffer(offer) { await peer.setRemoteDescription(offer); await flushIce(); const answer=await peer.createAnswer();await peer.setLocalDescription(answer);await api.signal(call.id,"call.answer",peer.localDescription.toJSON()); }
-  async function flushIce(){while(pendingIce.length&&peer?.remoteDescription)await peer.addIceCandidate(pendingIce.shift());}
-  function cleanup(){stopRinging();clearInterval(durationTimer);clearTimeout(disconnectTimer);durationTimer=null;disconnectTimer=null;peer?.close();peer=null;stream?.getTracks().forEach((track)=>track.stop());stream=null;ui.local.srcObject=null;ui.remote.srcObject=null;ui.panel.hidden=true;ui.incoming.hidden=true;ui.duration.textContent="00:00";pendingIce=[];connectedReported=false;call=null;}
+  function iceMatchesDescription(connection, candidate) {
+    return !candidate.usernameFragment || connection.remoteDescription?.sdp.includes("a=ice-ufrag:" + candidate.usernameFragment);
+  }
+  async function addIce(candidate) {
+    try { await peer.addIceCandidate(candidate); }
+    catch (error) { if (error.name !== "OperationError") throw error; }
+  }
+  async function flushIce() {
+    const queued = pendingIce;
+    pendingIce = [];
+    for (const candidate of queued) if (peer && iceMatchesDescription(peer,candidate)) await addIce(candidate);
+  }
+  function cleanup(){stopRinging();clearInterval(durationTimer);clearTimeout(disconnectTimer);durationTimer=null;disconnectTimer=null;recoveries=0;peer?.close();peer=null;stream?.getTracks().forEach((track)=>track.stop());stream=null;ui.local.srcObject=null;ui.remote.srcObject=null;ui.resume.hidden=true;ui.panel.hidden=true;ui.incoming.hidden=true;ui.duration.textContent="00:00";pendingIce=[];connectedReported=false;call=null;}
   async function finish(reason=""){const id=call?.id;cleanup();if(id)try{await api.end(id,reason);}catch(_) {}}
   async function reconcile() {
     const observed = call;
@@ -101,8 +140,9 @@
         showError("Kết nối cuộc gọi bị gián đoạn. Vui lòng thử lại.");
         await finish("failed");
       }
-    } catch (_) {
-      if (call === observed) cleanup();
+      if (peer && ["disconnected","failed"].includes(peer.connectionState)) scheduleRecovery();
+    } catch (error) {
+      if (call === observed && [403,404].includes(error.status)) cleanup();
     }
   }
   async function start(thread, mediaType) {
@@ -168,6 +208,7 @@
     if(!call||event.call_id!==call.id)return;
     if (event.type === "call.accepted" && call.isCaller) {
       const outgoing = call;
+      if (outgoing.accepted) return;
       stopRinging();
       outgoing.accepted = true;
       setStatus("Đang kết nối…");
@@ -182,8 +223,8 @@
     else if(event.type==="call.accepted"&&!call.isCaller&&!call.acceptedHere){cleanup()}
     else if(event.type==="call.ended"){const reason=event.end_reason, ended=call;cleanup();if(reason==="rejected")showNotice("Người nhận đã từ chối cuộc gọi.");else if(reason==="missed")showMissedCallNotice(ended)}
     else if(event.type==="call.offer"&&!call.isCaller&&call.acceptedHere)await receiveOffer(event.payload)
-    else if(event.type==="call.answer"&&call.isCaller){await peer.setRemoteDescription(event.payload);await flushIce()}
-    else if(event.type==="call.ice"&&(call.isCaller||call.acceptedHere)){if(peer?.remoteDescription)await peer.addIceCandidate(event.payload);else pendingIce.push(event.payload)}
+    else if(event.type==="call.answer"&&call.isCaller&&peer?.signalingState==="have-local-offer"){await peer.setRemoteDescription(event.payload);await flushIce()}
+    else if(event.type==="call.ice"&&(call.isCaller||call.acceptedHere)){if(peer?.remoteDescription&&iceMatchesDescription(peer,event.payload))await addIce(event.payload);else if(pendingIce.length<128)pendingIce.push(event.payload)}
   }
   window.addEventListener("DOMContentLoaded",()=>{Object.assign(ui,{incoming:byID("incoming-call"),title:byID("incoming-call-title"),kind:byID("incoming-call-kind"),panel:byID("call-panel"),status:byID("call-status"),duration:byID("call-duration"),peer:byID("call-peer-name"),local:byID("local-video"),remote:byID("remote-media"),resume:byID("resume-audio-btn"),mic:byID("mic-btn"),camera:byID("camera-btn")});byID("accept-call-btn").onclick=()=>void accept();byID("reject-call-btn").onclick=()=>{const id=call?.id;cleanup();if(id)void api.reject(id)};byID("end-call-btn").onclick=()=>void finish();ui.mic.onclick=()=>{const track=stream?.getAudioTracks()[0];if(track){track.enabled=!track.enabled;ui.mic.setAttribute("aria-pressed",String(!track.enabled));ui.mic.textContent=track.enabled?"Mic":"Bật mic"}};ui.camera.onclick=()=>{const track=stream?.getVideoTracks()[0];if(track){track.enabled=!track.enabled;ui.camera.setAttribute("aria-pressed",String(!track.enabled));ui.camera.textContent=track.enabled?"Camera":"Bật camera"}};ui.resume.onclick=()=>ui.remote.play().then(()=>ui.resume.hidden=true);});
   window.MiniHermesCalls={start,reconcile,handleEvent:(event)=>{serial=serial.then(()=>handle(event)).catch((error)=>{console.error(error);void finish("failed")})}};
