@@ -534,6 +534,7 @@ function renderThreadHeading() {
     return;
   }
   peerName.textContent = thread ? threadTitle(thread) : "Chọn cuộc trò chuyện";
+  renderThreadColor(cache);
   conversationAvatar.textContent = avatarInitial(threadTitle(thread));
   const group = thread?.kind === "group";
   threadStatus.textContent = group
@@ -801,6 +802,12 @@ function renderPeerList() {
     const identity = document.createElement("span");
     identity.className = "conversation-name";
     identity.append(name);
+    if (thread.kind === "direct" && peerByID(thread.peer?.id)?.contact === "friends") {
+      const indicator = document.createElement("span");
+      indicator.className = "presence conversation-presence";
+      showPresence(indicator,thread.peer.id);
+      identity.append(indicator);
+    }
     if (threadPreference(thread.id)?.pinned_at) {
       const pin = document.createElement("span");
       pin.className = "conversation-muted";
@@ -1631,6 +1638,7 @@ async function syncCurrentConversation() {
 }
 
 function stopWebSocket(resetBackoff = true) {
+  updatePresence(null);
   state.socketGeneration += 1;
   state.socketTicketAbort?.abort();
   state.socketTicketAbort = null;
@@ -1739,6 +1747,10 @@ function handleSocketMessage(data) {
     return;
   }
   if (!event || typeof event !== "object") return;
+  if (event.type === "presence.snapshot" || event.type === "presence.changed") {
+    updatePresence(event);
+    return;
+  }
   if (event.type?.startsWith("call.")) {
     window.MiniHermesCalls?.handleEvent(event);
     if (event.type === "call.ended") {
@@ -1861,6 +1873,7 @@ async function connectWebSocket() {
       }
       clearSocketHealthTimer();
       state.socket = null;
+      updatePresence(null);
       state.socketConnecting = false;
       state.socketSummaryStale = true;
       scheduleReconnect(generation, sessionVersion, token);
@@ -1968,14 +1981,22 @@ function scheduleReadMarker() {
   });
 }
 
-async function sendE2EEFromForm() {
+async function sendE2EEFromForm(retryID = "") {
   const cache = state.currentCache, client = state.e2ee;
   if (!canSendE2EE(cache) || cache.e2eeSending) return;
   const snapshot = conversationSnapshot();
   const content = contentInput.value;
   const replyTo = cache.replyTo;
   const file = selectedAttachmentFile;
-  if (!content.trim() && !file) { showError("Hãy nhập tin nhắn hoặc chọn một tệp."); return; }
+  const draftRevision = cache.draftRevision;
+  const previous = cache.delivery?.attemptedDraft;
+  if (!retryID && cache.delivery?.messageID && previous?.draftRevision === draftRevision &&
+      previous?.content === content && previous?.file === file && previous?.replyTo === replyTo) {
+    retryID = cache.delivery.messageID;
+  }
+  const attemptedDraft = retryID ? cache.delivery?.attemptedDraft : {content,file,replyTo,draftRevision};
+  let messageID = retryID;
+  if (!retryID && !content.trim() && !file) { showError("Hãy nhập tin nhắn hoặc chọn một tệp."); return; }
   cache.draftContent = content;
   cache.e2eeSending = true;
   cache.delivery = {text:"Đang gửi…"};
@@ -1983,7 +2004,7 @@ async function sendE2EEFromForm() {
   showError("");
   try {
     let plaintext = content, attachmentIDs = [];
-    if (file) {
+    if (file && !retryID) {
       let prepared = cache.preparedAttachment;
       if (!prepared || prepared.file !== file || prepared.text !== content) {
         setComposerDelivery(cache,{text:"Đang chuẩn bị tệp…",upload:true});
@@ -2000,22 +2021,28 @@ async function sendE2EEFromForm() {
       attachmentIDs = prepared.attachmentIDs;
     }
     setComposerDelivery(cache,{text:"Đang gửi…"});
-    const message = await client.send(structuredClone(cache.summary), plaintext, attachmentIDs, replyTo);
+    const message = retryID ? (replyOriginal(cache,retryID) || await client.retry(retryID)) :
+      await client.send(structuredClone(cache.summary), plaintext, attachmentIDs, replyTo, id => { messageID = id; });
     if (!membershipSnapshotMatches(snapshot) || state.e2ee !== client) return;
     cache.delivery = null;
     const accepted = acceptMessage(message);
     if (!accepted.conflict) updateThreadFromMessage(message);
-    if (cache.draftContent === content) cache.draftContent = "";
-    cache.preparedAttachment = null;
-    if (cache.replyTo === replyTo) cache.replyTo = "";
+    const unchangedDraft = attemptedDraft && cache.draftRevision === attemptedDraft.draftRevision &&
+      cache.draftContent === attemptedDraft.content && cache.replyTo === attemptedDraft.replyTo &&
+      (state.currentCache !== cache || selectedAttachmentFile === attemptedDraft.file);
+    if (unchangedDraft) {
+      cache.draftContent = "";
+      cache.preparedAttachment = null;
+      if (cache.replyTo === replyTo) cache.replyTo = "";
+    }
     if (state.currentCache === cache) {
-      if (contentInput.value === content) contentInput.value = "";
-      if (selectedAttachmentFile === file) clearSelectedAttachment();
+      if (unchangedDraft && contentInput.value === content) contentInput.value = "";
+      if (unchangedDraft && selectedAttachmentFile === file) clearSelectedAttachment();
       renderMessages(currentConversationMatches(snapshot) ? "bottom" : "new");
     }
   } catch (error) {
     if (membershipSnapshotMatches(snapshot) && state.currentCache === cache && state.e2ee === client) {
-      cache.delivery = {text:errorMessage(error),retry:true};
+      cache.delivery = {text:errorMessage(error),retry:true,messageID,attemptedDraft};
     }
   } finally {
     cache.e2eeSending = false;
@@ -2057,7 +2084,9 @@ async function sendVoiceDraft() {
       draft.prepared = prepared;
     }
     setComposerDelivery(cache,{text:"Đang gửi…"});
-    const message = await client.send(structuredClone(cache.summary), prepared.plaintext, prepared.attachmentIDs, replyTo);
+    const message = draft.messageID ? (replyOriginal(cache,draft.messageID) || await client.retry(draft.messageID)) :
+      await client.send(structuredClone(cache.summary), prepared.plaintext, prepared.attachmentIDs, replyTo,
+        id => { draft.messageID = id; });
     if (!membershipSnapshotMatches(snapshot) || state.e2ee !== client) return;
     cache.delivery = null;
     const accepted = acceptMessage(message);
@@ -2199,6 +2228,7 @@ async function openThread(threadID) {
   if (state.currentCache === cache) {
     void window.MiniHermesGroupCalls?.observeThread(cache.summary, state.currentUserID);
     void refreshPins(cache);
+    void loadSavedMessages(cache).catch(() => {});
     if (cache.summary.kind === "group" && (!cache.members || cache.membersDirty)) void loadMembers(cache);
     void flushReadMarker();
     if (!contentInput.disabled && (document.activeElement === previousFocus || document.activeElement === document.body)) {
@@ -3135,6 +3165,7 @@ messageForm.addEventListener("submit", async (event) => {
   }
   cache.draftContent = content;
   pending.inFlight = true;
+  const draftRevision = cache.draftRevision;
   cache.delivery = {text:"Đang gửi…"};
   updateSendButton();
   showError("");
@@ -3148,13 +3179,13 @@ messageForm.addEventListener("submit", async (event) => {
       cache.pendingSend = null;
     }
     if (cache.replyTo === pending.replyTo) cache.replyTo = "";
-    if (cache.draftContent === pending.content) {
+    if (cache.draftRevision === draftRevision && cache.draftContent === pending.content) {
       cache.draftContent = "";
     }
     const accepted = acceptMessage(message);
     if (!accepted.conflict) updateThreadFromMessage(message);
     if (state.currentCache === cache) {
-      if (contentInput.value === pending.content) {
+      if (cache.draftRevision === draftRevision && contentInput.value === pending.content) {
         contentInput.value = "";
       } else {
         cache.draftContent = contentInput.value;
@@ -3197,6 +3228,7 @@ contentInput.addEventListener("input", () => {
   const cache = state.currentCache;
   if (!cache) return;
   cache.draftContent = contentInput.value;
+  cache.draftRevision = (cache.draftRevision || 0) + 1;
   if (cache.pendingSend && contentInput.value !== cache.pendingSend.content) {
     showError(pendingSendMismatchMessage);
   } else if (errorElement.textContent === pendingSendMismatchMessage) {

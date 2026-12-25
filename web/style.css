@@ -978,3 +978,14 @@ button.conversation-tool-row:hover { background:#e6effe; }
 .sidebar-title-row h1 { font-size: 1.15rem; }
 .sidebar-title-row .primary-icon { padding-inline: 8px; gap: 4px; font-size: .75rem; }
 @media (max-width: 680px) { .chat-workspace:has(.active-conversation[hidden]) { display: none; } }
+
+[data-chat-color="blue"] { --chat-accent: #2563eb; }
+[data-chat-color="violet"] { --chat-accent: #6d28d9; }
+[data-chat-color="teal"] { --chat-accent: #0f766e; }
+[data-chat-color="rose"] { --chat-accent: #be185d; }
+[data-chat-color="slate"] { --chat-accent: #475569; }
+.active-conversation .message.sent { background-color: var(--chat-accent, #2563eb); }
+.chat-color-option .conversation-tool-row { border-inline-start: 5px solid var(--chat-accent); }
+.presence[hidden] { display: none; }
+.conversation-presence { margin: 0; flex: 0 0 auto; }
+.contact-actions [data-action="remove-friend"] { color: #b91c1c; }

@@ -159,6 +159,11 @@ func change(ctx context.Context, tx pgx.Tx, actor, peer int64, action string) er
 			return ErrRequest
 		}
 		update = "friend_sender=NULL"
+	case "remove-friend":
+		if !p.friends {
+			return nil
+		}
+		update = "friends=false,friend_sender=NULL"
 	case "accept-friend":
 		if p.friends {
 			return nil

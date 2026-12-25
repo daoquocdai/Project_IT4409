@@ -284,6 +284,8 @@ test("fixed multi-device sessions, concurrent initialization, password recovery 
   await assert.rejects(() => a2.send(toB(), "retry unchanged"), /response lost/);
   const pending = a2.snapshot().pending[0];
   const original = api.log.filter((item) => item.body?.message_id === pending.message_id).at(-1).raw;
+  const separate = await a2.send(toB(), "retry unchanged");
+  assert.notEqual(separate.id, pending.message_id, "a new send must not reuse the earlier pending message");
   const retried = await a2.retry(pending.message_id);
   assert.equal(retried.id, pending.message_id);
   assert.equal(api.log.filter((item) => item.body?.message_id === pending.message_id).at(-1).raw, original);
@@ -1227,6 +1229,9 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     const organization = (await a2.request("/chat/notifications")).preferences.find(item=>item.thread_id===group.id);
     assert.equal(organization.pinned_at,pinPreference.pinned_at);
     assert.equal(organization.archived,true);
+    await a1.request(groupPath+"/preferences",{method:"PUT",body:JSON.stringify({color:"teal"})});
+    assert.equal((await a2.request("/chat/notifications")).preferences.find(item=>item.thread_id===group.id).color,"teal");
+    assert.ok(!(await b1.request("/chat/notifications")).preferences.some(item=>item.thread_id===group.id && item.color==="teal"));
     assert.ok(!(await b1.request("/chat/notifications")).preferences.some(item=>item.thread_id===group.id));
     await assert.rejects(recovered.request(groupPath+"/preferences",{method:"PUT",body:JSON.stringify({pinned:true})}),{status:404});
     const restored = await a1.request(groupPath+"/preferences",{method:"PUT",body:JSON.stringify({archived:false})});
@@ -1315,6 +1320,13 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     await b1.request(groupPath+"/group",{method:"DELETE"});
     for(const account of [b1,a1,recovered]) assert.ok(!(await account.request("/threads")).some(t=>t.id===group.id));
     const directPath = "/threads/"+thread.id;
+    const saved = directPath+"/saved";
+    await a1.request(saved+"/"+directReply.id,{method:"PUT"});
+    await a1.request(saved+"/"+directReply.id,{method:"PUT"});
+    assert.deepEqual((await a2.request(saved)).map(item=>item.id),[directReply.id]);
+    assert.deepEqual(await b1.request(saved),[]);
+    await a2.request(saved+"/"+directReply.id,{method:"DELETE"});
+    assert.deepEqual(await a1.request(saved),[]);
     const cleared = await a1.request(directPath+"/history",{method:"DELETE"});
     assert.ok(cleared.cleared_through > 0);
     assert.equal((await a2.request("/chat/notifications")).cleared[thread.id],cleared.cleared_through);
@@ -1330,6 +1342,10 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     const shown = (await a1.request("/threads")).find(room=>room.id===thread.id);
     assert.equal(shown.unread_count,1);
     assert.equal(shown.cleared_through,cleared.cleared_through);
+    await b1.request("/contacts/"+a1.id+"/remove-friend",{method:"POST"});
+    const formerFriend = (await a1.request("/users")).find(person=>person.id===b1.id);
+    assert.equal(formerFriend.contact,"none");
+    assert.equal(formerFriend.inbox,"accepted");
     assert.equal(JSON.stringify(calls).includes(password), false);
     assert.equal(calls.some((item) => item.body?.includes('"vault_key"')), false);
   } finally {

@@ -151,7 +151,7 @@ func (h *Handler) Signal(c *gin.Context) {
 		write(c, ErrForbidden)
 		return
 	}
-	if (b.Type == "call.offer" || b.Type == "call.answer") && v.Status != "connecting" || b.Type == "call.ice" && v.Status != "connecting" && v.Status != "active" {
+	if v.Status != "connecting" && v.Status != "active" {
 		write(c, ErrConflict)
 		return
 	}

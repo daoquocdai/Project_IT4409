@@ -44,6 +44,9 @@ func (h Handler) Register(r *gin.RouterGroup) {
 	r.GET("/threads/:id/pins", h.Pins)
 	r.PUT("/threads/:id/pins/:message", h.setPin(true))
 	r.DELETE("/threads/:id/pins/:message", h.setPin(false))
+	r.GET("/threads/:id/saved", h.SavedMessages)
+	r.PUT("/threads/:id/saved/:message", h.setSavedMessage(true))
+	r.DELETE("/threads/:id/saved/:message", h.setSavedMessage(false))
 	r.GET("/threads/:id/activity", h.Activity)
 	r.PUT("/threads/:id/mute", h.Mute)
 	r.PUT("/threads/:id/preferences", h.ThreadPreference)
@@ -343,15 +346,15 @@ func (h Handler) notifications(ctx context.Context, actor string) (notifications
 	if err = rows.Err(); err != nil {
 		return out, err
 	}
-	rows, err = h.Pool.Query(ctx, `SELECT t.external_id::text,p.pinned_at,p.archived_at IS NOT NULL
+	rows, err = h.Pool.Query(ctx, `SELECT t.external_id::text,p.pinned_at,p.archived_at IS NOT NULL,p.color
  FROM thread_preferences p JOIN threads t ON t.id=p.thread_id JOIN users u ON u.id=p.user_id
- WHERE u.external_id=$1 AND (p.pinned_at IS NOT NULL OR p.archived_at IS NOT NULL) ORDER BY t.external_id`, actor)
+ WHERE u.external_id=$1 AND (p.pinned_at IS NOT NULL OR p.archived_at IS NOT NULL OR p.color<>'blue') ORDER BY t.external_id`, actor)
 	if err != nil {
 		return out, err
 	}
 	for rows.Next() {
 		var pref threadPreference
-		if err = rows.Scan(&pref.ID, &pref.PinnedAt, &pref.Archived); err != nil {
+		if err = rows.Scan(&pref.ID, &pref.PinnedAt, &pref.Archived, &pref.Color); err != nil {
 			rows.Close()
 			return out, err
 		}
