@@ -49,8 +49,12 @@ function browserFixture(fetchAPI, cache = new Map()) {
         if (selector === "[data-presence-user-id]") return descendants.filter((child) => "presenceUserId" in child.dataset);
         return descendants;
       },
-      querySelector(selector) { return selector === ".message:last-child"
-        ? this.children.filter((item) => item.dataset?.seq).at(-1) : null; },
+      querySelector(selector) {
+        if (selector === ".message:last-child") return this.children.filter(item => item.dataset?.seq).at(-1);
+        const session = selector.match(/^\[data-session-id="([^"]+)"\]$/);
+        if (session) return this.children.find(item => item.dataset?.sessionId === session[1]) || null;
+        return this.children.find(item => item.tag === selector) || null;
+      },
       getBoundingClientRect() { return { top: 0, bottom: 100, left: 0, right: 100 }; } };
   }
   const nodes = new Map([...fs.readFileSync(path.join(__dirname, "app.html"), "utf8")
@@ -127,6 +131,66 @@ function sentMessage(call, seq = 1) {
   return { id: call.body.message_id, thread_id: T, sender_id: A, seq, kind: "text", content_format: "plaintext",
     content: call.body.content, created_at: "2026-10-11T00:00:00Z" };
 }
+
+test("typing status stays in its conversation and clears when the sender posts", () => {
+  const ui = frontendFixture(() => apiResponse(null,204));
+  const typing = { type:"thread.typing", thread_id:T, sender_id:B, recipient_id:A, expires_at:Date.now() + 5000 };
+  const status = ui.nodes.get("typing-status");
+  ui.socketEvent({ ...typing, thread_id:OFFLINE });
+  assert.equal(status.hidden,true);
+  ui.socketEvent(typing);
+  assert.equal(status.hidden,false);
+  assert.match(status.textContent,/bob đang nhập/i);
+  ui.socketEvent({ ...sentMessage({body:{message_id:crypto.randomUUID(),content:"test"}}),
+    type:"message.created", message_id:crypto.randomUUID(), sender_id:B, recipient_id:A });
+  assert.equal(status.hidden,true);
+  ui.socketEvent({ ...typing, expires_at:Date.now() - 50 });
+  assert.equal(status.hidden,true);
+});
+
+test("a group video call receives video without a camera and negotiates with each participant independently", async () => {
+  const ui = browserFixture(async () => apiResponse(null,204));
+  const created = [], sent = [], slow = deferred();
+  const attempt = {id:"room",thread_id:T,media_type:"video",status:"open",version:1};
+  const participants = ["a","b","z"].map(session_id => ({session_id,status:"ready",name:session_id}));
+  ui.context.navigator = {mediaDevices:{async getUserMedia({video}) {
+    if (video) throw Object.assign(new Error("camera unavailable"),{name:"NotFoundError"});
+    return {getTracks:() => [{kind:"audio"}],getVideoTracks:() => []};
+  }}};
+  ui.context.CSS = {escape:value => value};
+  ui.context.MediaStream = class {};
+  ui.context.RTCPeerConnection = class {
+    constructor() { this.transceivers = []; created.push(this); }
+    addTrack() {}
+    addTransceiver(kind, options) { this.transceivers.push([kind,options.direction]); }
+    async setRemoteDescription(description) { this.remoteDescription = description; }
+    async createAnswer() { return {type:"answer",sdp:"answer"}; }
+    async setLocalDescription(description) { this.localDescription = {toJSON:() => description}; }
+  };
+  ui.context.window.MiniHermesCallAPI = {
+    groupCreate: async () => attempt,
+    groupJoin: async () => ({...attempt,participants,self_session_id:"z"}),
+    groupReady: async () => ({...attempt,participants}),
+    async groupSignal(_,type,source,target,payload) {
+      sent.push({type,source,target,payload});
+      if (target === "a") await slow.promise;
+    }
+  };
+  ui.run(fs.readFileSync(path.join(__dirname,"group-call-manager.js"),"utf8"));
+  ui.windowEvents.DOMContentLoaded();
+  const manager = ui.context.window.MiniHermesGroupCalls;
+  await manager.start({id:T,kind:"group"},"video",A);
+  assert.equal(created.length,2);
+  assert.deepEqual(created.map(peer => peer.transceivers),[[["video","recvonly"]],[["video","recvonly"]]]);
+  assert.equal(ui.nodes.get("group-camera-btn").hidden,true);
+  for (const sender of ["a","b"]) manager.handleEvent({
+    type:"group-call.offer",call_id:attempt.id,from_session_id:sender,target_session_id:"z",
+    payload:{type:"offer",sdp:"offer-"+sender,offer_id:"id-"+sender}
+  });
+  await new Promise(setImmediate);
+  assert.deepEqual(sent.map(item => [item.target,item.payload.offer_id]),[["a","id-a"],["b","id-b"]]);
+  slow.resolve();
+});
 
 async function proposeSession(client, thread) {
   const context = { thread_id: thread.id, epoch_id: crypto.randomUUID(),
@@ -1109,6 +1173,17 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     await assert.rejects(a1.request("/threads/"+emptyGroup.id+"/members",{method:"POST",body:JSON.stringify({user_id:b1.id})}),{status:403});
     await a1.request("/threads/"+emptyGroup.id+"/group",{method:"DELETE"});
     await b1.request("/contacts/"+a1.id+"/accept-friend", {method:"POST"});
+    await a1.request("/threads/"+thread.id+"/typing",{method:"POST"});
+    const typingDeadline = Date.now() + 5000;
+    while (!eventsB.some(event => event.type === "thread.typing") && Date.now() < typingDeadline) {
+      await new Promise(resolve => setTimeout(resolve,20));
+    }
+    const typing = eventsB.find(event => event.type === "thread.typing");
+    assert.equal(typing?.sender_id,a1.id);
+    assert.equal(typing?.thread_id,thread.id);
+    assert.equal(typing?.recipient_id,b1.id);
+    assert.ok(!Object.hasOwn(typing,"content"));
+    assert.ok(!eventsA2.some(event => event.type === "thread.typing"));
     const requestID = crypto.randomUUID();
     const createdCall = await a1.request("/threads/" + thread.id + "/calls", { method: "POST",
       body: JSON.stringify({ mediaType: "audio", clientRequestId: requestID }) });
@@ -1327,11 +1402,40 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     assert.deepEqual(await b1.request(saved),[]);
     await a2.request(saved+"/"+directReply.id,{method:"DELETE"});
     assert.deepEqual(await a1.request(saved),[]);
+    const file = new TextEncoder().encode("Saved attachment fixture");
+    const key = await crypto.subtle.generateKey({name:"AES-GCM",length:256},true,["encrypt","decrypt"]);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const encrypted = await crypto.subtle.encrypt({name:"AES-GCM",iv},key,file);
+    const form = new FormData();
+    form.append("file",new Blob([encrypted]),"attachment.bin");
+    const uploadFile = await nativeFetch(base+directPath+"/attachments",{
+      method:"POST",headers:{Authorization:"Bearer "+a1.token},body:form
+    });
+    assert.ok(uploadFile.ok);
+    const {attachmentId} = await uploadFile.json();
+    const fileMessage = await a1.client.send(ab,JSON.stringify({
+      version:1,type:"attachment",text:"",attachments:[{
+        algorithm:"AES-256-GCM",attachmentId,key:Buffer.from(await crypto.subtle.exportKey("raw",key)).toString("base64"),
+        iv:Buffer.from(iv).toString("base64"),name:"fixture.txt",mimeType:"text/plain",sizeBytes:file.byteLength
+      }]
+    }),[attachmentId]);
+    await a1.request(saved+"/"+fileMessage.id,{method:"PUT"});
+    assert.deepEqual((await a2.request(saved)).map(item=>item.id),[fileMessage.id]);
+    const historyCopy = (await a2.request(directPath+"/messages?limit=100")).messages.find(item=>item.id===fileMessage.id);
+    const descriptor = JSON.parse((await a2.client.receive(ab,historyCopy)).plaintext).attachments[0];
+    const fileResponse = await nativeFetch(base+"/attachments/"+descriptor.attachmentId+"/content",{
+      headers:{Authorization:"Bearer "+a2.token}
+    });
+    assert.equal(fileResponse.status,200);
+    const keyCopy = await crypto.subtle.importKey("raw",Buffer.from(descriptor.key,"base64"),"AES-GCM",false,["decrypt"]);
+    const originalFile = await crypto.subtle.decrypt({name:"AES-GCM",iv:Buffer.from(descriptor.iv,"base64")},keyCopy,await fileResponse.arrayBuffer());
+    assert.deepEqual(new Uint8Array(originalFile),file);
     const cleared = await a1.request(directPath+"/history",{method:"DELETE"});
     assert.ok(cleared.cleared_through > 0);
     assert.equal((await a2.request("/chat/notifications")).cleared[thread.id],cleared.cleared_through);
     assert.ok(!(await a2.request("/threads")).some(room=>room.id===thread.id));
     assert.equal((await a2.request(directPath+"/messages")).messages.length,0);
+    assert.deepEqual(await a2.request(saved),[]);
     assert.ok((await b1.request(directPath+"/messages")).messages.length>0);
     const reopened = await a1.request("/threads/direct",{method:"POST",body:JSON.stringify({peer_id:b1.id})});
     assert.equal(reopened.id,thread.id);

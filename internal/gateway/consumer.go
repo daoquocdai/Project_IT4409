@@ -121,6 +121,9 @@ func (c *Consumer) handleStreams(ctx context.Context, streams []redis.XStream) e
 			if err := c.client.XAck(ctx, c.stream, c.group, entry.ID).Err(); err != nil {
 				return fmt.Errorf("ack entry id=%s: %w", entry.ID, err)
 			}
+			if entry.Values["event"] == "thread.typing" {
+				_ = c.client.XDel(ctx, c.stream, entry.ID).Err()
+			}
 		}
 	}
 	return nil
@@ -156,9 +159,36 @@ func decode(values map[string]interface{}) (decodedEvent, error) {
 		return decodeCallEvent(typeName, values)
 	case "group-call.started", "group-call.participant-ready", "group-call.participant-left", "group-call.ended", "group-call.offer", "group-call.answer", "group-call.ice":
 		return decodeCallEvent(typeName, values)
+	case "thread.typing":
+		return decodeTypingEvent(values)
 	default:
 		return decodedEvent{}, fmt.Errorf("unsupported event type")
 	}
+}
+
+func decodeTypingEvent(values map[string]interface{}) (decodedEvent, error) {
+	threadID, _ := values["thread_id"].(string)
+	sender, _ := values["sender_id"].(string)
+	expiresText, _ := values["expires_at"].(string)
+	ids, _ := values["recipient_ids"].(string)
+	var recipients []string
+	expires, err := strconv.ParseInt(expiresText, 10, 64)
+	if err != nil || !validPublicUUID(threadID) || !validPublicUUID(sender) ||
+		json.Unmarshal([]byte(ids), &recipients) != nil || len(recipients) == 0 {
+		return decodedEvent{}, fmt.Errorf("invalid typing event")
+	}
+	for _, id := range recipients {
+		if !validPublicUUID(id) || id == sender {
+			return decodedEvent{}, fmt.Errorf("invalid typing recipient")
+		}
+	}
+	if expires <= time.Now().UnixMilli() {
+		return decodedEvent{raw: map[string]any{}, recipients: nil}, nil
+	}
+	return decodedEvent{
+		raw: map[string]any{"type": "thread.typing", "thread_id": threadID, "sender_id": sender, "expires_at": expires},
+		recipients: recipients,
+	}, nil
 }
 
 func decodeCallEvent(eventType string, values map[string]interface{}) (decodedEvent, error) {

@@ -83,7 +83,7 @@
   function ensurePeer(remoteID) {
     if (peers.has(remoteID)) return peers.get(remoteID);
     const pc = new RTCPeerConnection({ iceServers: currentCall.ice_servers || [{ urls: ["stun:stun.l.google.com:19302"] }] });
-    const state = { pc, pendingIce: [], queue: Promise.resolve(), offerStarted: false, closed: false, restartTimer:null, retries:0 };
+    const state = { pc, pendingIce: [], queue: Promise.resolve(), offerStarted: false, offerID: "", closed: false, restartTimer:null, retries:0 };
     const remoteVideo = new MediaStream(), remoteAudio = new MediaStream();
     const tile = mountTile(remoteID, participant(remoteID)?.name);
     const video = tile.querySelector("video"), audio = document.createElement("audio");
@@ -115,7 +115,12 @@
         clearTimeout(state.restartTimer); state.restartTimer = null; state.retries = 0;
       } else if (["disconnected","failed"].includes(pc.connectionState)) scheduleRestart(remoteID);
     };
-    localStream.getTracks().forEach((track) => pc.addTrack(track, localStream)); peers.set(remoteID, state); return state;
+    localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
+    if (currentCall.media_type === "video" && !localStream.getVideoTracks().length) {
+      pc.addTransceiver("video", { direction:"recvonly" });
+    }
+    peers.set(remoteID, state);
+    return state;
   }
   function enqueue(remoteID, task) {
     const state = ensurePeer(remoteID);
@@ -145,7 +150,11 @@
       if (pc.signalingState !== "stable") return;
       const offer = await pc.createOffer(restart ? {iceRestart:true} : undefined);
       await pc.setLocalDescription(offer);
-      if (!state.closed && currentCall) await api.groupSignal(currentCall.id, "group-call.offer", currentCall.selfSessionId, remoteID, pc.localDescription.toJSON());
+      state.offerID = crypto.randomUUID();
+      if (!state.closed && currentCall) {
+        await api.groupSignal(currentCall.id, "group-call.offer", currentCall.selfSessionId, remoteID,
+          { ...pc.localDescription.toJSON(), offer_id: state.offerID });
+      }
       if (!restart && pc.connectionState !== "connected") scheduleRestart(remoteID);
     });
   }
@@ -179,15 +188,19 @@
       applySnapshot(latest);
       if (participant(remoteID)?.status !== "ready") return;
     }
-    await enqueue(remoteID, async state => {
+    // A slow answer request for one participant must not pause the other peers.
+    void enqueue(remoteID, async state => {
       const {pc} = state;
       if (event.type === "group-call.offer") {
         await pc.setRemoteDescription(event.payload);
         await flushIce(state);
         await pc.setLocalDescription(await pc.createAnswer());
-        if (!state.closed) await api.groupSignal(call.id,"group-call.answer",call.selfSessionId,remoteID,pc.localDescription.toJSON());
+        if (!state.closed) {
+          await api.groupSignal(call.id,"group-call.answer",call.selfSessionId,remoteID,
+            { ...pc.localDescription.toJSON(), offer_id: event.payload.offer_id });
+        }
       } else if (event.type === "group-call.answer") {
-        if (pc.signalingState !== "have-local-offer") return;
+        if (pc.signalingState !== "have-local-offer" || (event.payload.offer_id && event.payload.offer_id !== state.offerID)) return;
         await pc.setRemoteDescription(event.payload);
         await flushIce(state);
       } else if (pc.remoteDescription && iceMatchesDescription(state,event.payload)) await addIce(state,event.payload);

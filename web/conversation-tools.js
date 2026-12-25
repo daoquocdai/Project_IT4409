@@ -8,6 +8,64 @@ let toolView = null;
 let notifications = { muted: [], mute_until: {}, mentions: [] };
 let notificationRequest = null;
 let threadPreferences = new Map();
+const typingStatus = document.querySelector("#typing-status");
+const typingUsers = new Map();
+let typingThread = "", typingTimer = null, nextTypingSignal = 0;
+
+function renderTypingStatus() {
+  clearTimeout(typingTimer);
+  const cache = state.currentCache;
+  const thread = cache?.active ? cache.threadID : "";
+  if (thread !== typingThread) {
+    typingUsers.clear();
+    typingThread = thread;
+  }
+  const now = Date.now();
+  for (const [id, expires] of typingUsers) {
+    if (expires <= now || unavailable(peerByID(id))) typingUsers.delete(id);
+  }
+  const names = [...typingUsers.keys()].map(id =>
+    cache.members?.find(member => member.id === id)?.nickname || displayName(id));
+  typingStatus.hidden = !names.length;
+  const label = names.length > 2 ? `${names.length} người đang nhập…` :
+    names.length ? `${names.join(", ")} đang nhập…` : "";
+  if (typingStatus.textContent !== label) typingStatus.textContent = label;
+  if (names.length) {
+    typingTimer = setTimeout(renderTypingStatus,Math.max(0,Math.min(...typingUsers.values()) - now));
+  }
+}
+
+function receiveTypingStatus(event) {
+  if (event.recipient_id !== state.currentUserID || event.sender_id === state.currentUserID ||
+      event.thread_id !== typingThread || !typingThread || typeof event.sender_id !== "string") return;
+  const cache = state.currentCache;
+  if (!cache?.active || cache.threadID !== event.thread_id) return;
+  if (cache.summary.kind === "direct" && cache.summary.peer?.id !== event.sender_id) return;
+  const expires = Number(event.expires_at), now = Date.now();
+  if (!Number.isSafeInteger(expires) || expires <= now) return;
+  const until = Math.min(expires,now + 6000);
+  if (until <= (typingUsers.get(event.sender_id) || 0)) return;
+  typingUsers.set(event.sender_id,until);
+  renderTypingStatus();
+}
+
+function clearTypingStatus(event = null) {
+  if (!event) {
+    typingUsers.clear();
+    nextTypingSignal = 0;
+  } else if (event.thread_id !== typingThread || !typingUsers.delete(event.sender_id)) return;
+  renderTypingStatus();
+}
+
+function notifyTyping(cache) {
+  if (document.visibilityState === "hidden" || !contentInput.value.trim() || Date.now() < nextTypingSignal) return;
+  if (cache.summary?.kind === "direct") {
+    const peer = peerByID(cache.summary.peer?.id);
+    if (!canSendE2EE(cache) || (peer?.contact !== "friends" && peer?.inbox !== "accepted")) return;
+  } else if (!canSendPlaintext(cache)) return;
+  nextTypingSignal = Date.now() + 2400;
+  void apiRequest(`/threads/${cache.threadID}/typing`, { method:"POST" }).catch(() => {});
+}
 
 function threadPreference(id) { return threadPreferences.get(id); }
 
