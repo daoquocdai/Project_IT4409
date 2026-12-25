@@ -5,39 +5,43 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Đăng nhập vào Mini Hermes để tiếp tục trò chuyện realtime và đồng bộ khóa mã hóa đầu cuối.">
   <title>Đăng nhập | Mini Hermes</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/site.css?v=20261019">
+  <script src="/theme.js?v=2"></script>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/design.css?v=2">
+  <link rel="stylesheet" href="/site.css?v=hermes2">
   <link rel="icon" href="/hermes-mark.svg">
-  <link rel="stylesheet" href="/social-chat.css?v=1">
 </head>
 <body class="auth-page" data-auth-page="login">
   <main class="auth-shell"> 
     <a class="brand auth-brand" href="/" aria-label="Mini Hermes — về trang chủ"><img class="hermes-mark" src="/hermes-mark.svg" width="42" height="42" alt=""><span>Mini Hermes</span></a>
     <div class="hermes-poster" aria-hidden="true">
-          <div><span>H</span>Đà Lạt cuối tuần này nha! 🌲</div>
-          <div>Chốt kèo luôn! 🛵<span>M</span></div>
+          <div>Đà Lạt cuối tuần này nha?</div>
+          <div>Chốt luôn! Hẹn ở bến xe.</div>
         </div>
     <section class="auth-card" aria-labelledby="auth-title">
-      <div class="auth-heading"><p class="kicker">Đăng nhập</p><h1 id="auth-title">Chào bạn trở lại!</h1><p>Hội bạn đang chờ bạn đấy.</p></div>
+      <div class="auth-heading"><h1 id="auth-title">Chào bạn trở lại!</h1><p>Đăng nhập để tiếp tục trò chuyện.</p></div>
       <p id="notice" class="form-message success" role="status" hidden></p>
-      <p id="error" class="form-message error" role="alert" hidden></p>
       <form id="login-form">
         <label for="login-username">Tên tài khoản</label>
         <input id="login-username" name="username" autocomplete="username" maxlength="50" required autofocus>
         <label for="login-password">Mật khẩu</label>
-        <input id="login-password" name="password" type="password" autocomplete="current-password" minlength="8" required>
+        <div class="password-field">
+          <input id="login-password" name="password" type="password" autocomplete="current-password" minlength="8" required>
+          <button type="button" class="password-toggle" aria-label="Hiện mật khẩu" title="Hiện mật khẩu" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M3 3l18 18"/></svg>
+          </button>
+        </div>
+        <p id="error" class="form-message error" role="alert" hidden></p>
         <button id="login-button" class="button button-primary auth-submit" type="submit">Đăng nhập</button>
       </form>
       <p class="auth-switch">Chưa có tài khoản? <a href="/register">Đăng ký ngay</a></p>
+      <a class="back-home" href="/">← Về trang chủ</a>
     </section>
-    <a class="back-home" href="/">← Quay về trang chủ</a>
   </main>
   <!-- Load Go WASM E2EE bridge before the authentication form controller -->
   <script src="/wasm_exec.js?v=20261009-v2" defer></script>
   <script src="/e2ee-wasm.js?v=20261009-v2" defer></script>
   <script src="/e2ee.js?v=20261009-v2" defer></script>
-  <script src="/auth.js?v=contacts2" defer></script>
+  <script src="/auth.js?v=hermes2" defer></script>
 </body>
 </html>

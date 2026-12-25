@@ -1170,6 +1170,30 @@ test("group composer preserves reply and mentions in the send payload", async ()
   assert.equal(ui.run("state.currentCache.messages.get(2).reply_to"),OFFLINE);
 });
 
+test("group actions are available with the drawer closed and hidden for a direct chat", () => {
+  const ui = frontendFixture(() => { throw new Error("unexpected request"); });
+  ui.run("membersPanel.hidden = true; renderThreadHeading()");
+  assert.equal(ui.nodes.get("mention-member").hidden, false);
+  assert.equal(ui.nodes.get("create-poll").hidden, false);
+  ui.run('contentInput.value = "Draft"; updateSendButton()');
+  assert.equal(ui.nodes.get("create-poll").hidden, true);
+  ui.run('state.currentCache.summary = {...fixtureThread, kind:"direct", peer:fixtureUsers[1]}; renderThreadHeading()');
+  assert.equal(ui.nodes.get("mention-member").hidden, true);
+});
+
+test("a multi-file draft supports removing one file and survives an invalid replacement", () => {
+  const ui = frontendFixture(() => { throw new Error("unexpected request"); });
+  ui.run('selectFiles([{name:"a.pdf",size:12},{name:"b.pdf",size:18}])');
+  const tray = ui.nodes.get("draft-files");
+  assert.equal(tray.children.length, 2);
+  tray.children[0].events.click();
+  assert.equal(ui.nodes.get("attachment-name").textContent, "b.pdf");
+  assert.equal(tray.hidden, true);
+  ui.run('selectFiles([{name:"empty",size:0}])');
+  assert.equal(ui.run("selectedAttachmentFile.name"), "b.pdf");
+  assert.equal(ui.calls.length, 0);
+});
+
 test("shared library lists links separately and hides recalled content", () => {
   const ui = frontendFixture(() => { throw new Error("unexpected API request"); });
   ui.run(`const sharedCache=state.currentCache;
@@ -1222,6 +1246,9 @@ test("conversation search loads older group history without transmitting the que
   assert.equal(query.value, "");
   assert.equal(ui.run("state.currentCache.searchHighlightSeq"), 3);
   assert.equal(ui.nodes.get("history").children.find(row => row.dataset.seq === "3").scrolled, true);
+  ui.nodes.get("open-thread-search").events.click();
+  assert.equal(query.value, "a.1");
+  assert.equal(ui.calls.length, 1);
 });
 
 test("conversation search indexes only locally decrypted, non-recalled direct messages", () => {

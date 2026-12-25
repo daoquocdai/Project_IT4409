@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mini Hermes · Đề xuất giao diện</title>
+<link rel="icon" href="../web/hermes-mark.svg">
+<link rel="stylesheet" href="../web/fonts/fonts.css">
+<style>
+*{box-sizing:border-box}
+:root{--ink:#24213d;--mute:#64637b;--paper:#f7f7fb;--line:#e5e4ef;--violet:#623de0;--tint:#efebff;--red:#b63048;--green:#117768}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 "Be Vietnam Pro","Segoe UI",Arial,sans-serif}
+h1,h2,h3,p{margin:0}a{color:var(--violet);text-decoration:none}button,select{font:inherit;color:inherit;cursor:pointer;background:white;border:1px solid var(--line);border-radius:9px;padding:7px 12px}button:hover,a:hover{color:#4822ba;background:var(--tint)}
+:focus-visible{outline:3px solid #9778ff;outline-offset:2px}
+aside{width:262px;position:fixed;inset:0 auto 0 0;background:white;border-right:1px solid var(--line);overflow:auto;padding:18px 13px}
+.logo,.line,.tools,header,.row,.tabs,.rail,.send,.hero,.intro,.stage,.navlinks,.mini,.head,.actions{display:flex;align-items:center;gap:10px}
+.logo{font-weight:700;font-size:19px;letter-spacing:-.6px}.logo img{width:34px}aside .logo{margin:0 8px 24px}
+.tag,nav h3{font-size:11px;text-transform:uppercase;letter-spacing:1.35px;font-weight:700;color:var(--violet)}
+nav h3{margin:18px 10px 6px;color:var(--mute)}
+nav a{display:flex;gap:10px;align-items:baseline;font-weight:500;font-size:14px;border-radius:8px;padding:7px 10px;color:var(--ink)}
+nav a span{font:12px monospace;color:var(--mute)}nav a[aria-current=true]{color:var(--violet);background:var(--tint);font-weight:700}
+main{margin-left:262px}.wrap,header{width:min(1190px,94%);margin:auto}
+header{padding:16px 0;border-bottom:1px solid var(--line);font-size:14px;justify-content:space-between}
+.tools{gap:4px}button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
+.intro{justify-content:space-between;margin:22px 0 16px}.intro p{color:var(--mute);max-width:780px}
+h1{font-size:clamp(25px,2.3vw,36px);letter-spacing:-.8px;line-height:1.25;margin:6px 0 8px}
+.navlinks a{border:1px solid var(--line);padding:6px 13px;background:white;font-size:20px;border-radius:10px}
+.stage{padding:18px;justify-content:center;border:1px solid #deddec;border-radius:18px;background:radial-gradient(#cdcbdf 1px,transparent 1px) 0 0/16px 16px,#ebeaf4}
+.frame{position:relative;overflow:hidden;border-radius:13px;box-shadow:0 5px 20px #22164b17}
+.sample{transform-origin:top left;position:absolute;left:0;top:0;width:1280px;height:680px;background:var(--surface);overflow:hidden;font-size:15px;line-height:1.45;text-align:left}
+.phone{width:375px;height:724px}
+.notes{display:grid;grid-template-columns:1fr 1fr;gap:22px 36px;margin:24px 0}
+.notes h2{font-size:18px;letter-spacing:-.3px;margin-bottom:7px}
+.notes p{margin-bottom:6px;color:var(--ink)}.notes p:before{content:"";display:inline-block;width:6px;height:6px;background:#9b86ee;border-radius:50%;margin:0 9px 3px 0}
+.paired{display:grid;grid-template-columns:minmax(330px,42%) 1fr;gap:28px;align-items:start}.paired .notes{grid-template-columns:1fr;margin:0}
+.caption{color:var(--mute);font-size:13px;margin-top:7px}.more{padding:17px 0;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;font-size:14px}.more a{font-weight:600}
+details{border-top:1px solid var(--line);padding:15px 0}summary{cursor:pointer;font-weight:700}details p{margin:10px 0}
+.palette{display:flex;flex-wrap:wrap;gap:10px}.palette span{padding:8px 12px;border-radius:8px;font-size:13px}
+footer{font-size:13px;color:var(--mute);padding:10px 0 42px}select{display:none}
+@media(max-width:1160px){aside{width:224px}main{margin-left:224px}nav a{font-size:13px;padding:7px}.paired{gap:18px}}
+@media(max-width:980px){aside{display:none}main{margin:0}select{display:block;width:100%;margin-top:14px}.wrap,header{width:94%}header .tag{display:none}}
+@media(max-width:740px){.notes,.paired{display:block}.notes section{margin-bottom:17px}.stage{padding:9px}.intro{align-items:start}.navlinks{gap:3px}.navlinks a{padding:4px 9px}button{padding:6px 8px;font-size:13px}.intro p{font-size:14px}.intro{display:block;position:relative}.navlinks{position:absolute;right:0;top:-7px}.intro .tag{display:block;margin-bottom:18px}.paired .notes{margin-top:20px}header{padding:10px 0}}
+/* Maquettes. All text and data are illustrative. */
+.sample .logo{font-size:20px}.sample h2{font-size:23px;line-height:1.25;letter-spacing:-.6px}
+.sample small,.sub{display:block;color:var(--mute);font-size:13px;line-height:1.45}.sample svg{width:21px;height:21px;flex:none;vertical-align:middle}
+.flex{flex:1;min-width:0}.stack{display:flex;flex-direction:column;min-height:0}.apart,.head{justify-content:space-between}.sample b{font-weight:600}
+.btn,.pill,.field,.ico{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--primary);color:var(--on-primary);border-radius:11px;padding:11px 16px;font-size:14px;font-weight:600}
+.ghost,.pill{background:var(--tint);color:var(--choice)}.pill{padding:6px 10px;border-radius:20px;font-size:13px}
+.danger{color:var(--red)}.bad{background:var(--destructive);color:white}.field{display:flex;background:var(--soft);color:var(--mute);font-weight:400;justify-content:flex-start;min-height:41px;padding:9px 13px}
+.ico{padding:9px}.sample .link{color:var(--violet);font-weight:600}
+.pad{padding:20px}.center{text-align:center}.spaced{display:grid;gap:12px}.sample .label{font-weight:600;font-size:14px;margin-bottom:6px}
+.public{padding:0 56px}.public>.head{height:80px}.hero{gap:35px;height:376px}.hero>div{flex:1}
+.hero h2{font-size:51px;line-height:1.12;letter-spacing:-2px;margin:14px 0}.hero p,.form p{color:var(--mute);margin:10px 0 22px;font-size:16px}
+.scene{position:relative;background:#eeeaff url(../web/hermes-hills.svg) center/cover;border-radius:26px;height:335px}
+.speech{position:absolute;top:27%;left:8%;padding:12px 17px;background:var(--surface);border-radius:18px 18px 18px 4px;box-shadow:0 8px 20px #331e7125;font-weight:600}
+.speech+.speech{top:50%;right:9%;left:auto;background:var(--primary);color:var(--on-primary);border-radius:18px 18px 4px}
+.features{display:flex;gap:15px;margin-top:10px}.features>div{flex:1;background:var(--paper);padding:18px;border-radius:15px}
+.auth{display:grid;grid-template-columns:1fr 1fr;height:100%;align-items:center;padding:24px;gap:24px}.auth .scene{height:100%}.auth .logo{position:absolute;top:25px;left:25px;background:var(--surface);padding:9px 12px;border-radius:14px}.form{width:360px;margin:auto}.form h2{font-size:32px}.form .field{border:1px solid var(--line);background:var(--surface);height:46px;margin-bottom:5px}.form .btn{display:flex}.form>.logo{display:none}
+.phone .public{padding:0 19px}.phone .logo{font-size:17px}.phone .logo img{width:30px}.phone .public>.head{height:66px}.phone .hero{display:block;height:auto;padding-top:22px}.phone .hero h2{font-size:39px}.phone .scene{height:226px;margin-top:28px}.phone .wide,.phone .auth .scene,.phone .features{display:none}.phone .auth{display:block}.phone .form{width:100%}.phone .form>.logo{display:flex;position:static;padding:0;margin:10px 0 60px}
+.mini{height:100%;align-items:stretch;gap:0}.rail{width:70px;flex-direction:column;padding:17px 0;background:var(--soft);border-right:1px solid var(--line);gap:16px;color:var(--mute)}.rail img{width:38px;margin-bottom:12px}.rail>span{padding:10px}.rail .on{background:var(--tint);color:var(--violet);border-radius:13px}
+.av{display:inline-grid;place-items:center;width:43px;height:43px;border-radius:50%;background:#dfd9ff;color:#522fb4;font-size:17px;font-weight:700;position:relative;flex:none}
+.c1{background:#ffdfcc;color:#a14822}.c2{background:#caf0e7;color:#146c5b}.c3{background:#ffe0eb;color:#a83065}.online:after{content:"";position:absolute;right:0;bottom:0;width:10px;height:10px;border:2px solid var(--surface);border-radius:50%;background:var(--green)}
+.list{width:321px;padding:16px 12px;border-right:1px solid var(--line);gap:12px}.list>.head{padding:0 4px}
+.tabs{gap:11px;color:var(--mute);font-size:13px;font-weight:500;flex-wrap:wrap}.tabs .pill{font-size:13px}
+.row{padding:11px 8px;border-radius:12px}.active{background:var(--tint)}.row b,.row small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.badge{background:var(--primary);color:var(--on-primary);font-size:12px;padding:2px 7px;border-radius:20px}
+.chat{background:var(--paper)}.chat>.head,.drawer>.head{border-bottom:1px solid var(--line);min-height:70px;background:var(--surface);padding:12px 19px}.actions{gap:18px;color:var(--violet)}
+.feed{padding:15px 24px;display:flex;flex-direction:column;gap:11px;justify-content:flex-end;flex:1;overflow:hidden}.feed>div{flex:none}.bubble{border-radius:17px 17px 17px 5px;padding:11px 15px;border:1px solid var(--line);background:var(--surface);align-self:flex-start;max-width:78%}.mine{color:var(--on-primary);background:var(--primary);border-color:transparent;align-self:flex-end;border-radius:17px 17px 5px 17px}
+.send{min-height:54px;margin:9px 16px 16px;padding:8px 10px 8px 16px;background:var(--surface);border:1px solid var(--line);border-radius:18px;color:var(--violet);gap:14px}.send .flex{color:var(--mute);font-size:14px}
+.banner{padding:11px 18px;background:var(--tint);font-size:14px;color:var(--choice)}.empty{margin:auto;max-width:355px;text-align:center}.empty .scene{height:150px;width:250px;margin:0 auto 24px}.empty h2{margin-bottom:10px}.empty .btn{margin-top:18px}
+.drawer{width:329px;background:var(--surface);border-left:1px solid var(--line)}.drawer h2{font-size:19px}.drawer .row{padding:9px 0}.drawer .pad{padding:15px 18px}
+.option{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);font-size:14px}
+.shade{position:absolute;inset:0;display:grid;place-items:center;background:#19153555;backdrop-filter:blur(2px)}.modal{background:var(--surface);width:450px;padding:22px;border-radius:21px;box-shadow:0 12px 55px #21164920}.modal .head{margin-bottom:16px}.modal .row{padding:10px 0}.modal .row .btn,.drawer .btn{padding:8px 11px;font-size:13px}.modal .field{margin:10px 0}.modal p{color:var(--mute);font-size:14px;margin:10px 0}.modal>.btn{display:flex;margin-top:14px}
+.thumbs{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin:12px 0}.thumbs div{height:90px;background:url(../web/hermes-hills.svg) center/cover;border-radius:9px}.thumbs div:nth-child(2){background-size:200%;background-position:90% 60%}.thumbs div:nth-child(3){background-position:0 90%;background-size:250%}
+.call{height:100%;padding:20px 28px;background:#181628;color:white;gap:18px}.tiles{display:grid;gap:12px;grid-template-columns:repeat(3,1fr)}.tile{position:relative;display:grid;place-items:center;background:linear-gradient(145deg,#39365a,#282642);border-radius:18px}.tile b{position:absolute;bottom:12px;left:15px;font-size:14px}.tile .av,.large{width:74px;height:74px;font-size:30px}.self{position:absolute;right:16px;bottom:16px;background:#595377;width:162px;height:110px}.call .line{justify-content:center;flex-wrap:wrap}.call .ico{background:#393553}.call .bad{background:var(--destructive)}
+.phone .list,.phone .drawer{width:100%;border:0}.phone .list{padding:18px 15px}.phone .rail{width:100%;height:69px;border:0;border-top:1px solid var(--line);padding:10px;flex-direction:row;justify-content:space-around;gap:0}.phone .mini{flex-direction:column}.phone .modal{width:100%;border-radius:22px 22px 0 0;padding:22px 19px 35px}.phone .shade{align-items:end}.phone .chat>.head{padding:10px 12px}.phone .actions{gap:12px}.phone .feed{padding:16px}.phone .call{padding:18px 12px}.phone .tiles{grid-template-columns:1fr 1fr}.phone .self{width:105px;height:138px}.phone .tile .av{width:53px;height:53px;font-size:20px}
+@media print{aside,header,select,.navlinks,.more,.caption,footer{display:none!important}main{margin:0}.wrap{width:100%}body{background:white;font-size:12px;print-color-adjust:exact}.sheet{break-after:page}.stage{padding:0;background:white;border:0}.notes{display:grid;grid-template-columns:1fr 1fr;gap:9px 25px}.notes h2{font-size:15px}.intro{margin-top:0}h1{font-size:24px}details{break-inside:avoid}@page{size:A4;margin:12mm}}
+.phone .list{flex:1}.variants{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}.variants button{font-size:13px;padding:6px 11px}
+.variants button[aria-pressed=true]{background:var(--tint);color:#512eb7;border-color:#cfc2ff}
+.sample .record{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;margin:10px;border:1px solid var(--line);border-radius:16px;background:var(--surface)}
+.sample .vote{width:275px;max-width:100%;padding:15px}.vote div{margin:7px 0;padding:7px 9px;border-radius:8px;background:linear-gradient(to right,var(--tint) var(--v),var(--soft) var(--v));display:flex;justify-content:space-between}
+.sample .send .flex{white-space:nowrap}.sample .form .label{display:block}
+@media print{.variants{display:none}}
+</style>
+<link rel="stylesheet" href="./ui-kit/guide.css">
+<aside><div class="logo"><img src="../web/hermes-mark.svg" alt="">Mini Hermes</div><nav aria-label="Mục lục"></nav></aside>
+<main>
+<header>
+ <a id="rules" href="#quy-chuan">Quy chuẩn thiết kế</a>
+ <div class="tools" role="group" aria-label="Kích thước minh họa"><button id="desk">Máy tính</button><button id="mob">Điện thoại</button></div>
+ <div class="tools"><button id="theme" aria-pressed="false">Chế độ tối</button><button id="print">In toàn bộ</button></div>
+</header>
+<div class="wrap">
+<select aria-label="Chọn màn hình"></select>
+<section id="system" hidden></section>
+<div id="pages"></div>
+<div id="guide"></div>
+<footer>Mini Hermes · IT4409 · Bản đề xuất dựa trên README.md và giao diện trong thư mục web. Dữ liệu chỉ dùng để minh họa. <a href="#quy-chuan">Xem quy chuẩn và nguồn tham khảo</a></footer>
+</div></main>
+<script src="ui-kit/guide.js"></script>
+<script>
+const screens=[];
+function page(id,name,kind,purpose,layout,interaction,states,phone,links){
+  screens.push({id,name,kind,purpose,layout,interaction,states,phone,links});
+}
+// Mỗi dấu | ngăn hai ý trong cùng một mục.
+page('home','Trang chủ','/','Dùng một lời rủ đi Đà Lạt để giới thiệu ba việc chính của Mini Hermes. Người mới có thể bắt đầu ngay từ màn hình đầu tiên.',
+'Thanh đầu 72 px đặt logo trái, liên kết Tính năng và Cách sử dụng giữa, Đăng nhập bên phải.|Khối đầu chia 5 và 7 cột. Bên trái là lời hẹn, mô tả một câu và nút Tạo tài khoản. Bên phải là cảnh đồi cùng hai tin nhắn mẫu.|Khi cuộn xuống là ba tính năng, ba bước bắt đầu, nút đăng ký cuối trang và chân trang có tên đồ án.',
+'Tạo tài khoản dẫn tới /register. Đăng nhập dẫn tới /login. Hai liên kết giữa cuộn tới đúng mục.|Ba bước dùng cùng một câu chuyện từ tạo tài khoản, tìm bạn đến hẹn giờ khởi hành trong nhóm.',
+'Khi còn phiên, thay cụm nút tài khoản bằng Mở ứng dụng dẫn tới /app.|Nếu ảnh chậm, giữ chỗ và nền tím nhạt. Chỉ giới thiệu mã hóa đầu cuối cho tin và tệp cá nhân. Cập nhật mô tả gọi điện đã có thể sử dụng.',
+'Giữ logo và Đăng nhập. Xếp tiêu đề, nút chính, minh họa rồi đến các tính năng theo một cột. Không cần menu mở rộng chỉ để đi tới hai mục trên trang.',[3,2,4]);
+page('login','Đăng nhập','/login','Đưa người dùng trở lại hộp thư với hai trường nhập và một hành động chính.',
+'Chia đôi trang. Trái là cảnh đồi và logo về trang chủ. Phải là biểu mẫu rộng 360–400 px, căn giữa theo chiều dọc.|Tiêu đề, lời chào, vùng thông báo, tên tài khoản, mật khẩu kèm nút hiện/ẩn, Đăng nhập và liên kết đăng ký.',
+'Cho phép trình quản lý mật khẩu điền tự động. Enter để gửi. Chuyển nút sang Đang xác minh… và ngăn gửi lặp.|Thành công đi thẳng tới /app. Đề xuất ghi chú nhỏ về việc đăng nhập sẽ kích hoạt lại tài khoản đang chờ xóa trong 30 ngày.',
+'Sai thông tin hiển thị một lỗi chung, giữ tên và đặt lại mật khẩu. Lỗi tải bộ mã hóa có nút Tải lại trang.|Sau đăng xuất, báo “Bạn đã đăng xuất an toàn”. Khi hết phiên, giải thích lý do cần đăng nhập lại.',
+'Ẩn cảnh lớn, logo trên cùng, biểu mẫu cách mép 20 px. Cho phép cuộn khi bàn phím mở. Nút hiện mật khẩu có tên đọc được và không gửi biểu mẫu.',[4,3,26]);
+page('register','Tạo tài khoản','/register','Giúp người mới biết tên nào dùng để đăng nhập và vì sao cần ghi nhớ mật khẩu.',
+'Dùng cùng khung với đăng nhập. Đổi tiêu đề và mô tả, đặt hướng dẫn sát từng trường.|Tên tài khoản 1–50 ký tự, chuẩn hóa thành chữ thường. Mật khẩu 8–1.024 ký tự, có nút hiện/ẩn. Nút chính rộng bằng biểu mẫu.',
+'Minh họa tên sau chuẩn hóa khi người dùng rời ô. Kiểm tra độ dài trước khi gửi. Hướng dẫn dùng mật khẩu để bảo vệ khóa khôi phục.|Nút lần lượt hiện Đang tạo tài khoản và khóa…, Đang đăng nhập… rồi mở hộp thư trống.',
+'Tên trùng báo ngay dưới ô tên. Mất mạng giữ tên đã nhập, mở lại nút khi có thể thử lại.|Nếu đã tạo tài khoản nhưng bước đăng nhập lỗi, dẫn sang Đăng nhập. Giữ phạm vi xác thực hiện có bằng tên và mật khẩu.',
+'Xếp nhãn, ô nhập và chỉ dẫn thành từng nhóm. Luôn để hướng dẫn mật khẩu và liên kết Đăng nhập trong vùng cuộn, không để bàn phím che lỗi.',[4,19,2]);
+page('inbox','Hộp thư','/app · Màn hình chính','Cho người dùng thấy cuộc trò chuyện nào đang cần trả lời và cách bắt đầu một cuộc trò chuyện mới.',
+'Trái là dải điều hướng 72 px. Tiếp theo là danh sách 320 px. Vùng rộng còn lại hiển thị lời mời bắt đầu hoặc đoạn chat đang mở.|Đầu danh sách có nút soạn, ô tìm người hoặc cuộc trò chuyện, bộ lọc Tất cả, Chưa đọc, Nhóm, Người lạ và Lưu trữ.|Mỗi hàng cao tối thiểu 68 px gồm chữ cái đại diện, tên, giờ, dòng xem trước, số chưa đọc và menu. Ghim lên trước, sau đó xếp theo hoạt động gần nhất.',
+'Bấm hàng để mở, giữ vị trí danh sách khi quay lại. Tìm kiếm tách kết quả người và cuộc trò chuyện.|Menu từng hàng gồm ghim, lưu trữ, tắt thông báo, đổi màu và xóa. Lưu trữ có thao tác Đưa về danh sách chính.',
+'Người mới thấy Tìm bạn và Tạo nhóm. Khi lọc rỗng dùng “Không có tin chưa đọc” hoặc Xóa bộ lọc.|Đang tải dùng hàng giữ chỗ. Mất mạng dùng dải trạng thái mỏng, giữ danh sách đã tải. Chỉ hiển thị hiện diện khi là bạn và có dữ liệu.',
+'Chỉ hiện danh sách. Thanh dưới có Tin nhắn, Danh bạ, Cuộc gọi, Thông báo và Tài khoản. Bộ lọc cuộn ngang. Mở chat thay toàn màn hình và ẩn thanh dưới.',[5,6,7,8,19]);
+page('direct','Trò chuyện cá nhân','/app · Hội thoại','Viết và đọc tin nhanh, đồng thời phân biệt rõ tin đã gửi, đã nhận và đã xem.',
+'Đầu chat cao 72 px với avatar chữ, tên, trạng thái hoạt động hoặc đang nhập, gọi thoại, video và thông tin.|Dưới đầu chat là dải tin ghim nếu có. Vùng giữa có mốc ngày, vạch chưa đọc, tin nhận trái nền trắng và tin gửi phải nền tím. Giới hạn chiều rộng bong bóng khoảng 68% trên máy tính.|Đáy cố định gồm trả lời hoặc tệp chờ gửi, đính kèm, mic, emoji, ô nhập tự giãn và Gửi.',
+'Enter gửi, Shift + Enter xuống dòng. Gộp tin liền nhau của cùng người. Đưa trạng thái nhận và xem xuống dưới tin gửi mới nhất.|Cuộn lên để tải thêm tối đa 30 tin mỗi lượt, giữ nguyên điểm đọc. Khi đang đọc phía trên thì hiện nút Tin mới thay vì tự cuộn.',
+'Lần đầu mở, giải thích ngắn về mã hóa đầu cuối cho tin và tệp cá nhân. Nếu chưa mở được tin, hiển thị Thử giải mã lại ngay tại chỗ.|Phân biệt Đang gửi, Đã gửi, Đã nhận, Đã xem và Gửi lỗi. Thử lại giữ mã tin. Bỏ chờ chỉ gỡ bản chờ trên máy.',
+'Nút quay lại đứng trước avatar. Thu công cụ phụ vào dấu cộng, giữ mic và Gửi dễ chạm. Bong bóng tối đa 84%. Đáy ô soạn bám trên bàn phím.',[10,11,13,22,23]);
+page('group','Trò chuyện nhóm','/app · Hội thoại','Giúp cả nhóm theo dõi người đang nói, quyết định chung và cuộc gọi đang diễn ra.',
+'Đầu chat hiển thị tên nhóm, số thành viên, gọi thoại, video và thông tin. Ngay dưới là lời mời Tham gia nếu có cuộc gọi, tiếp đến tin ghim.|Tin đến có tên hoặc biệt danh và avatar đầu cụm. Sự kiện vào, rời và đổi quyền đặt giữa dòng. Tin nhắc bạn có nền nhấn nhẹ.|Ô soạn thêm @ và Bình chọn khi trống. Tránh đặt hai hàng công cụ cố định.',
+'Gõ @ hoặc nhấn nút nhắc để tìm theo tên hay biệt danh, chọn đúng tài khoản. Chọn tin ghim để về ngữ cảnh.|Bình chọn hiện ngay trong lịch sử. Người tham gia có thể vào cuộc gọi đang mở từ dải đầu chat.',
+'Chỉ hiển thị lịch sử thuộc thời gian có quyền xem. Khi rời hoặc bị xóa, thay ô soạn bằng lý do và lối về hộp thư.|Tin và tệp nhóm được kiểm soát theo tư cách thành viên. Không gắn nhãn mã hóa đầu cuối của chat cá nhân.',
+'Rút gọn thông báo gọi thành một hàng kèm Tham gia. Gộp @ và Bình chọn trong menu dấu cộng, vẫn hỗ trợ gõ @. Tên dài rút gọn, xem đủ ở Thông tin.',[9,12,14,18,24]);
+page('requests','Tin từ người lạ','/app · Bộ lọc hộp thư','Để người nhận quyết định có muốn trò chuyện trước khi mở quyền trả lời.',
+'Trong Người lạ, hiển thị tên tài khoản, trích đoạn và thời gian gửi. Mở một mục để đọc nội dung và xem người gửi.|Thay ô soạn của người nhận bằng giải thích, Chấp nhận tin nhắn và Chặn. Đặt thao tác Kết bạn riêng trong thông tin người gửi.',
+'Chấp nhận mở ô soạn và đưa cuộc trò chuyện về hộp thư. Thao tác này giữ nguyên quan hệ bạn bè.|Phía người gửi có bộ đếm “Đã gửi 2/5 tin trong khi chờ”. Chấp nhận hoặc trở thành bạn bè sẽ bỏ hạn mức này.',
+'Đủ 5 tin thì khóa gửi và giải thích lý do. Khi đã chặn, hiển thị Bỏ chặn. Tài khoản đã xóa hiển thị trạng thái và vô hiệu hóa liên hệ.|Nếu danh sách hết yêu cầu, hiện “Bạn đã xem hết tin nhắn từ người lạ”.',
+'Giữ cụm quyết định sát đáy và tách Chặn khỏi nút chấp nhận. Đề xuất xác nhận chặn có kèm tên tài khoản để tránh nhầm.',[5,13,19,20]);
+page('new','Tin nhắn mới','/app · Hộp thoại','Từ nút soạn, tìm đúng tài khoản và mở cuộc trò chuyện sẵn có nếu hai người đã từng nhắn.',
+'Hộp rộng 480 px có tiêu đề và Đóng. Hai thẻ Tin nhắn mới và Tạo nhóm dùng chung khung.|Ô tìm tên tài khoản nhận con trỏ trước. Dưới là danh sách người, avatar, tên, quan hệ và nút Nhắn tin.',
+'Ưu tiên bạn bè và người đã trò chuyện trong gợi ý. Chọn một người để mở chat, giữ ô soạn trống.|Các thao tác kết bạn chi tiết nằm ở Danh bạ. Nếu là người lạ, giải thích hạn mức trước khi gửi tin đầu.',
+'Đang tìm hiển thị hàng giữ chỗ. Không có kết quả thì nhắc kiểm tra tên. Tài khoản không thể liên hệ không có nút gửi.|Mở lỗi giữ từ khóa và cho thử lại. Đóng trả tiêu điểm về nút soạn.',
+'Dùng bảng trượt từ dưới, mở rộng khi bàn phím xuất hiện. Giữ thanh tìm kiếm trên đầu danh sách cuộn. Tên và nút hành động nằm cùng hàng.',[5,7,9,19]);
+page('create','Tạo nhóm','/app · Hộp thoại','Chọn đúng người và đặt tên nhóm trước khi mở cuộc trò chuyện chung.',
+'Thẻ Tạo nhóm gồm tên nhóm tối đa 100 ký tự, tìm thành viên, thẻ tên đã chọn có nút bỏ, danh sách có ô chọn và nút Tạo nhóm.|Hiển thị tổng số người gồm cả người tạo. Nhóm có tối đa 100 thành viên.',
+'Chỉ liệt kê bạn bè hoặc người đã chấp nhận trò chuyện trực tiếp với người mời. Giữ lựa chọn khi thay từ khóa.|Đặt nút tạo ở chân hộp. Sau thành công, mở nhóm mới và hiển thị tin hệ thống về người tạo.',
+'Tên trống báo tại ô. Đủ 100 người thì khóa lựa chọn mới, vẫn cho bỏ chọn. Khi chưa có liên hệ phù hợp, dẫn tới Tìm bạn.|Nếu đã tạo xong nhưng chưa tải được cuộc trò chuyện, cho Mở lại nhóm đã tạo để tránh tạo trùng.',
+'Đưa biểu mẫu lên toàn màn hình. Danh sách đã chọn cuộn ngang kèm tổng số. Giữ nút Tạo nhóm trên bàn phím và cho phần kết quả cuộn riêng.',[6,14,19]);
+page('actions','Thao tác với tin','/app · Menu theo ngữ cảnh','Tách thao tác áp dụng cho một tin khỏi thao tác áp dụng cho cả cuộc trò chuyện.',
+'Khi rê chuột hoặc dùng bàn phím, hiện nút … cạnh bong bóng. Menu mở về phía còn khoảng trống.|Đầu menu là dãy cảm xúc, tiếp theo Trả lời, Chuyển tiếp, Ghim hoặc Bỏ ghim, Chỉnh sửa, cuối cùng Thu hồi. Lọc theo loại tin và quyền.',
+'Trả lời tạo đoạn trích phía trên ô nhập, có nút bỏ. Chỉnh sửa văn bản của mình mở bản gốc với Hủy và Lưu thay đổi, sau đó gắn “Đã sửa”.|Chuyển tiếp văn bản mở danh sách cuộc trò chuyện hiện có. Khi đích là nhóm, yêu cầu xác nhận vì tin nhóm không được mã hóa đầu cuối.',
+'Chỉ người gửi thấy Thu hồi. Tin đã thu hồi giữ chỗ và bỏ nội dung cũ khỏi trích dẫn. Tệp có lệnh lưu về máy khi còn khả dụng.|Ghim tin cá nhân dành cho cả hai bên. Ghim tin nhóm chỉ dành cho quản trị viên. Ghim đoạn chat ở hộp thư là tùy chọn riêng.',
+'Nhấn giữ hoặc mở nút … để hiện bảng thao tác dưới cùng. Giữ đoạn trích ngắn của tin được chọn để xác nhận ngữ cảnh. Vuốt đóng hoặc dùng nút Đóng.',[5,6,18]);
+page('files','Tệp và ghi âm','/app · Trạng thái ô soạn','Xem và kiểm tra nội dung trước khi gửi, xử lý lỗi ngay cạnh tệp hoặc bản thu.',
+'Khi chọn, dán hoặc kéo tệp, hiện khay phía trên ô nhập với ảnh thu nhỏ hoặc biểu tượng tệp, tên, kích thước và nút bỏ từng mục.|Khi thu âm, thay công cụ bằng chấm ghi, thời gian, Hủy và Dừng. Sau khi dừng có phát lại, thanh thời lượng, Xóa và Gửi.',
+'Mỗi tệp tối đa 20 MiB. Một lần gửi tối đa 3 tệp cá nhân hoặc 5 tệp nhóm. Cho phép thêm lời nhắn trong giới hạn nội dung.|Tệp cá nhân có tiến độ tải. Lúc đạt 100% vẫn có thể đang lưu. Tin thoại có nút phát, thời lượng và thanh tua.',
+'Chỉ rõ tệp quá lớn hoặc vượt số lượng. Nếu tổng nội dung quá dài, nhắc giảm lời nhắn hoặc tên tệp. Hết hạn tệp thì ẩn tải xuống.|Bản ghi tối đa 5 phút hoặc 5 MiB, tùy giới hạn nào đến trước. Nếu thiếu quyền mic, giữ lối gửi văn bản.',
+'Khay tệp cuộn ngang. Chạm mic để bắt đầu sau khi cấp quyền. Tách Hủy và Dừng về hai phía. Đề xuất hỏi trước khi rời bản thu chưa gửi.',[5,6,17]);
+page('poll','Bình chọn','/app · Chỉ trong nhóm','Chốt giờ, địa điểm hoặc phương án ngay trong cuộc trò chuyện nhóm.',
+'Khi ô soạn nhóm trống, mở biểu tượng biểu đồ. Hộp tạo có câu hỏi, hai ô phương án mặc định, Thêm lựa chọn và Gửi bình chọn.|Thẻ trong chat có câu hỏi, 2–4 lựa chọn, thanh tỷ lệ, số phiếu từng dòng và tổng người đã chọn.',
+'Chọn một phương án để bỏ phiếu, chọn phương án khác để đổi, nhấn lại để hủy. Đánh dấu lựa chọn của mình bằng dấu kiểm và màu.|Sau khi gửi, đưa người tạo về tin bình chọn trong nhóm.',
+'Bắt buộc có câu hỏi và ít nhất hai phương án khác nhau. Đủ bốn thì ẩn nút thêm. Không có phiếu thì các thanh ở mức 0.|Nếu mất quyền gửi trong khi đang mở hộp, giữ nội dung và báo không thể tạo bình chọn.',
+'Bảng tạo cuộn được khi bàn phím mở. Nút thêm nằm dưới lựa chọn cuối. Mỗi hàng kết quả là một vùng chạm, cho phép câu trả lời dài xuống dòng.',[6,10]);
+page('info','Thông tin cá nhân trong chat','/app · Bảng bên phải','Tìm lại nội dung và điều chỉnh một cuộc trò chuyện riêng mà vẫn nhìn thấy mạch tin.',
+'Bảng phải rộng 320 px, có tiêu đề, Đóng, avatar chữ lớn, tên tài khoản, quan hệ và thông tin mã hóa tin cá nhân.|Ba lối tắt Tìm kiếm, Kho chung, Tin ghim. Dưới là thông báo, màu đoạn chat, quan hệ bạn bè, Chặn và Xóa đoạn chat.',
+'Tắt thông báo trong 30 phút, 1 giờ, 8 giờ hoặc đến khi bật lại. Khi đã tắt, hiện thời gian còn lại và Bật lại. Bộ đếm chưa đọc vẫn giữ.|Màu thay đổi cho riêng bạn, có mẫu xem trước. Khi xóa bạn, giải thích cuộc trò chuyện đã chấp nhận vẫn có thể tiếp tục.',
+'Xóa đoạn chat chỉ ẩn lịch sử hiện có với tài khoản của bạn. Người kia vẫn giữ lịch sử. Tin mới làm đoạn chat xuất hiện trở lại từ mốc xóa.|Nếu đã chặn thì thay liên hệ bằng Bỏ chặn. Không hiện trạng thái online khi chưa là bạn bè.',
+'Chạm tên mở toàn màn hình. Ba lối tắt đặt cạnh nhau. Chọn công cụ mở lớp kế tiếp, quay lại trả đúng vị trí cuộn ở bảng thông tin.',[16,17,18,19]);
+page('groupinfo','Thông tin nhóm','/app · Bảng bên phải','Cho thành viên tìm tài liệu, xem người trong nhóm và biết mình được phép thực hiện những thay đổi nào.',
+'Avatar tạo từ tên nhóm, tên đầy đủ, số người và chỉ báo vai trò. Quản trị viên thấy bút đổi tên.|Ba lối tắt nội dung như chat riêng, tiếp theo là Thành viên với ô tìm, nhãn Quản trị viên, menu từng người và Thêm thành viên theo quyền.|Cuối bảng có biệt danh của tôi, nhật ký nhóm, tắt thông báo, màu, xóa đoạn chat, rời và giải tán theo quyền.',
+'Thành viên xem người trong nhóm và sửa biệt danh riêng. Quản trị viên đổi tên, quản lý thành viên, chuyển quyền, ghim và giải tán.|Khi nhóm đông, hiển thị vài người đầu cùng Xem tất cả, tìm theo tài khoản hoặc biệt danh.',
+'Rời nhóm chỉ kết thúc tư cách của mình. Nếu cần, quyền quản trị chuyển cho thành viên còn lại tham gia sớm nhất.|Giải tán nhóm tác động đến mọi người và đóng cuộc gọi đang mở. Dùng xác nhận riêng, ghi rõ tên nhóm và hậu quả.',
+'Thông tin là một trang con. Tách danh sách đầy đủ khỏi phần thiết lập để không phải cuộn qua 100 người. Đặt hành động rời và giải tán cách xa thao tác thường dùng.',[15,16,17,18,24]);
+page('members','Quản lý thành viên','/app · Hộp thoại nhóm','Tránh chỉnh nhầm người khi nhiều thành viên có biệt danh giống nhau.',
+'Đầu hộp hiện tên nhóm, số thành viên, tìm kiếm và Thêm nếu có quyền. Mỗi hàng có avatar, biệt danh, tên tài khoản gốc, vai trò và menu.|Menu quản trị gồm đặt biệt danh, chuyển quyền và xóa khỏi nhóm. Hàng của mình có Biệt danh của tôi.',
+'Thêm thành viên mở danh sách liên hệ hợp lệ chưa ở trong nhóm, chọn người và xác nhận. Biệt danh chỉ có hiệu lực trong lần tham gia này.|Chuyển quyền hiển thị cả hai tên và nhắc người thực hiện sẽ thành thành viên thường. Sau thành công, cập nhật quyền và đóng menu cũ.',
+'Khi nhóm đầy, nêu ngưỡng 100 và ẩn nút thêm. Khi quyền thay đổi trong lúc thao tác, tải lại danh sách và báo lý do.|Xóa thành viên cần xác nhận theo tên, giữ lịch sử đúng khoảng tham gia. Thay đổi có thể xem ở nhật ký.',
+'Tìm kiếm bám đầu. Chạm … mở bảng hành động có tên người ở trên, tách Xóa khỏi nhóm bằng đường phân cách. Trở về danh sách sau khi lưu.',[9,14,18]);
+page('search','Tìm tin nhắn','/app · Công cụ trong chat','Giới hạn tìm kiếm trong đúng hội thoại và cho phép tìm chỉ bằng bộ lọc khi không nhớ từ khóa.',
+'Đầu bảng có tên cuộc trò chuyện, ô từ khóa tối đa 120 ký tự, nút xóa và Tìm. Bên dưới là người gửi, loại nội dung, từ ngày, đến ngày.|Mỗi kết quả có tên người, ngày giờ, trích đoạn tô sáng từ khớp hoặc tên tệp. Cuối danh sách có Xem thêm kết quả và Tìm trong tin cũ.',
+'Cho phép kết hợp bộ lọc người gửi, ảnh, tệp, liên kết và khoảng ngày. Chọn kết quả sẽ cuộn tới tin gốc và nhấn sáng ngắn.|Đề xuất giữ truy vấn khi quay lại để người dùng có thể mở tiếp kết quả khác.',
+'Phân biệt chưa có kết quả trong lịch sử đã tải với đã tìm hết. Tin cá nhân chỉ tra được sau khi giải mã tại trình duyệt.|Từ ngày muộn hơn đến ngày thì báo tại cặp trường. Nếu tin gốc đã thu hồi, cập nhật hàng kết quả.',
+'Đưa bộ lọc chi tiết vào bảng thu gọn, hiện số bộ lọc đang bật. Phần kết quả cuộn riêng. Nút quay lại lần lượt về kết quả rồi đoạn chat.',[5,6,17]);
+page('media','Ảnh, tệp và liên kết','/app · Kho nội dung','Tìm lại ảnh chuyến đi, tài liệu và liên kết mà không cần cuộn hết lịch sử.',
+'Tiêu đề ghi rõ tên chat, ba thẻ Ảnh, Tệp và Liên kết. Nhóm theo tháng, mới nhất lên đầu.|Ảnh dùng lưới ba cột. Tệp có biểu tượng, tên, dung lượng, người gửi, ngày và Tải xuống. Liên kết có tên miền, địa chỉ và về tin gốc.',
+'Mở ảnh trên nền tối, có phóng to, thu nhỏ, tải và đóng. Chọn Về tin gốc sẽ quay lại đúng vị trí hội thoại.|Xem thêm đọc các trang cũ hơn. Khi đổi thẻ giữ vị trí từng danh sách.',
+'Kho chỉ phản ánh lịch sử đã tải và có quyền xem. Chat riêng sử dụng nội dung giải mã trên trình duyệt.|Nếu ảnh chưa mở được, hiện khung chờ và Thử lại. Khi tệp hết hạn hoặc tin bị thu hồi, không giữ nút tải đang hoạt động.',
+'Giữ lưới ba cột, nhấn ảnh mở toàn màn hình, hỗ trợ phóng bằng hai ngón và có nút tương ứng. Nút tải tệp có nhãn rõ, tên dài vẫn giữ phần mở rộng.',[11,13,14,16]);
+page('pins','Tin ghim và nhật ký','/app · Hai danh sách theo ngữ cảnh','Đưa quyết định quan trọng và thay đổi thành viên về đúng ngữ cảnh trong lịch sử.',
+'Tin ghim mở từ dải trên hội thoại hoặc Thông tin. Một hàng gồm đoạn trích, người gửi và thời gian.|Nhật ký chỉ có ở nhóm, dùng dòng thời gian theo ngày. Mỗi sự kiện ghi người thực hiện, thay đổi thành viên hoặc quyền và người liên quan.',
+'Chọn tin ghim để về tin gốc. Người đủ quyền có thể bỏ ghim từ menu. Bấm vào dải ghim nhiều tin để xem toàn bộ.|Mở Nhật ký nhóm từ bảng thông tin. Chỉ hiển thị những thay đổi tài khoản có quyền xem.',
+'Khi trống, giải thích cách ghim theo vai trò hiện tại. Tin bị thu hồi không để lộ nội dung cũ.|Nếu không có lịch sử thành viên được phép xem, hiển thị thông báo trống riêng. Không hiển thị mục Nhật ký cho chat cá nhân.',
+'Dùng danh sách toàn màn hình. Giới hạn trích dẫn hai dòng, giữ thời gian dễ đọc, mục bỏ ghim ở menu phụ để tránh chạm nhầm.',[6,10,14,15]);
+page('contacts','Danh bạ và lời mời','/app · Điều hướng chính','Quản lý quan hệ bạn bè từ lúc tìm thấy tài khoản đến khi gửi, nhận hoặc thu hồi lời mời.',
+'Tiêu đề có số lời mời đến. Năm mục gồm Bạn bè, Lời mời đến, Đã gửi, Tìm bạn, Đã chặn. Ô tìm theo tên áp dụng cho mục đang xem.|Mỗi hàng có chữ cái đại diện, tên tài khoản, mô tả quan hệ, nút chính và menu phụ.',
+'Bạn bè có Nhắn tin và Xóa bạn trong menu. Lời mời đến có Chấp nhận kết bạn. Đã gửi có Thu hồi lời mời. Tìm bạn có Kết bạn. Đã chặn có Bỏ chặn.|Sau thay đổi, cập nhật danh sách, số đếm và nút trong chat đang mở.',
+'Chưa có bạn thì dẫn tới Tìm bạn. Phân biệt danh sách trống với tìm kiếm không khớp. Chỉ báo online cho bạn bè khi đã đồng bộ.|Khóa riêng nút đang xử lý. Nếu người kia vừa thay đổi quan hệ, tải lại hàng đó và nêu trạng thái mới.',
+'Đề xuất mở như một mục chính thay cho hộp thoại. Thanh thẻ cuộn ngang, giữ ô tìm và thanh điều hướng dưới. Hàng có một nút chính, các thao tác khác ở …', [7,8,9,20]);
+page('notices','Thông báo','/app · Điều hướng chính','Tập trung vào những việc cần phản hồi mà người dùng có thể mở ngay.',
+'Biểu tượng chuông có số đếm. Bảng gồm ba loại sự kiện với mô tả rõ nguồn, thời gian nếu có và điểm đến.|Lượt nhắc trong nhóm hiện tên nhóm và người nhắc. Lời mời kết bạn hiện tên người gửi. Tin người lạ dẫn tới yêu cầu tương ứng.',
+'Chọn lượt nhắc về tin gốc, lời mời đến Danh bạ và yêu cầu tin nhắn đến mục Người lạ.|Đồng bộ số đếm theo trạng thái đọc và hành động thực tế. Phân biệt số thông báo với số tin chưa đọc ở hộp thư.',
+'Cuộc trò chuyện tắt thông báo vẫn giữ số tin chưa đọc. Khi không có mục nào hiện “Bạn đã xem hết thông báo”.|Thông báo trong ứng dụng vẫn dùng được khi trình duyệt từ chối thông báo trên máy. Không hiển thị nội dung tin trên thông báo hệ thống.',
+'Mở từ thanh dưới. Cả hàng là vùng chạm. Quay lại bảng thông báo giữ vị trí đã duyệt và cập nhật các mục đã xử lý.',[6,7,19,25]);
+page('history','Lịch sử cuộc gọi','/app · Điều hướng chính','Xem nhanh cuộc gọi nhỡ và gọi lại đúng người, đúng loại cuộc gọi.',
+'Tiêu đề, bộ lọc Tất cả, Gọi nhỡ, Gọi đi, Gọi đến, Gọi nhóm. Danh sách theo ngày, mới nhất trước.|Mỗi hàng có tên, biểu tượng thoại hoặc video, chiều gọi, kết quả, thời điểm và nút Gọi lại khi phù hợp.',
+'Gọi lại mở đúng hội thoại và bắt đầu bằng loại phương tiện trước đó. Với nhóm, kiểm tra phòng đang mở để tham gia.|Cuộc gọi nhỡ dùng biểu tượng kèm chữ và màu đỏ. Các sự kiện gọi trong đoạn chat dẫn về cùng thao tác.',
+'Phân biệt chưa có cuộc gọi và bộ lọc không có kết quả. Nếu mất quyền liên hệ, không cho gọi lại.|Lỗi tải có Thử lại. Nếu đang bận cuộc gọi khác, ưu tiên lối về cuộc gọi hiện tại.',
+'Bộ lọc dùng danh sách chọn gọn. Giữ nút gọi tách khỏi tên để hạn chế gọi nhầm. Tên dài co lại trước khi cắt thời gian.',[22,23,24]);
+page('ring','Cuộc gọi đến và đi','/app · Lớp phủ','Để người dùng biết ai đang gọi, gọi bằng hình thức nào và có thể quyết định ngay.',
+'Khi có cuộc gọi đến, hiện hộp nổi trên nội dung hiện tại, có avatar lớn, tên người gọi, “Cuộc gọi thoại” hoặc “Cuộc gọi video”, Từ chối và Nhận.|Khi gọi đi, thay hai nút bằng Hủy gọi. Dòng trạng thái phân biệt Đang gọi, Đang đổ chuông và Đang kết nối.',
+'Nhận dẫn đến bước xin quyền thiết bị cần thiết và vào cuộc gọi. Từ chối dừng chuông và trả về vị trí đang đọc.|Lời mời gọi nhóm dùng dải Tham gia trong chat nhóm. Người dùng có thể tiếp tục đọc trước khi vào.',
+'Bận, người gọi đã hủy, không trả lời hoặc bị từ chối phải dừng chuông, đóng nút nhận và báo kết quả.|Bị từ chối quyền thiết bị thì ghi rõ mic hay camera và cho thử lại. Không tự gọi lại sau lỗi.',
+'Hộp nổi sát đáy có nhãn hành động và biểu tượng. Dùng vùng chạm lớn tách biệt. Bảo toàn nội dung đang soạn sau khi đóng.',[21,23,24]);
+page('call','Cuộc gọi cá nhân','/app · Toàn màn hình','Ưu tiên người đang nói, đồng thời cho biết rõ mic, camera và chia sẻ màn hình đang bật hay tắt.',
+'Toàn màn hình nền tối. Đầu có tên, thời lượng, Thu nhỏ. Video người bên kia chiếm chính giữa, khung của mình nhỏ ở góc. Gọi thoại dùng avatar lớn.|Thanh dưới có loa, mic, camera theo loại gọi, chia sẻ màn hình nếu hỗ trợ và Kết thúc tách riêng.',
+'Bật chia sẻ trong cuộc gọi video mở bộ chọn của trình duyệt. Chỉ chia sẻ hình ảnh màn hình. Hiện Dừng chia sẻ để về camera.|Thu nhỏ trở về chat với dải Quay lại cuộc gọi và đồng hồ. Kết thúc trả lại hội thoại và hiển thị kết quả.',
+'Trước khi kết nối dùng mô tả trạng thái thay cho đồng hồ. Khi camera tắt, thay hình bằng avatar. Mất kết nối báo đang nối lại nếu có thử lại.|Đổi nhãn nút theo hành động kế tiếp, ví dụ Bật mic khi mic đang tắt. Ẩn chia sẻ ở thiết bị không hỗ trợ.',
+'Video chính vừa màn hình, khung nhỏ tránh che nút. Loa, mic, camera và kết thúc dễ chạm. Tác vụ ít dùng nằm trong Thêm, chừa vùng an toàn phía dưới.',[5,21,22]);
+page('groupcall','Cuộc gọi nhóm','/app · Phòng gọi','Giữ tên và trạng thái của từng người dễ nhận biết trong phòng tối đa sáu người.',
+'Đầu phòng có tên nhóm, số người trên 6, thời lượng và Thu nhỏ. Lưới hai ô khi có hai người, 2 × 2 khi có ba hoặc bốn, 3 × 2 khi có năm hoặc sáu.|Mỗi ô có tên, nhãn Bạn, trạng thái mic và avatar khi không có video. Khi chia sẻ, ưu tiên nội dung lớn và thu gọn các ô còn lại.',
+'Mọi người có thể Rời cuộc gọi. Chỉ người tạo cuộc gọi thấy Kết thúc cho tất cả, đặt trong menu riêng có xác nhận. Quyền này phụ thuộc người tạo cuộc gọi.|Thu nhỏ vẫn giữ cuộc gọi. Khi đã rời, dùng Tham gia để trở lại nếu phòng còn mở.',
+'Người thứ bảy thấy “Phòng đã đủ 6 người” và có thể quay lại chat. Khi phòng đã đóng, bỏ dải tham gia.|Nếu một người rời, sắp lại lưới. Giải tán nhóm đóng phòng và trả người dùng về trạng thái phù hợp.',
+'Hai cột, tối đa ba hàng. Ưu tiên tên ngắn, icon mic, nút Rời luôn hiện. Chia sẻ màn hình chuyển sang khung chính và dải người tham dự cuộn ngang.',[6,14,21,23]);
+page('settings','Tài khoản và giao diện','/app · Menu tài khoản','Gom các tùy chọn cá nhân và tách chúng khỏi cài đặt của từng đoạn chat.',
+'Đầu bảng có avatar chữ và tên đăng nhập. Nhóm giao diện có lựa chọn Sáng hoặc Tối với hình xem trước. Nhóm thông báo có trạng thái quyền trên máy.|Bên dưới là về Trang chủ, Đăng xuất. Đặt Xóa tài khoản ở cuối sau đường phân cách.',
+'Đổi sáng hoặc tối cập nhật ngay toàn giao diện. Chỉ xin quyền trình duyệt sau khi người dùng chọn Bật thông báo trên máy.|Thông báo hệ thống ẩn nội dung tin, áp dụng trong phiên hiện tại khi tab đang mở ở nền. Đăng xuất trở về /login với thông báo.',
+'Khi quyền bị chặn, giải thích cần thay đổi trong cài đặt trình duyệt. Nếu không được hỗ trợ, thay công tắc bằng mô tả.|Đề xuất nhắc trước khi đăng xuất nếu có bản thu hoặc nội dung đang soạn chưa gửi.',
+'Mở từ avatar ở thanh dưới. Các mục có nhãn đầy đủ. Tránh đặt Đăng xuất và Xóa tài khoản liền nhau với cùng kiểu nút.',[2,20,26]);
+page('delete','Xóa tài khoản','/app · Xác nhận','Giúp người dùng hiểu rõ phạm vi và thời hạn của yêu cầu xóa tài khoản trước khi quyết định.',
+'Hộp xác nhận hẹp, tiêu đề có đúng tên tài khoản. Nêu rõ thời hạn 30 ngày, cách hủy và điều gì xảy ra sau hạn.|Cuối hộp gồm Hủy được chọn mặc định và nút đỏ Yêu cầu xóa tài khoản. Phân biệt rõ với xóa lịch sử một đoạn chat.',
+'Khi xác nhận, khóa nút trong lúc gửi yêu cầu. Thành công kết thúc phiên và dẫn về đăng nhập với giải thích về thời hạn.|Đăng nhập đúng trong thời hạn 30 ngày sẽ kích hoạt lại tài khoản. Đề xuất nhắc điều này ngay ở trang đăng nhập.',
+'Sau hạn, tài khoản không đăng nhập được và dữ liệu xác thực, khóa riêng sao lưu được dọn. Định danh nội bộ vẫn phục vụ hiển thị cuộc trò chuyện cũ.|Không hứa xóa mọi bản tin ở phía người khác. Khi lỗi, giữ hộp và nêu rõ nếu chưa xác nhận được kết quả.',
+'Hộp xác nhận có thể cuộn. Hai nút xếp dọc và ghi đủ hành động. Dùng nút quay lại như Hủy trước khi gửi yêu cầu.',[2,13,25]);
+const paths={
+ chat:'M20 14a4 4 0 0 1-4 4H9l-6 4V6a4 4 0 0 1 4-4h9a4 4 0 0 1 4 4z M8 8h7M8 12h5',
+ users:'M2 21v-2q0-5 6-5t6 5v2 M12 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M16 4q7 3 0 7M17 14q5 1 5 7',
+ call:'M6 2H3q-2 1 0 7 3 9 13 12 6 2 6-1v-4l-6-3-2 3-6-6 2-2z',
+ bell:'M3 17h18l-2-4V9A7 7 0 0 0 5 9v4zM10 21h4',
+ moon:'M21 14A10 10 0 0 1 10 3 9.5 9.5 0 1 0 21 14Z',
+ edit:'M5 5H3v16h16v-3M8 12l10-10 4 4-10 10-5 1z',
+ search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
+ video:'M3 6h12v12H3zM15 10l6-4v12l-6-4',
+ info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6M12 7v.5',
+ mic:'M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 10a7 7 0 0 0 14 0M12 17v5',
+ clip:'M18 12l-7 7a5 5 0 0 1-7-7l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 0 1-3-3l9-9',
+ send:'M2 9l20-7-7 20-4-9zM11 13L22 2',
+ archive:'M2 4h20v4H2zM4 8v12h16V8M10 12h4',
+ smile:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M8 10v.5M16 10v.5M8 14q4 5 8 0',
+ eye:'M2 12Q12-3 22 12 12 27 2 12M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+ back:'M11 5l-7 7 7 7M4 12h17', close:'M5 5l14 14M5 19L19 5', plus:'M12 4v16M4 12h16',
+ poll:'M5 20V10M12 20V4M19 20V8'
+};
+const icon=k=>'<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><path d="'+paths[k]+'"/></svg>';
+const logo='<div class="logo"><img src="../web/hermes-mark.svg" alt="">Mini Hermes</div>';
+const btn=(s,c='')=>'<span class="btn '+c+'">'+s+'</span>';
+const pill=s=>'<span class="pill">'+s+'</span>';
+const line=(s,c='')=>'<div class="line '+c+'">'+s+'</div>';
+const field=(s,end='')=>'<div class="field"><span class="flex">'+s+'</span>'+end+'</div>';
+const av=(s,c=0)=>'<div class="av c'+c+'">'+s[0].toUpperCase()+'</div>';
+const row=(s,t,end='',c=0,cls='')=>'<div class="row '+cls+'">'+av(s,c)+'<div class="flex"><b>'+s+'</b><small>'+t+'</small></div>'+end+'</div>';
+const opt=(s,end='›')=>'<div class="option"><span>'+s+'</span><b>'+end+'</b></div>';
+const tabs=(...items)=>'<div class="tabs">'+items.map(t=>t.startsWith('*')?pill(t.slice(1)):'<span>'+t+'</span>').join('')+'</div>';
+const scene='<div class="speech">Đà Lạt cuối tuần này nha?</div><div class="speech">Chốt luôn! Hẹn ở bến xe.</div>';
+const head=s=>'<div class="head"><h2>'+s+'</h2>'+icon('close')+'</div>';
+const modal=(s,t)=>'<div class="shade"><div class="modal">'+head(s)+t+'</div></div>';
+const gap='<div style="height:14px"></div>';
+function publicView(id,m){
+ if(id==='home')return '<div class="public"><div class="head">'+logo+'<div class="wide">Tính năng　　Cách sử dụng</div>'+btn('Đăng nhập','ghost')+'</div><div class="hero"><div>'+pill('Góc hẹn của hội bạn thân')+'<h2>Chuyện nhỏ,<br><span class="link">niềm vui lớn.</span></h2><p>Kể nhau nghe một ngày của bạn, chia sẻ khoảnh khắc và lên hẹn cùng hội bạn thân.</p>'+line(btn('Tạo tài khoản　→')+(m?'':'<b class="link">Đăng nhập</b>'))+'</div><div class="scene">'+scene+'</div></div><div class="features">'+['Nhắn tin cá nhân','Trò chuyện nhóm','Gọi thoại và video'].map((s,i)=>'<div>'+line(icon(['chat','users','video'][i])+'<b>'+s+'</b>')+'</div>').join('')+'</div></div>';
+ const reg=id==='register';
+ return '<div class="auth"><div class="scene">'+logo+scene+'</div><div class="form">'+logo+'<h2>'+(reg?'Tạo tài khoản':'Chào bạn trở lại!')+'</h2><p>'+(reg?'Chọn tên và mật khẩu cho Mini Hermes.':'Đăng nhập để tiếp tục trò chuyện.')+'</p><div class="label">Tên tài khoản</div>'+field('minhanh')+(reg?'<small>1–50 ký tự, chuyển thành chữ thường.</small>':'')+gap+'<div class="label">Mật khẩu</div>'+field('● ● ● ● ● ● ● ●',icon('eye'))+(reg?'<small>Dùng ít nhất 8 ký tự. Hãy ghi nhớ mật khẩu để bảo vệ khóa khôi phục.</small>':'')+gap+btn(reg?'Tạo tài khoản':'Đăng nhập')+'<p class="center">'+(reg?'Đã có tài khoản? <b class="link">Đăng nhập':'Chưa có tài khoản? <b class="link">Đăng ký ngay')+'</b></p><small class="center">← Về trang chủ</small></div></div>';
+}
+function rail(id,m){
+ const selected=({contacts:'users',history:'call',notices:'bell',settings:'',delete:''})[id]??'chat';
+ return '<div class="rail">'+(m?'':'<img src="../web/hermes-mark.svg" alt="">')+['chat','users','call','bell'].map(k=>'<span class="'+(selected===k?'on':'')+'">'+icon(k)+'</span>').join('')+(m?'':'<div class="flex"></div>'+icon('moon'))+av('M',2)+'</div>';
+}
+function inbox(id,g){
+ const stranger=id==='requests';
+ const time=(s,n)=>'<div style="text-align:right"><small>'+s+'</small>'+(n?'<span class="badge">'+n+'</span>':'')+'</div>';
+ const ok=id!=='inbox';
+ return '<div class="list stack"><div class="head"><h2>Tin nhắn</h2><span class="ico">'+icon('edit')+'</span></div>'+field('Tìm người hoặc cuộc trò chuyện',icon('search'))+tabs(stranger?'Tất cả':'*Tất cả','Chưa đọc','Nhóm',stranger?'*Người lạ':'Người lạ',icon('archive'))+'<div>'+(stranger?row('ngocmai','Bạn có lịch đi Đà Lạt chưa?',time('10:20'),3,'active'):row('Hội mê Đà Lạt','linh · Mọi người chốt giờ nhé!',time('10:24',g&&ok?'':3),1,g&&ok?'active':'')+row('linh','Bạn · Gặp ở cổng chính nhé!',time('10:22'),'0 online',!g&&ok?'active':'')+row('Nhóm IT4409','nam · Đã gửi một tệp',time('09:50',2),2)+row('quanganh','Mai mình gặp ở thư viện nha',time('09:12'),3)+row('minhquan','Đã gửi một ảnh',time('T.5'),1)+row('banmai','Bạn · Hẹn gặp lại!',time('T.4'),2))+'</div></div>';
+}
+const bubble=(s,mine=false)=>'<div class="bubble '+(mine?'mine':'')+'">'+s+'</div>';
+const variants={
+ login:['Biểu mẫu','Sai thông tin'],
+ direct:['Đã xem','Gửi lỗi','Đang trả lời'],
+ requests:['Người nhận','Đã gửi đủ 5 tin'],
+ files:['Đính kèm','Đang ghi âm','Nghe lại'],
+ poll:['Tạo bình chọn','Kết quả'],
+ media:['Ảnh','Tệp','Liên kết'],
+ pins:['Tin ghim','Nhật ký nhóm'],
+ groupcall:['Trong phòng','Phòng đã đầy']
+};
+let variant=0;
+function chatView(id,g,m,side){
+ if(id==='inbox')return '<div class="chat stack flex"><div class="empty"><div class="scene"></div><h2>Hôm nay nhắn cho ai?</h2><small>Chọn một đoạn chat hoặc bắt đầu lời chào mới.</small>'+btn('Tin nhắn mới')+'</div></div>';
+ const stranger=id==='requests';
+ const name=g?'Hội mê Đà Lạt':stranger?'ngocmai':'linh';
+ const title='<div class="head">'+(m?icon('back'):'')+av(name,g?1:stranger?3:'0 online')+'<div class="flex"><b>'+name+'</b><small>'+(g?'8 thành viên':stranger?'Chưa là bạn bè':'Đang hoạt động')+'</small></div><div class="actions">'+(stranger?'':icon('call')+icon('video'))+icon('info')+'</div></div>';
+ const banner=g?'<div class="banner">Tin ghim　·　Thứ bảy, tập trung ở cổng chính</div>':'';
+ let feed='<div class="center sub">Hôm nay　·　10:12</div>';
+ if(stranger)feed+=bubble('Chào bạn! Bạn có lịch đi Đà Lạt chưa?');
+ else if(g)feed+=bubble('<small class="link">linh</small>Mọi người chốt giờ nhé!')+bubble('Mình có mặt từ 6 giờ được nè.',true)+bubble('<small class="link">nam</small><b class="link">@minhanh</b> nhớ mang máy ảnh nha.')+(side?'':bubble('Để mình tạo bình chọn giờ đi.',true));
+ else feed+=(side?'':bubble('Đà Lạt cuối tuần này nha?')+bubble('Chốt luôn! Hẹn ở bến xe.',true))+bubble('6 giờ sáng thứ bảy được không?')+bubble('Gặp ở cổng chính nhé!',true)+'<div class="sub" style="text-align:right">10:22 · Đã xem</div>';
+ const compact=m||side;
+ let send='<div class="send">'+(compact?icon('plus'):icon('clip')+icon('mic')+icon('smile')+(g?'@ '+icon('poll'):''))+'<span class="flex">Nhập tin nhắn…</span>'+(compact?icon('mic'):'')+'<span class="ico">'+icon('send')+'</span></div>';
+ if(stranger)send='<div class="pad center"><p>Chấp nhận để trả lời. Hai bạn vẫn chưa là bạn bè.</p>'+gap+line(btn('Chặn','ghost')+btn('Chấp nhận tin nhắn'),'apart')+'</div>';
+ if(id==='files')send='<div style="margin:0 17px" class="banner">'+line(icon('clip')+'<b class="flex">lich-trinh.pdf</b> 1,2 MiB '+icon('close'))+'</div>'+send;
+ if(id==='files'&&variant===1)send='<div class="record"><b class="danger">● 00:24</b> Đang ghi âm <b>Hủy</b>'+btn('Dừng')+'</div>';
+ if(id==='files'&&variant===2)send='<div class="record"><b>▶　00:24</b> ──●──── <b class="danger">Xóa</b>'+btn('Gửi')+'</div>';
+ if(id==='direct'&&variant===1)feed=feed.replace('10:22 · Đã xem','<span class="danger">Gửi lỗi</span>　<b class="link">Thử lại</b>　Bỏ chờ');
+ if(id==='direct'&&variant===2)send='<div class="banner">'+line('<b class="flex">Trả lời linh</b>'+icon('close'))+'6 giờ sáng thứ bảy được không?</div>'+send;
+ if(stranger&&variant===1){
+  feed=bubble('Chào bạn!',true)+bubble('Mình là Anh ở lớp IT4409.',true)+bubble('Mình có xem lịch đi Đà Lạt.',true)+bubble('Cho mình hỏi một chút nhé.',true)+bubble('Nhóm bạn còn chỗ không?',true);
+  send='<div class="banner center"><b>Đã gửi 5/5 tin</b><br>Chờ ngocmai chấp nhận để nhắn tiếp.</div>';
+ }
+ if(id==='poll'&&variant===1)feed=bubble('<small class="link">linh</small>Mọi người chốt giờ nhé!')+'<div class="bubble vote"><b>Mọi người muốn khởi hành lúc mấy giờ?</b><div style="--v:60%"><b>✓ 06:00</b> 3</div><div style="--v:40%">06:30 <b>2</b></div><div style="--v:0%">07:00 <b>0</b></div><small>5 người đã bình chọn</small></div>';
+ return '<div class="chat stack flex">'+title+banner+'<div class="feed">'+feed+'</div>'+send+'</div>';
+}
+function drawer(id){
+ const g=id==='groupinfo';
+ const labels={info:'Thông tin trò chuyện',groupinfo:'Thông tin nhóm',search:'Tìm tin nhắn',media:'Kho nội dung',pins:'Tin ghim'};
+ let body='';
+ if(id==='info'||g){
+ body='<div class="center">'+av(g?'H':'L',g?'1 large':'0 large')+'<h3>'+(g?'Hội mê Đà Lạt　✎':'linh')+'</h3><small>'+(g?'8 thành viên · Bạn là quản trị viên':'Bạn bè · Tin và tệp mã hóa đầu cuối')+'</small></div>'+gap+line(pill('Tìm kiếm')+pill('Kho chung')+pill('Tin ghim'),'apart')+gap;
+ body+=g?line('<b>Thành viên</b>'+btn('＋ Thêm','ghost'),'apart')+row('minhanh','Quản trị viên','',2)+row('linh','Thành viên','•••',0)+opt('Xem cả 8 thành viên')+opt('Nhật ký nhóm'):opt('Tắt thông báo')+opt('Màu đoạn chat','🟣')+opt('Xóa bạn')+opt('Chặn')+opt('<b class="danger">Xóa đoạn chat</b>');
+ }else if(id==='search')body='<b>Hội mê Đà Lạt</b>'+gap+field('cổng chính',icon('search'))+gap+tabs('*Mọi người','Nội dung ⌄','Ngày ⌄')+gap+btn('Tìm')+gap+'<small>2 kết quả trong tin đã tải</small>'+row('linh','Tập trung ở cổng chính','10:08',0)+row('nam','Ở cổng chính à?','09:34',2)+opt('Tìm trong tin cũ');
+ else if(id==='media')body='<b>Hội mê Đà Lạt</b>'+gap+tabs('*Ảnh','Tệp','Liên kết')+gap+'<small>Tháng 12</small><div class="thumbs"><div></div><div></div><div></div></div><small>Tháng 11</small><div class="thumbs"><div></div><div></div></div>'+opt('Xem thêm');
+ else body='<b>Hội mê Đà Lạt</b>'+gap+row('linh','Hôm nay · 10:08','•••')+'Thứ bảy, tập trung ở cổng chính'+opt('Về tin gốc')+row('nam','Hôm qua · 18:12','•••',2)+'Lịch trình 3 ngày ở Đà Lạt'+opt('Về tin gốc');
+ if(id==='media'&&variant){
+  body='<b>Hội mê Đà Lạt</b>'+gap+tabs('Ảnh',variant===1?'*Tệp':'Tệp',variant===2?'*Liên kết':'Liên kết')+gap+'<small>Tháng 12</small>';
+  body+=variant===1?row('lich-trinh.pdf','linh · 1,2 MiB',btn('Tải','ghost'),1)+opt('Về tin gốc')+row('chi-phi.xlsx','nam · 52 KiB',btn('Tải','ghost'),2)+opt('Về tin gốc'):row('example.org','example.org/da-lat','↗',2)+opt('Về tin gốc');
+ }
+ if(id==='pins'&&variant){
+  labels[id]='Nhật ký nhóm';
+  body='<b>Hội mê Đà Lạt</b>'+gap+'<small>Hôm nay</small>'+row('minhanh','Đã thêm nam vào nhóm','10:12',2)+row('linh','Chuyển quyền cho minhanh','09:54')+gap+'<small>Hôm qua</small>'+row('huy','Đã rời nhóm','18:23',1);
+ }
+ return '<div class="drawer stack">'+head(labels[id])+'<div class="pad">'+body+'</div></div>';
+}
+function overlay(id,m){
+ const action=s=>btn(s,'ghost');
+ switch(id){
+ case 'new':return modal('Cuộc trò chuyện mới',tabs('*Tin nhắn mới','Tạo nhóm')+field('Nhập tên tài khoản…',icon('search'))+row('linh','Bạn bè',action('Nhắn tin'))+row('nam','Bạn bè',action('Nhắn tin'),2)+row('quanganh','Bạn bè',action('Nhắn tin'),3));
+ case 'create':return modal('Cuộc trò chuyện mới',tabs('Tin nhắn mới','*Tạo nhóm')+gap+'<b>Tên nhóm</b>'+field('Hội mê Đà Lạt')+line('<b>Thành viên</b><small>3/100 · gồm cả bạn</small>','apart')+field('Tìm bạn bè hoặc liên hệ',icon('search'))+line(pill('linh ×')+pill('nam ×'))+row('linh','Bạn bè','✓')+row('nam','Bạn bè','✓',2)+btn('Tạo nhóm'));
+ case 'actions':return modal('Tùy chọn tin nhắn','<div class="banner">Gặp ở cổng chính nhé!</div>'+gap+'<div class="center" style="font-size:24px">👍　❤️　😆　😮</div>'+opt('Trả lời')+opt('Chuyển tiếp')+opt('Ghim tin nhắn')+opt('Chỉnh sửa')+opt('<b class="danger">Thu hồi</b>'));
+ case 'poll':return modal('Tạo bình chọn','<b>Câu hỏi</b>'+field('Mọi người muốn khởi hành lúc mấy giờ?')+gap+'<b>Lựa chọn</b>'+field('06:00')+field('06:30')+field('07:00',icon('close'))+'<b class="link">＋ Thêm lựa chọn</b>'+btn('Gửi bình chọn'));
+ case 'members':return modal('Thành viên',line('<b>Hội mê Đà Lạt</b>'+action('＋ Thêm'),'apart')+field('Tìm tên hoặc biệt danh',icon('search'))+row('minhanh','Bạn · Quản trị viên','',2)+row('Linh Chi','linh','•••')+'<div class="banner">'+opt('Đặt biệt danh')+opt('Chuyển quyền quản trị')+opt('<b class="danger">Xóa khỏi nhóm</b>')+'</div>'+row('nam','Thành viên','•••',1));
+ case 'contacts':return modal('Danh bạ',tabs('Bạn bè','*Lời mời đến · 2','Đã gửi','Tìm bạn','Đã chặn')+field('Tìm theo tên…',icon('search'))+row('ngocmai','Muốn kết bạn',action('Chấp nhận'),3)+row('huy','Muốn kết bạn',action('Chấp nhận'),1));
+ case 'notices':return modal('Thông báo',row('Hội mê Đà Lạt','nam đã nhắc đến bạn','›',1)+row('ngocmai','Lời mời kết bạn','›',3)+row('huy','Tin nhắn từ người lạ','›',2));
+ case 'history':return modal('Lịch sử cuộc gọi',field('Tất cả','⌄')+'<small>Hôm nay</small>'+row('linh','<span class="history-kind">Gọi nhỡ</span> · Video · 10:42',action('Gọi lại'))+row('Hội mê Đà Lạt','Nhóm · Video · 09:15',action('Gọi lại'),1)+'<small>Hôm qua</small>'+row('nam','Gọi đi · Thoại · 19:20',action('Gọi lại'),2));
+ case 'ring':return '<div class="shade"><div class="modal center">'+gap+av('L','0 large')+gap+'<h2>linh</h2><p>Cuộc gọi video đến</p>'+line(btn('Từ chối','bad')+btn('Nhận cuộc gọi'),'apart')+gap+'</div></div>';
+ case 'settings':return modal('Tài khoản',row('minhanh','Tài khoản của bạn','',2)+opt('Giao diện',(document.documentElement.dataset.theme==='dark'?'Sáng　'+pill('Tối'):pill('Sáng')+'　Tối'))+opt('Thông báo trên máy','Bật')+opt('Trang chủ')+opt('Đăng xuất')+gap+opt('<b class="danger">Xóa tài khoản</b>'));
+ case 'delete':return modal('Xóa tài khoản minhanh?','<p>Bạn có thể hủy yêu cầu bằng cách đăng nhập lại trong vòng <b>30 ngày</b>.</p><p>Sau thời hạn này, bạn sẽ mất quyền truy cập vĩnh viễn. Người khác vẫn có thể thấy cuộc trò chuyện cũ.</p>'+gap+(m?'<div class="spaced">'+action('Hủy')+btn('Yêu cầu xóa tài khoản','bad')+'</div>':line(action('Hủy')+btn('Yêu cầu xóa tài khoản','bad'),'apart')));
+ default:return '';
+ }
+}
+function callView(id,m){
+ const g=id==='groupcall';
+ const tiles=['Bạn','linh','nam','quanganh','huy','banmai'].map((s,i)=>'<div class="tile">'+av(i?s:'M',i%4)+'<b>'+s+(i===2?' · Tắt mic':'')+'</b></div>').join('');
+ return '<div class="call stack"><div class="head"><b>'+(g?'Hội mê Đà Lạt · 6/6':'linh')+'</b> 12:36 <span>Thu nhỏ</span></div>'+(g?'<div class="flex tiles">'+tiles+'</div>':'<div class="flex tile">'+av('L')+'<b>linh · Tắt camera</b><div class="tile self">'+av('M',2)+'</div></div>')+line((m?'':btn('Tắt loa','ico'))+btn(icon('mic'),'ico')+btn(icon('video'),'ico')+btn(m?'•••':'Chia sẻ màn hình','ico')+btn(g?'Rời cuộc gọi':'Kết thúc','bad'))+'</div>';
+}
+function preview(id,m){
+ if(id==='login'&&variant)return publicView(id,m).replace('<p>Đăng nhập để tiếp tục trò chuyện.</p>','<div class="danger pad">Tên tài khoản hoặc mật khẩu không đúng.</div>').replace('● ● ● ● ● ● ● ●','Nhập lại mật khẩu');
+ if(id==='poll'&&variant)return '<div class="mini">'+(m?'':rail(id,false)+inbox(id,true))+chatView(id,true,m,false)+'</div>';
+ if(id==='groupcall'&&variant)return '<div class="mini">'+(m?'':rail(id,false)+inbox(id,true))+chatView(id,true,m,false)+'</div>'+modal('Phòng đã đủ 6 người','<p>Hội mê Đà Lạt đang gọi nhóm. Bạn có thể tham gia khi có người rời cuộc gọi.</p>'+btn('Quay lại đoạn chat'));
+ if(['home','login','register'].includes(id))return publicView(id,m);
+ if(['call','groupcall'].includes(id))return callView(id,m);
+ const side=['info','groupinfo','search','media','pins'].includes(id);
+ const group=['group','poll','groupinfo','members','search','media','pins'].includes(id);
+ const list=['inbox','new','create','contacts','notices','history','settings','delete'].includes(id);
+ if(m&&side)return drawer(id);
+ const shell=m?(list?inbox(id,group)+rail(id,true):chatView(id,group,true,false)):rail(id,false)+inbox(id,group)+chatView(id,group,false,side)+(side?drawer(id):'');
+ return '<div class="mini">'+shell+'</div>'+overlay(id,m);
+}
+const groups={1:'Bắt đầu',4:'Tin nhắn',8:'Soạn và gửi',13:'Thông tin và tìm kiếm',19:'Kết nối',21:'Cuộc gọi',25:'Tài khoản'};
+const $=s=>document.querySelector(s);
+const num=n=>String(n).padStart(2,'0');
+const jump=n=>'<a href="#'+screens[n-1].id+'">'+screens[n-1].name+' →</a>';
+const guide=[
+ ['Luồng nên duyệt trước','Người mới　'+[1,3,4,19,8,5].map(jump).join('　'),'Hẹn nhóm　'+[9,6,12,14,24].map(jump).join('　'),'Tìm lại tài liệu　'+[4,5,13,17,16].map(jump).join('　'),'Quyền riêng tư　'+[20,7,13,25,26].map(jump).join('　')],
+ ['Phạm vi và thứ tự triển khai đề xuất','Bốn địa chỉ hiện có là /, /login, /register và /app. Các mục 04–26 là những màn hình, bảng hoặc trạng thái của /app. Tài liệu dùng liên kết nội bộ để duyệt thiết kế, không yêu cầu thêm địa chỉ vào ứng dụng.','Ưu tiên hộp thư, chat cá nhân, nhóm và ô soạn trên máy tính lẫn điện thoại. Tiếp theo hoàn thiện xác thực, danh bạ, quyền và cuộc gọi. Cuối cùng tinh chỉnh trang giới thiệu, tìm kiếm, kho nội dung và các trạng thái hiếm.','Các đề xuất như thanh dưới điện thoại, vị trí bảng công cụ, lời nhắc, hành vi giữ bộ lọc và mẫu màu là quyết định thiết kế để duyệt. Mẫu không gửi tin, gọi điện hay thay đổi tài khoản.']
+];
+$('#guide').innerHTML=guide.map(([name,...paras])=>'<details><summary>'+name+'</summary>'+paras.map(t=>'<p>'+t+'</p>').join('')+'</details>').join('');
+$('nav').innerHTML=screens.map(({id,name},i)=>(groups[i+1]?'<h3>'+groups[i+1]+'</h3>':'')+'<a href="#'+id+'"><span>'+num(i+1)+'</span>'+name+'</a>').join('');
+$('select').innerHTML=screens.map(({id,name},i)=>'<option value="'+id+'">'+num(i+1)+' · '+name+'</option>').join('');
+let mobile=innerWidth<740,lastPage=0;
+$('select').insertAdjacentHTML('afterbegin','<option value="quy-chuan">Quy chuẩn thiết kế</option>');
+setupGuide($('#system'));
+$('#theme').onclick=()=>{
+ const dark=document.documentElement.dataset.theme!=='dark';
+ document.documentElement.dataset.theme=dark?'dark':'light';
+ $('#theme').setAttribute('aria-pressed',dark);
+ if(!$('#pages').hidden && screens[index()].id==='settings')$('.sample').innerHTML=preview('settings',mobile);
+};
+const index=()=>Math.max(0,screens.findIndex(p=>p.id===location.hash.slice(1)));
+function sheet(i,m){
+ const p=screens[i],total=screens.length;
+ const sections=[['Bố cục từ trên xuống',p.layout],['Thao tác và điều hướng',p.interaction],['Trạng thái cần thiết kế',p.states],['Trên điện thoại',p.phone]];
+ const prev=screens[(i+total-1)%total],next=screens[(i+1)%total];
+ return '<article class="sheet"><div class="intro"><div><div class="tag">'+num(i+1)+' / '+total+'　·　'+p.kind+'</div><h1>'+p.name+'</h1><p>'+p.purpose+'</p></div><div class="navlinks"><a aria-label="Màn hình trước" href="#'+prev.id+'">←</a><a aria-label="Màn hình sau" href="#'+next.id+'">→</a></div></div><div class="'+(m?'paired':'')+'"><div><div class="stage"><div class="frame" role="img" aria-label="Minh họa bố cục '+p.name+'"><div class="sample '+(m?'phone':'')+'">'+preview(p.id,m)+'</div></div></div><div class="caption">Minh họa tĩnh · '+(m?'Điện thoại 375 × 724':'Máy tính 1.280 × 680')+' · Dùng mục lục hoặc phím ← → để chuyển màn hình.</div></div><div class="notes">'+sections.map(([title,body])=>'<section><h2>'+title+'</h2>'+body.split('|').map(s=>'<p>'+s+'</p>').join('')+'</section>').join('')+'</div></div>'+screenReview(p.id)+'<div class="more"><b>Liên quan</b>'+p.links.map(jump).join('')+'</div></article>';
+}
+function fit(print=false){
+ document.querySelectorAll('.frame').forEach(frame=>{
+  const mock=frame.firstElementChild;
+  const parent=frame.parentElement;
+  const pad=parseFloat(getComputedStyle(parent).paddingLeft);
+  const ratio=Math.min(1,(print?695:Math.max(0,parent.clientWidth-2*pad))/mock.offsetWidth);
+  frame.style.width=mock.offsetWidth*ratio+'px';
+  frame.style.height=mock.offsetHeight*ratio+'px';
+  mock.style.transform='scale('+ratio+')';
+ });
+}
+function render(){
+ const i=index();
+ const reading=location.hash==='#quy-chuan';
+ $('#system').hidden=!reading;
+ $('#pages').hidden=reading;
+ $('#rules').textContent=reading?'← Về màn hình '+num(lastPage+1):'Quy chuẩn thiết kế';
+ $('#rules').href=reading?'#'+screens[lastPage].id:'#quy-chuan';
+ $('#desk').parentElement.hidden=reading;
+ if(reading){
+   document.title='Quy chuẩn thiết kế · Mini Hermes';
+   $('select').value='quy-chuan';
+   document.querySelectorAll('nav a').forEach(a=>a.removeAttribute('aria-current'));
+   window.scrollTo(0,0);
+   return;
+ }
+ lastPage=i;
+ $('#pages').innerHTML=sheet(i,mobile);
+ const options=variants[screens[i].id];
+ if(options){
+  $('.intro').insertAdjacentHTML('afterend','<div class="variants">'+options.map((name,n)=>'<button aria-pressed="'+(n===variant)+'">'+name+'</button>').join('')+'</div>');
+  document.querySelectorAll('.variants button').forEach((button,n)=>button.onclick=()=>{
+   variant=n;
+   $('.sample').innerHTML=preview(screens[i].id,mobile);
+   document.querySelectorAll('.variants button').forEach((el,k)=>el.setAttribute('aria-pressed',k===n));
+  });
+ }
+ $('select').value=screens[i].id;
+ document.querySelectorAll('nav a').forEach((a,n)=>a.setAttribute('aria-current',n===i));
+ const link=$('nav a[aria-current=true]');
+ if(link.getBoundingClientRect().bottom>innerHeight||link.getBoundingClientRect().top<0)link.scrollIntoView({block:'center'});
+ $('#desk').setAttribute('aria-pressed',!mobile);
+ $('#mob').setAttribute('aria-pressed',mobile);
+ document.title=screens[i].name+' · Thiết kế Mini Hermes';
+ fit();window.scrollTo(0,0);
+}
+$('select').onchange=e=>location.hash=e.target.value;
+$('#desk').onclick=()=>{mobile=false;render()};
+$('#mob').onclick=()=>{mobile=true;render()};
+$('#print').onclick=()=>window.print();
+let opened=[],beforePrintVariant=0;
+window.onbeforeprint=()=>{
+ beforePrintVariant=variant;variant=0;$('#system').hidden=false;$('#pages').hidden=false;
+ opened=[...document.querySelectorAll('details')].map(d=>d.open);
+ document.querySelectorAll('details').forEach(d=>d.open=true);
+ $('#pages').innerHTML=screens.map((_,i)=>sheet(i,false)).join('');
+ fit(true);
+};
+window.onafterprint=()=>{variant=beforePrintVariant;document.querySelectorAll('details').forEach((d,i)=>d.open=opened[i]);$('#pages').innerHTML='';render()};
+window.onresize=()=>{if($('#system').hidden)fit()};
+window.onhashchange=()=>{
+ variant=0;render();
+ const heading=$('#system').hidden?$('#pages h1'):$('#system h1');
+ heading.tabIndex=-1;
+ heading.focus({preventScroll:true});
+};
+window.onkeydown=e=>{
+ if(!$('#system').hidden||e.target.matches('select,input')||e.altKey||e.metaKey||e.ctrlKey)return;
+ if(['ArrowRight','ArrowLeft'].includes(e.key)){
+ e.preventDefault();location.hash=screens[(index()+(e.key==='ArrowRight'?1:-1)+screens.length)%screens.length].id;
+ }
+};
+render();
+</script>
+</html>

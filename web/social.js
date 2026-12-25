@@ -72,6 +72,11 @@ function contactButton(label, action, person) {
     const { sessionVersion, token } = state;
     btn.disabled = true;
     try {
+      if (action === "block" && !await confirmAction({
+        title: "Chặn " + person.username + "?",
+        detail: "Bạn có thể bỏ chặn người này trong Danh bạ.",
+        label: "Chặn", danger: true
+      })) return;
       if (action === "remove-friend" && !await confirmAction({
         title: "Xóa bạn bè?", detail: "Bạn vẫn có thể xem và tiếp tục cuộc trò chuyện đã được chấp nhận.",
         label: "Xóa bạn", danger: true
@@ -132,6 +137,10 @@ function renderContacts() {
   const query = contactSearch.value.trim().toLocaleLowerCase("vi");
   const users = state.users.filter(p => p.id !== state.currentUserID && p.contact === contactView && p.username.includes(query));
   for (const button of contactTabs.querySelectorAll("button")) {
+    if (button.dataset.view === "incoming") {
+      const count = state.users.filter(person => person.contact === "incoming").length;
+      button.textContent = count ? "Lời mời đến · " + count : "Lời mời đến";
+    }
     const selected = button.dataset.view === contactView;
     button.setAttribute("aria-pressed", String(selected));
     if (selected) document.querySelector("#contact-view-title").textContent = button.textContent;
@@ -161,6 +170,17 @@ function renderContacts() {
     }
     const actions = document.createElement("div");
     actions.className = "contact-actions";
+    if (p.contact === "friends") {
+      const chat = document.createElement("button");
+      chat.type = "button";
+      chat.dataset.action = "message";
+      chat.textContent = "Nhắn tin";
+      chat.addEventListener("click", () => {
+        contactsDialog.close();
+        void openDirect(p.id);
+      });
+      actions.append(chat);
+    }
     contactActions(actions,p,true);
     row.append(avatar,label,actions);
     contactsList.append(row);
@@ -175,9 +195,15 @@ function renderSocialHeader(thread) {
   panel.replaceChildren();
   const notice = socialNotice(p);
   panel.hidden = !notice;
+  const incoming = p?.inbox === "incoming" && !unavailable(p);
+  panel.dataset.locked = String(Boolean(p && !socialCanSend(thread)));
   if (notice) {
     panel.append(document.createTextNode(notice));
-    if (p.contact === "blocked" || (p.inbox === "incoming" && !unavailable(p))) contactActions(panel,p,false);
+    if (incoming) {
+      const actions = document.createElement("div");
+      actions.append(contactButton("Chặn","block",p), contactButton("Chấp nhận tin nhắn","accept-message",p));
+      panel.append(document.createTextNode(" Chấp nhận tin nhắn không đồng nghĩa với kết bạn."), actions);
+    } else if (p.contact === "blocked") contactActions(panel,p,false);
   }
   for (const id of ["call-button","video-call-button"]) document.getElementById(id).disabled = unavailable(p);
 }
@@ -191,15 +217,15 @@ contactSearch.addEventListener("input",renderContacts);
 document.querySelector("#delete-account").addEventListener("click",async () => {
   const { sessionVersion, token } = state;
   const confirmed = await confirmAction({
-    title: "Xóa tài khoản?",
-    detail: "Bạn có thể đăng nhập lại trong 30 ngày để hủy yêu cầu. Sau thời hạn này, tài khoản sẽ bị xóa vĩnh viễn.",
-    label: "Xóa tài khoản", danger: true
+    title: "Xóa tài khoản " + state.currentUsername + "?",
+    detail: "Đăng nhập lại trong 30 ngày để hủy yêu cầu. Sau thời hạn này, bạn sẽ mất quyền truy cập vĩnh viễn. Người khác vẫn có thể thấy cuộc trò chuyện cũ.",
+    label: "Yêu cầu xóa tài khoản", danger: true
   });
   if (!confirmed || !currentSessionMatches(sessionVersion, token)) return;
   try {
     await apiRequest("/account",{method:"DELETE"});
     clearSession();
-    location.replace("/login");
+    location.replace("/login?deletion=1");
   } catch(error) { showError(error.message); }
 });
 

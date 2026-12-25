@@ -12,6 +12,22 @@
   const button = document.querySelector(page === "register" ? "#register-button" : "#login-button");
   const notice = document.querySelector("#notice");
   const error = document.querySelector("#error");
+  const passwordToggle = form.querySelector(".password-toggle");
+  const submitLabel = button.textContent;
+  function revealPassword(visible) {
+    form.elements.password.type = visible ? "text" : "password";
+    passwordToggle.setAttribute("aria-pressed", String(visible));
+    passwordToggle.title = visible ? "Ẩn mật khẩu" : "Hiện mật khẩu";
+  }
+  passwordToggle.addEventListener("click", () => revealPassword(form.elements.password.type === "password"));
+  if (page === "register") {
+    form.elements.username.addEventListener("blur", () => {
+      const name = form.elements.username.value.trim().toLowerCase();
+      document.querySelector("#register-username-help").textContent = name
+        ? "Tên đăng nhập sau khi chuyển thành chữ thường là " + name
+        : "Từ 1–50 ký tự, tên được chuẩn hóa thành chữ thường.";
+    });
+  }
 
   function decodeSubject(token) {
     try {
@@ -27,7 +43,7 @@
     const detail = value?.details?.error;
     if (detail === "invalid username or password" || value?.status === 401) return "Tên tài khoản hoặc mật khẩu không đúng.";
     if (detail === "username already exists") return "Tên tài khoản đã được sử dụng.";
-    if (detail === "user not found") return "Không tìm thấy tài khoản này.";
+    if (detail === "user not found") return "Tên tài khoản hoặc mật khẩu không đúng.";
     if (value?.status === 413) return "Thông tin quá dài. Vui lòng rút ngắn rồi thử lại.";
     if (value?.status >= 500) return "Máy chủ đang bận. Vui lòng thử lại sau.";
     return value?.message || "Chưa thể hoàn tất. Vui lòng kiểm tra thông tin và thử lại.";
@@ -71,20 +87,26 @@
 
   const query = new URLSearchParams(location.search);
   if (query.get("logged_out") === "1") show(notice, "Bạn đã đăng xuất an toàn.");
+  if (query.get("deletion") === "1") show(notice, "Đã yêu cầu xóa tài khoản. Đăng nhập lại trong 30 ngày để hủy yêu cầu.");
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (button.disabled) return;
     button.disabled = true;
+    button.textContent = page === "register" ? "Đang tạo tài khoản…" : "Đang xác minh…";
+    revealPassword(false);
     button.setAttribute("aria-busy", "true");
     show(error, "");
     show(notice, page === "register" ? "Đang tạo khóa mã hóa và tài khoản..." : "Đang xác minh tài khoản...");
     const usernameInput = form.elements.username;
     const passwordInput = form.elements.password;
+    let created = false;
+    usernameInput.removeAttribute("aria-invalid");
     try {
-      await waitForCrypto();
-      const username = MiniHermesE2EEClient.normalizeUsername(usernameInput.value);
+      const name = usernameInput.value;
       const password = passwordInput.value;
+      await waitForCrypto();
+      const username = MiniHermesE2EEClient.normalizeUsername(name);
       if (page === "register") {
         const account = await MiniHermesE2EEClient.createAccount(username, password);
         await request("/auth/register", {
@@ -92,6 +114,8 @@
           body: JSON.stringify({ username, auth_credential: account.auth_credential, kdf: account.kdf,
             public_bundle: account.public_bundle, account_vault: account.account_vault }),
         });
+        created = true;
+        button.textContent = "Đang đăng nhập…";
         show(notice, "Tài khoản đã tạo. Đang mở ứng dụng...");
         await login(username, account);
       } else {
@@ -104,10 +128,13 @@
     } catch (failure) {
       passwordInput.value = "";
       show(notice, "");
-      show(error, friendlyError(failure));
-      passwordInput.focus();
+      const duplicate = failure?.details?.error === "username already exists";
+      show(error, created ? "Đã tạo tài khoản. Hãy chọn Đăng nhập bên dưới để tiếp tục." : friendlyError(failure));
+      if (duplicate) usernameInput.setAttribute("aria-invalid", "true");
+      (created ? document.querySelector(".auth-switch a") : duplicate ? usernameInput : passwordInput).focus();
     } finally {
       button.disabled = false;
+      button.textContent = submitLabel;
       button.removeAttribute("aria-busy");
     }
   });

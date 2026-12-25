@@ -1,0 +1,64 @@
+/* Shared surfaces and interaction states for the landing, authentication and chat views. */
+:root {
+  --paper:#fff;
+  --canvas:#f7f7fb;
+  --soft:#f1f1f8;
+  --stroke:#e1e0ec;
+  --control:#88869e;
+  --ink:#24213d;
+  --muted:#605e76;
+  --purple:#623de0;
+  --on-primary:#fff;
+  --hover:#512dc7;
+  --pressed:#40209c;
+  --violet:#5a35cd;
+  --tint:#efebff;
+  --choice:#5131b5;
+  --focus:#6439d4;
+  --success:#117768;
+  --warning:#8e5106;
+  --danger:#b63048;
+  --destructive:#b63048;
+  --surface:var(--paper);
+  --deep:var(--canvas);
+  --ui-font:"Be Vietnam Pro","Segoe UI",sans-serif;
+  --shadow:0 12px 48px #1b114629;
+  font:100%/1.5 var(--ui-font);
+}
+:root[data-theme="dark"] {
+  color-scheme:dark;
+  --paper:#211f33;
+  --canvas:#151422;
+  --soft:#2e2b43;
+  --stroke:#403c56;
+  --control:#9893ae;
+  --ink:#f5f4ff;
+  --muted:#bfbbd4;
+  --purple:#b8a4ff;
+  --on-primary:#211441;
+  --hover:#cbbbff;
+  --pressed:#a38af4;
+  --tint:#3e3166;
+  --choice:#e2d9ff;
+  --violet:#c6b7ff;
+  --focus:#cebfff;
+  --success:#69dec2;
+  --warning:#ffcc88;
+  --danger:#ff9aad;
+  --shadow:0 12px 48px #0006;
+}
+* { box-sizing:border-box; }
+[hidden] { display:none!important; }
+button,input,textarea,select { font:inherit; accent-color:var(--purple); }
+button,a,summary { -webkit-tap-highlight-color:transparent; }
+button,a { transition:background-color 120ms,color 120ms,border-color 120ms; }
+button:enabled,summary { cursor:pointer; }
+:root :is(a,button,summary,select,input,textarea,[tabindex]):focus-visible {
+  outline:3px solid var(--focus);
+  outline-offset:3px;
+}
+input::placeholder,textarea::placeholder { color:var(--muted);opacity:1; }
+::selection { color:var(--on-primary);background:var(--purple); }
+@media (prefers-reduced-motion:reduce) {
+  *,*::before,*::after { animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important; }
+}

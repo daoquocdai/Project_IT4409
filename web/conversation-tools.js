@@ -409,7 +409,9 @@ function showToolsStatus(text) {
 }
 
 function openTools(kind, title, cache = null) {
+  releaseSharedPreviews();
   toolView = {kind, cache, cursor:0, busy:false};
+  conversationToolsDialog.dataset.kind = kind;
   toolsList.replaceChildren();
   toolsSearch.hidden = kind !== "mention";
   sharedTabs.hidden = kind !== "shared";
@@ -422,7 +424,11 @@ function openTools(kind, title, cache = null) {
 }
 document.querySelector("#close-conversation-tools").addEventListener("click",()=>conversationToolsDialog.close());
 conversationToolsDialog.addEventListener("close", () => {
-  if (!conversationToolsDialog.open) {toolView = null;toolsList.replaceChildren();}
+  if (!conversationToolsDialog.open) {
+    releaseSharedPreviews();
+    toolView = null;
+    toolsList.replaceChildren();
+  }
 });
 
 function toolRow(title, detail, run) {
@@ -666,8 +672,6 @@ function renderConversationTools(cache) {
   document.querySelector("#show-pins").disabled = !enabled;
   groupActivity.hidden = !group;
   groupActivity.disabled = !enabled;
-  mentionMember.hidden = !group;
-  mentionMember.disabled = !canSendPlaintext(cache);
   if (toolView?.cache && !["thread-options","thread-mute"].includes(toolView.kind) && (!enabled || cache !== toolView.cache) && conversationToolsDialog.open) conversationToolsDialog.close();
 }
 
@@ -867,6 +871,22 @@ function messageSharedContent(cache,message) {
 const sharedTabs = document.querySelector("#shared-content-tabs");
 const toolsFooter = document.querySelector("#conversation-tools-footer");
 let sharedRefreshTimer = null;
+const sharedObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    sharedObserver.unobserve(entry.target);
+    if (entry.target.isConnected && conversationToolsDialog.open) void entry.target.previewAlbumImage?.();
+  }
+}) : null;
+
+function releaseSharedPreviews() {
+  sharedObserver?.disconnect();
+  if (toolsList.dataset.shared !== "image") return;
+  for (const image of toolsList.querySelectorAll("img.attachment-image")) {
+    if (attachmentObjectURLs.delete(image.src)) URL.revokeObjectURL(image.src);
+  }
+  delete toolsList.dataset.shared;
+}
 
 function renderSharedContent(view) {
   for (const button of sharedTabs.querySelectorAll("button")) {
@@ -880,13 +900,25 @@ function renderSharedContent(view) {
   }
   const count = matches.length;
   const visible = matches.slice(0,view.limit);
-  const signature = JSON.stringify(visible.map(({message,item})=>[message.id,item.file?.attachmentId || item.url]));
+  const signature = view.tab + JSON.stringify(visible.map(({message,item})=>[message.id,item.file?.attachmentId || item.url]));
   if (view.signature !== signature) {
     view.signature = signature;
+    releaseSharedPreviews();
+    toolsList.dataset.shared = view.tab;
     toolsList.replaceChildren();
+    let month = "";
     for (const {message,item} of visible) {
       const row = document.createElement("li");
       row.className = "shared-content-row";
+      if (view.tab === "image") {
+        const label = new Date(message.created_at).toLocaleDateString("vi-VN",{month:"long",year:"numeric"});
+        if (month !== label) {
+          const heading = document.createElement("li");
+          heading.className = "shared-month";
+          heading.textContent = month = label;
+          toolsList.append(heading);
+        }
+      }
       const info = document.createElement("small");
       info.textContent = displayName(message.sender_id,view.cache) + " · " + new Date(message.created_at).toLocaleString("vi-VN");
       const go = document.createElement("button");
@@ -895,7 +927,12 @@ function renderSharedContent(view) {
         conversationToolsDialog.close();
         void jumpToMessage(view.cache,message.id,message.seq);
       });
-      if (item.file) row.append(attachmentCard(item.file));
+      if (item.file) {
+        const card = attachmentCard(item.file,view.tab === "image");
+        row.append(card);
+        const thumbnail = card.querySelector(".attachment-card");
+        if (thumbnail?.previewAlbumImage) sharedObserver?.observe(thumbnail);
+      }
       else {
         const link = document.createElement("a");
         link.href = item.url; link.textContent = item.title; link.target = "_blank"; link.rel = "noopener noreferrer";
@@ -944,17 +981,22 @@ async function loadSharedContent(view) {
 document.querySelector("#open-shared-content").addEventListener("click",()=>{
   const cache=state.currentCache;
   if(!canUseThread(cache))return;
-  const view=openTools("shared","Ảnh, tệp và liên kết",cache);
+  const view=openTools("shared","Kho chung · " + threadTitle(cache.summary),cache);
   view.tab="image";
+  view.positions={};
   view.limit=24;
   renderSharedContent(view);
 });
 sharedTabs.addEventListener("click",event=>{
   const tab=event.target.closest("button[data-shared]");
   if(toolView?.kind!=="shared" || !tab)return;
+  const pane=toolsList.parentElement;
+  toolView.positions[toolView.tab]={scroll:pane?.scrollTop || 0,limit:toolView.limit};
   toolView.tab=tab.dataset.shared;
-  toolView.limit=24;
+  const saved=toolView.positions[toolView.tab];
+  toolView.limit=saved?.limit || 24;
   renderSharedContent(toolView);
+  if (pane) pane.scrollTop=saved?.scroll || 0;
 });
 
 const composerStatus = document.querySelector("#composer-status");

@@ -4,6 +4,29 @@ window.HermesTools = (() => {
   const dialog = byID("message-tools"),
     body = byID("message-tools-body");
   const choices = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
+  // Reuse the same actions, permissions and file input in narrow conversations.
+  const more = byID("composer-more");
+  const actionsPanel = byID("composer-actions");
+  function collapseActions() {
+    more.setAttribute("aria-expanded", "false");
+  }
+  more.addEventListener("click", () => {
+    const expand = more.getAttribute("aria-expanded") !== "true";
+    more.setAttribute("aria-expanded", String(expand));
+    if (expand) actionsPanel.querySelector("button:enabled:not([hidden])")?.focus();
+  });
+  document.addEventListener("click", event => {
+    if (!more.contains(event.target)) collapseActions();
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && more.getAttribute("aria-expanded") === "true") {
+      collapseActions();
+      more.focus();
+    }
+  });
+  actionsPanel.addEventListener("focusout", event => {
+    if (event.relatedTarget && event.relatedTarget !== more && !actionsPanel.contains(event.relatedTarget)) collapseActions();
+  });
   let generation = 0;
   function node(tag, text = "", cls = "") {
     const element = document.createElement(tag);
@@ -146,7 +169,17 @@ window.HermesTools = (() => {
     const error = node("small");
     error.setAttribute("role", "alert");
     const submit = node("button", "Gửi bình chọn", "primary");
-    form.append(...fields, node("small", "Mỗi thành viên chọn một phương án. Nhấn lại để bỏ phiếu đã chọn."), error, submit);
+    const add = node("button", "＋ Thêm lựa chọn", "add-option");
+    add.type = "button";
+    add.onclick = () => {
+      const next = fields.find(input => input.hidden);
+      if (!next) return;
+      next.hidden = false;
+      next.focus();
+      add.hidden = !fields.some(input => input.hidden);
+    };
+    fields.slice(3).forEach(input => input.hidden = true);
+    form.append(...fields, add, node("small", "Mỗi thành viên chọn một phương án. Nhấn lại để hủy lựa chọn."), error, submit);
     form.onsubmit = (event) => {
       event.preventDefault();
       if (!currentConversationMatches(snapshot) || !membershipSnapshotMatches(snapshot) ||
@@ -346,9 +379,12 @@ window.HermesTools = (() => {
           if (filter.selectedIndex === 4 && !group) continue;
           const row = node("div", "", "call-log-row"),
             copy = node("div");
+          const missed = !entry.outgoing && entry.reason === "missed";
+          if (missed) row.classList.add("missed");
           copy.append(
             node("strong", threadTitle(thread)),
-            node("small", (group ? "" : entry.outgoing ? "Gọi đi · " : "Gọi đến · ") + entry.content),
+            node("small", [group ? "Gọi nhóm" : missed ? "Gọi nhỡ" : entry.outgoing ? "Gọi đi" : "Gọi đến",
+              entry.media === "video" ? "Video" : "Thoại", entry.content].filter(Boolean).join(" · ")),
             node("small", new Date(entry.at).toLocaleString("vi-VN")),
           );
           row.append(copy);
@@ -372,24 +408,7 @@ window.HermesTools = (() => {
       if (version === generation) body.replaceChildren(node("p", errorMessage(error)));
     }
   };
-  const theme = byID("toggle-theme"),
-    alerts = byID("desktop-alerts");
-  function paintTheme(dark) {
-    document.documentElement.dataset.theme = dark ? "dark" : "light";
-    theme.textContent = dark ? "Giao diện sáng" : "Giao diện tối";
-  }
-  try {
-    paintTheme(localStorage.getItem("hermes.theme") === "dark");
-  } catch {
-    paintTheme(false);
-  }
-  theme.onclick = () => {
-    paintTheme(document.documentElement.dataset.theme !== "dark");
-    try {
-      localStorage.setItem("hermes.theme", document.documentElement.dataset.theme);
-    } catch {}
-  };
-  byID("rail-theme").onclick = () => theme.click();
+  const alerts = byID("desktop-alerts");
   const account = document.querySelector(".account-menu");
   document.addEventListener("click", (event) => {
     if (!account.contains(event.target) || event.target.closest("button,a")) account.open = false;

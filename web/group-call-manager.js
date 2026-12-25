@@ -309,7 +309,7 @@
   }
   function renderCount() {
     const count = (currentCall?.participants || []).filter((p) => p.status === "ready").length;
-    ui.status.textContent = count <= 1 ? "Đang chờ thành viên khác…" : `${count} người trong cuộc gọi`;
+    ui.status.textContent = count <= 1 ? "Đang chờ thành viên khác…" : `${count}/6 người trong cuộc gọi`;
     const connections = [...peers.values()];
     const recovering = connections.some(({pc}) => ["disconnected","failed"].includes(pc.connectionState));
     const reduced = connections.some(state => state.lowQuality && state.videoSender?.track);
@@ -412,6 +412,13 @@
   async function endAll() {
     const call = currentCall;
     if (!call || call.created_by !== selfUserID) return;
+    const accepted = await confirmAction({
+      title: "Kết thúc cuộc gọi cho tất cả?",
+      detail: "Mọi người sẽ rời phòng gọi. Nếu chỉ muốn rời phòng, hãy chọn Hủy rồi Rời cuộc gọi.",
+      label: "Kết thúc cho tất cả", danger: true
+    });
+    if (!accepted || currentCall?.id !== call.id || currentCall?.selfSessionId !== call.selfSessionId ||
+        currentCall?.created_by !== selfUserID) return;
     try {
       await api.groupEnd(call.id);
       if (currentCall?.selfSessionId === call.selfSessionId) cleanup();
