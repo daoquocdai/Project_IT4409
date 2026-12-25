@@ -1,6 +1,6 @@
 # Mini Hermes
 
-Mini Hermes là ứng dụng nhắn tin thời gian thực gồm chat cá nhân, chat nhóm, gửi tệp, thu hồi tin nhắn và gọi thoại/video 1–1 hoặc theo nhóm. Backend viết bằng Go; PostgreSQL lưu dữ liệu nghiệp vụ; Redis Streams vận chuyển sự kiện tới WebSocket Gateway; giao diện dùng HTML, CSS và JavaScript thuần. Chat cá nhân và tệp đính kèm sử dụng mã hóa đầu cuối tại trình duyệt qua Go WebAssembly.
+Mini Hermes là ứng dụng nhắn tin thời gian thực gồm chat cá nhân, chat nhóm, gửi tệp, thu hồi tin nhắn và gọi thoại/video 1–1 hoặc theo nhóm. Backend viết bằng Go; PostgreSQL lưu dữ liệu nghiệp vụ; Redis Streams vận chuyển sự kiện tới WebSocket Gateway; giao diện dùng HTML, CSS và JavaScript thuần. Chat cá nhân và tệp đính kèm trong chat cá nhân sử dụng mã hóa đầu cuối qua Go WebAssembly. Tệp nhóm được lưu trên máy chủ và truy cập theo quyền xem tin nhắn.
 
 ## Kiến trúc hệ thống
 
@@ -125,7 +125,7 @@ Project_IT4409/
 | google/uuid | Public ID, request/session/device ID. |
 | libsignal, x/crypto | X3DH, Argon2id, HKDF và primitive mật mã. |
 | Go WebAssembly | Chạy E2EE Go trong browser. |
-| WebRTC API | Media P2P 1–1 và Mesh tối đa 4 người. |
+| WebRTC API | Media P2P 1–1 và Mesh tối đa 6 người. |
 | Goose | Migration trong container `migrate`. |
 | Docker Compose | Chạy toàn bộ hệ thống. |
 
@@ -299,6 +299,8 @@ Trừ health và auth, endpoint nghiệp vụ yêu cầu `Authorization: Bearer 
 
 ### Gọi nhóm
 
+Dùng các nút **Loa**, **Mic** và **Camera** để điều khiển cuộc gọi. Khi kết nối yếu kéo dài, ứng dụng thử giảm chất lượng hình và hiện trạng thái ở dưới lưới cuộc gọi.
+
 | Method | Endpoint | Chức năng |
 | --- | --- | --- |
 | `POST` | `/threads/:id/group-calls` | Tạo/lấy phòng mở. |
@@ -361,7 +363,7 @@ Kiểm tra nhanh trên giao diện:
 5. Đăng ký C sau khi A đã mở web, dùng nút “Làm mới danh sách” để thấy C. Với nhóm, thử tin bị từ chối rồi sửa và gửi; lỗi mạng giữ bản gửi lại cho đến khi được xác nhận.
 6. Kiểm tra nhãn presence của A/B trong sidebar, danh sách mở chat, header direct và panel thành viên nhóm. Mở hai tab B, đóng/đăng xuất một tab: B vẫn trực tuyến; đóng tab cuối: A thấy B ngoại tuyến. Chuyển tab hoặc thu nhỏ cửa sổ không làm B ngoại tuyến.
 7. Ngắt mạng ở phía người xem: các nhãn chuyển thành “Chưa xác định”. Khi nối lại, snapshot phải sửa các thay đổi đã bỏ lỡ. Với mất mạng im lặng của B, theo dõi A phát hiện offline sau chu kỳ Ping/Pong (thường khoảng 15 giây); restart gateway rồi xác nhận snapshot mới vẫn được nhận dù revision thấp hơn trước. Trong lúc thử, giữ draft và lựa chọn thành viên để kiểm tra chúng không bị mất.
-8. Gọi 1–1 hai chiều rồi kết thúc; kiểm tra system message. Với gọi nhóm, cho 2–4 người tham gia, một người rời rồi vào lại và kiểm tra giới hạn người thứ năm.
+8. Gọi 1–1 hai chiều rồi kết thúc; kiểm tra system message. Với gọi nhóm, cho 2–6 người tham gia, một người rời rồi vào lại và kiểm tra giới hạn người thứ bảy.
 
 ## Tài liệu
 
@@ -375,7 +377,7 @@ Kiểm tra nhanh trên giao diện:
 
 ## Giới hạn và lưu ý
 
-- Gọi nhóm dùng Mesh tối đa 4 người; phòng lớn cần SFU như LiveKit, Janus hoặc mediasoup.
+- Gọi nhóm dùng Mesh tối đa 6 người; phòng lớn cần SFU như LiveKit, Janus hoặc mediasoup.
 - Cấu hình hiện tại chỉ có STUN công cộng; production cần TURN với credential ngắn hạn.
 - Gateway hiện phù hợp một consumer ổn định; scale ngang cần định tuyến connection ownership.
 - Chat nhóm hiện là plaintext; E2EE áp dụng cho direct chat và attachment direct.

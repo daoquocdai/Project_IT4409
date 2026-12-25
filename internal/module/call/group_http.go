@@ -47,9 +47,18 @@ func (h *Handler) EndGroupCall(c *gin.Context) { a, _ := actor(c); v, e := h.rep
 func (h *Handler) SignalGroupCall(c *gin.Context) {
 	a, _ := actor(c); device, ok := deviceID(c.Request.Header)
 	var b struct { Type string `json:"type"`; SourceSessionID string `json:"sourceSessionId"`; TargetSessionID string `json:"targetSessionId"`; Payload json.RawMessage `json:"payload"` }
-	allowed := map[string]bool{"group-call.offer": true, "group-call.answer": true, "group-call.ice": true}
+	allowed := map[string]bool{
+		"group-call.offer": true, "group-call.answer": true, "group-call.ice": true,
+		"group-call.reconnect": true,
+	}
 	if !ok || c.ShouldBindJSON(&b) != nil || !allowed[b.Type] || len(b.Payload) > 65536 { write(c, ErrInvalid); return }
 	call, target, e := h.repository.ValidateGroupSignal(c, a, c.Param("id"), b.SourceSessionID, b.TargetSessionID, device); if e != nil { write(c, e); return }
-	var payload any; if json.Unmarshal(b.Payload, &payload) != nil { write(c, ErrInvalid); return }
+	var payload any
+	if b.Type == "group-call.reconnect" {
+		payload = struct{}{}
+	} else if json.Unmarshal(b.Payload, &payload) != nil {
+		write(c, ErrInvalid)
+		return
+	}
 	if e = h.publisher.GroupSignal(c, call, a, target, b.SourceSessionID, b.TargetSessionID, b.Type, payload); e != nil { write(c, e); return }; c.Status(204)
 }

@@ -153,7 +153,7 @@ số kết nối = n × (n - 1) / 2
 | 3 | 3 | 2 |
 | 4 | 6 | 3 |
 
-Vì băng thông upload và CPU tăng theo số peer, bản hiện tại giới hạn 4 người. Phòng lớn nên dùng SFU.
+Vì băng thông upload và CPU tăng theo số peer, bản hiện tại giới hạn 6 người. Phòng lớn nên dùng SFU.
 
 ### 5.2 Dữ liệu
 
@@ -305,7 +305,7 @@ Nếu UI xuất hiện nhưng không có media, kiểm tra: quyền mic/camera �
 - JWT quyết định user; ID trong request không tự tạo quyền.
 - API kiểm tra membership trước thao tác call.
 - Busy lock và unique index chống tham gia đồng thời sai quy tắc.
-- `FOR UPDATE` ngăn join đồng thời vượt 4 người.
+- `FOR UPDATE` ngăn join đồng thời vượt 6 người.
 - SDP/ICE chỉ cho phép đúng type và giới hạn kích thước.
 - Device ID ràng buộc tab với actor JWT nhưng không thay thế xác thực tài khoản.
 - Không log SDP, ICE candidate hoặc TURN credential ở production.
@@ -323,7 +323,7 @@ Nếu UI xuất hiện nhưng không có media, kiểm tra: quyền mic/camera �
 
 Gọi 1–1 có màn hình đến, Nhận/Từ chối, remote media, local preview, trạng thái, thời lượng, Mic, Camera và Kết thúc.
 
-Gọi nhóm có thẻ **Tham gia/Quay lại cuộc gọi** trong group chat. Một người dùng một ô; hai người dùng hai ô; 3–4 người dùng lưới 2×2. Mỗi ô có avatar/video, tên và trạng thái. Creator thấy **Kết thúc cho tất cả**; thành viên có **Rời cuộc gọi**. Thu nhỏ UI không đóng WebRTC.
+Gọi nhóm có thẻ **Tham gia/Quay lại cuộc gọi** trong group chat. Một người dùng một ô; hai người dùng hai ô; 3–6 người chia thành lưới theo kích thước màn hình. Mỗi ô có avatar/video, tên và trạng thái. Creator thấy **Kết thúc cho tất cả**; thành viên có **Rời cuộc gọi**. Thu nhỏ UI không đóng WebRTC.
 
 ## 10. HTTP API
 

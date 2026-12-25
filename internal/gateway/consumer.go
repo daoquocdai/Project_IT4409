@@ -157,7 +157,8 @@ func decode(values map[string]interface{}) (decodedEvent, error) {
 		return decodedEvent{messageRecalled: &event}, err
 	case "call.invited", "call.accepted", "call.ended", "call.offer", "call.answer", "call.ice":
 		return decodeCallEvent(typeName, values)
-	case "group-call.started", "group-call.participant-ready", "group-call.participant-left", "group-call.ended", "group-call.offer", "group-call.answer", "group-call.ice":
+	case "group-call.started", "group-call.participant-ready", "group-call.participant-left", "group-call.ended",
+		"group-call.offer", "group-call.answer", "group-call.ice", "group-call.reconnect":
 		return decodeCallEvent(typeName, values)
 	case "thread.typing":
 		return decodeTypingEvent(values)

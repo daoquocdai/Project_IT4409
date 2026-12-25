@@ -2,6 +2,55 @@
   const tokenKey = "mini-hermes.access-token";
   const groupDeviceKey = "mini-hermes.group-call-device";
   function groupDeviceID() { let value = sessionStorage.getItem(groupDeviceKey); if (!value) { value = crypto.randomUUID(); sessionStorage.setItem(groupDeviceKey, value); } return value; }
+  function videoConstraints(width = 640,height = 360,frameRate = 24) {
+    const portrait = window.matchMedia("(pointer: coarse) and (max-width: 640px) and (orientation: portrait)").matches;
+    return {
+      facingMode:{ideal:"user"}, width:{ideal:portrait ? height : width},
+      height:{ideal:portrait ? width : height}, frameRate:{ideal:frameRate,max:30},
+      aspectRatio:{ideal:portrait ? 9 / 16 : 16 / 9}
+    };
+  }
+  function paintAvatar(node,userID,name) {
+    if (!node) return;
+    node.textContent = avatarInitial(name || "Mini Hermes");
+    node.style.backgroundImage = "";
+    displayAvatar(node,peerByID(userID));
+  }
+  function createSpeakerControl(button, getMedia) {
+    let muted = false, playbackBlocked = false, revision = 0;
+    function render() {
+      button.textContent = muted || playbackBlocked ? "Bật loa" : "Tắt loa";
+      button.classList.toggle("is-muted",muted || playbackBlocked);
+    }
+    function play(media) {
+      const playback = revision;
+      media.muted = muted;
+      void media.play().catch(() => {
+        if (playback !== revision || muted) return;
+        playbackBlocked = true;
+        render();
+      });
+    }
+    button.onclick = () => {
+      muted = !muted && !playbackBlocked;
+      playbackBlocked = false;
+      revision += 1;
+      for (const media of getMedia()) {
+        media.muted = muted;
+        if (!muted && media.srcObject?.getAudioTracks().length) play(media);
+      }
+      render();
+    };
+    return {
+      play,
+      reset() {
+        muted = playbackBlocked = false;
+        revision += 1;
+        for (const media of getMedia()) media.muted = false;
+        render();
+      }
+    };
+  }
   async function request(path, options = {}) {
     const headers = new Headers(options.headers || {});
     headers.set("Authorization", `Bearer ${sessionStorage.getItem(tokenKey) || ""}`);
@@ -13,6 +62,9 @@
     return body;
   }
   window.MiniHermesCallAPI = {
+    videoConstraints,
+    paintAvatar,
+    createSpeakerControl,
     create: (threadID, mediaType) => request(`/threads/${threadID}/calls`, { method: "POST", body: JSON.stringify({ mediaType, clientRequestId: crypto.randomUUID() }) }),
     get: (id) => request(`/calls/${id}`),
     accept: (id) => request(`/calls/${id}/accept`, { method: "POST" }),
@@ -26,7 +78,7 @@
     groupGet: (id) => request(`/group-calls/${id}`),
     groupJoin: (id) => request(`/group-calls/${id}/join`, { method: "POST", headers: { "X-Device-ID": groupDeviceID() } }),
     groupReady: (id, sessionId) => request(`/group-calls/${id}/ready`, { method: "POST", headers: { "X-Device-ID": groupDeviceID() }, body: JSON.stringify({ sessionId }) }),
-    groupLeave: (id, sessionId) => request(`/group-calls/${id}/leave`, { method: "POST", headers: { "X-Device-ID": groupDeviceID() }, body: JSON.stringify({ sessionId }) }),
+    groupLeave: (id, sessionId) => request(`/group-calls/${id}/leave`, { method: "POST", keepalive:true, headers: { "X-Device-ID": groupDeviceID() }, body: JSON.stringify({ sessionId }) }),
     groupEnd: (id) => request(`/group-calls/${id}/end`, { method: "POST" }),
     groupSignal: (id, type, sourceSessionId, targetSessionId, payload) => request(`/group-calls/${id}/signal`, { method: "POST", headers: { "X-Device-ID": groupDeviceID() }, body: JSON.stringify({ type, sourceSessionId, targetSessionId, payload }) }),
   };

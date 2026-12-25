@@ -65,7 +65,7 @@ Sau khi triển khai, kiểm tra các route qua domain Vercel, nhất là `/auth
 2. Đăng ký hai tài khoản test riêng, đăng nhập và tải lại trang; kiểm tra WASM và các trang `/login`, `/register`, `/app`.
 3. Gửi tin hai chiều qua WSS; ngắt mạng rồi kết nối lại; kiểm tra lịch sử và thu hồi.
 4. Upload, tải, phát voice; restart/redeploy API và kiểm tra tệp cùng lịch sử vẫn còn. Thử cả upload sát giới hạn.
-5. Gọi thoại/video 1–1 và nhóm 2–4 người, chấp nhận/từ chối/kết thúc. Thử hai mạng độc lập (ví dụ Wi-Fi và 4G) và kiểm tra relay TURN.
+5. Gọi thoại/video 1–1 và nhóm 2–6 người, chấp nhận/từ chối/kết thúc. Thử hai mạng độc lập (ví dụ Wi-Fi và 4G) và kiểm tra relay TURN.
 6. Sao lưu PostgreSQL cùng tệp; thử khôi phục. Render Free có thể ngủ, mất filesystem tạm và PostgreSQL Free có hạn sử dụng; xem chính sách hiện hành trước khi dùng.
 
 Chưa có chính sách tự hết hạn 1 giờ cho attachment đã gửi. Không dùng `docker compose down -v` để mô phỏng hết hạn vì lệnh xóa volume.

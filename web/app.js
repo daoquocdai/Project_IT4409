@@ -105,6 +105,7 @@ const emojiOnlyPattern = /^(?:(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|
 const maximumAttachmentBytes = 20 * 1024 * 1024;
 const maximumVoiceBytes = 5 * 1024 * 1024;
 const previewImageTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+const compactChat = window.matchMedia?.("(max-width: 680px)");
 let selectedAttachmentFile = null;
 const attachmentObjectURLs = new Set();
 let voiceDraft = null;
@@ -314,15 +315,15 @@ function updateSendButton() {
   sendButton.setAttribute("aria-label", busy ? label : label + " tin nhắn");
   sendButton.setAttribute("aria-busy", String(busy));
   sendButton.hidden = recording || hasVoice;
-  sendButton.disabled = !allowed || busy || !hasTextOrFile || recording || hasVoice || Boolean(pending && pending.content !== contentInput.value);
+  sendButton.disabled = !allowed || busy || !hasTextOrFile || recording || hasVoice ||
+    Boolean(pending && (pending.content !== contentInput.value || (pending.file || null) !== selectedAttachmentFile));
   voiceRecordButton.hidden = !encrypted || hasTextOrFile || recording || hasVoice;
   voiceRecordButton.disabled = !allowed || busy || !encrypted;
   voiceRecordButton.title = encrypted ? "Ghi âm tin nhắn thoại" : "Tin nhắn thoại E2EE hiện chỉ hỗ trợ chat cá nhân";
   contentInput.disabled = !allowed || recording || hasVoice;
   emojiToggle.disabled = contentInput.disabled;
-  attachmentButton.disabled = !allowed || busy || recording || hasVoice;
-  attachmentButton.title = cache?.summary?.kind === "group"
-    ? "Tệp E2EE cho nhóm chưa được hỗ trợ" : "Đính kèm tệp (tối đa 20 MiB)";
+  attachmentButton.disabled = !allowed || busy || recording || hasVoice || Boolean(pending);
+  removeAttachmentButton.disabled = busy || Boolean(pending?.file);
   if (emojiToggle.disabled) closeEmojiPicker();
   // HTML maxlength counts UTF-16 units; group validation counts Unicode points.
   if (encrypted) contentInput.maxLength = 2000;
@@ -373,22 +374,33 @@ async function encryptAttachment(file) {
     name: safeAttachmentName(file.name), mimeType: file.type || "application/octet-stream", sizeBytes: file.size,
   } };
 }
-function parseAttachmentMessage(value) {
+function parseAttachmentMessage(value, group = false) {
   try {
     const parsed = JSON.parse(value);
-    if (parsed?.version !== 1 || !["attachment", "voice"].includes(parsed.type) || typeof parsed.text !== "string" ||
+    const groupAttachment = parsed?.type === "group_attachment";
+    if (parsed?.version !== 1 || (group ? !groupAttachment : !["attachment", "voice"].includes(parsed.type)) ||
+        typeof parsed.text !== "string" ||
         !Array.isArray(parsed.attachments) || parsed.attachments.length < 1 || parsed.attachments.length > 5) return null;
     if (parsed.type === "voice" && (parsed.attachments.length !== 1 || !Number.isSafeInteger(parsed.durationMs) || parsed.durationMs < 0 || parsed.durationMs > 300_000)) return null;
     for (const item of parsed.attachments) {
-      if (typeof item?.attachmentId !== "string" || item.algorithm !== "AES-256-GCM" ||
-          typeof item.key !== "string" || base64ToBytes(item.key).length !== 32 ||
-          typeof item.iv !== "string" || base64ToBytes(item.iv).length !== 12 ||
+      if (typeof item?.attachmentId !== "string" ||
           typeof item.name !== "string" || typeof item.mimeType !== "string" ||
           !Number.isSafeInteger(item.sizeBytes) || item.sizeBytes <= 0 || item.sizeBytes > maximumAttachmentBytes) return null;
+      if (groupAttachment) {
+        if (item.algorithm !== "none" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(item.attachmentId)) return null;
+        item.name = safeAttachmentName(item.name);
+      } else if (item.algorithm !== "AES-256-GCM" || typeof item.key !== "string" || base64ToBytes(item.key).length !== 32 ||
+          typeof item.iv !== "string" || base64ToBytes(item.iv).length !== 12) return null;
       if (parsed.type === "voice" && (!item.mimeType.startsWith("audio/") || item.sizeBytes > maximumVoiceBytes)) return null;
     }
     return parsed;
   } catch { return null; }
+}
+function groupAttachmentContent(text, file, attachmentId) {
+  return JSON.stringify({ version:1, type:"group_attachment", text, attachments:[{
+    attachmentId, algorithm:"none", name:safeAttachmentName(file.name),
+    mimeType:previewImageTypes.has(file.type) ? file.type : "application/octet-stream", sizeBytes:file.size
+  }]});
 }
 function formatDuration(durationMs) {
   const seconds = Math.max(0, Math.round(Number(durationMs || 0) / 1000));
@@ -592,9 +604,10 @@ async function apiRequest(path, options = {}, authenticated = true) {
   }
   return readResponse(response);
 }
-async function sendMessageWithRetry(snapshot, messageID, content, replyTo) {
+async function sendMessageWithRetry(snapshot, messageID, content, replyTo, attachmentID) {
   const request = { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message_id: messageID, content, ...(replyTo ? { reply_to: replyTo } : {}) }) };
+    body: JSON.stringify({ message_id: messageID, content, ...(replyTo ? { reply_to: replyTo } : {}),
+      ...(attachmentID ? { attachment_ids:[attachmentID] } : {}) }) };
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (!canSendPlaintext(snapshot.cache)) {
       if (!snapshot.cache?.summary) scheduleThreadSummaryRefresh();
@@ -755,6 +768,8 @@ function threadPreview(thread) {
   if (!thread.last_message) return thread.kind === "group" ? `${thread.member_count} thành viên` : "Bắt đầu trò chuyện";
   if (thread.last_message.recalled_at) return "Tin nhắn đã được thu hồi";
   if (thread.kind === "direct") return "Tin nhắn được mã hóa đầu cuối";
+  const attachment = parseAttachmentMessage(thread.last_message.content,true);
+  if (attachment) return attachment.text ? displayMentions(attachment.text) : "Tệp · " + attachment.attachments[0].name;
   return displayMentions(thread.last_message.content || "Tin nhắn mới");
 }
 function directThreadForPeer(peerID) {
@@ -1184,7 +1199,7 @@ function atConversationBottom() {
   return historyElement.scrollHeight - historyElement.scrollTop - historyElement.clientHeight <= historyBottomTolerance;
 }
 
-async function downloadAndDecryptAttachment(descriptor) {
+async function loadAttachment(descriptor) {
   const token = state.token, sessionVersion = state.sessionVersion;
   const response = await fetch(`/attachments/${encodeURIComponent(descriptor.attachmentId)}/content`, {
     headers: { Authorization: `Bearer ${token}` }, signal: state.sessionAbort.signal,
@@ -1195,6 +1210,12 @@ async function downloadAndDecryptAttachment(descriptor) {
     throw new Error("Phiên đăng nhập đã hết hạn.");
   }
   if (!response.ok) throw new Error(response.status === 403 ? "Bạn không có quyền tải tệp này." : "Không tải được tệp đính kèm.");
+  if (!currentSessionMatches(sessionVersion,token)) throw new Error("Phiên đăng nhập đã thay đổi.");
+  if (descriptor.algorithm === "none") {
+    const blob = await response.blob();
+    if (blob.size !== descriptor.sizeBytes) throw new Error("Kích thước tệp không khớp.");
+    return blob.slice(0,blob.size,previewImageTypes.has(descriptor.mimeType) ? descriptor.mimeType : "application/octet-stream");
+  }
   const ciphertext = await response.arrayBuffer();
   if (ciphertext.byteLength !== descriptor.sizeBytes + 16) throw new Error("Kích thước tệp mã hóa không hợp lệ.");
   const key = await crypto.subtle.importKey("raw", base64ToBytes(descriptor.key), { name: "AES-GCM" }, false, ["decrypt"]);
@@ -1208,11 +1229,36 @@ async function downloadAndDecryptAttachment(descriptor) {
   return new Blob([plaintext], { type: descriptor.mimeType });
 }
 
+async function saveAttachmentToDevice(descriptor, button) {
+  if (button.disabled) return;
+  const {token, sessionVersion} = state;
+  button.disabled = true;
+  button.setAttribute("aria-busy","true");
+  try {
+    const blob = await loadAttachment(descriptor);
+    if (!currentSessionMatches(sessionVersion,token)) return;
+    const url = URL.createObjectURL(blob);
+    setTimeout(() => URL.revokeObjectURL(url),30000);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = safeAttachmentName(descriptor.name).replace(/[\\/]/g,"_");
+    document.body.append(link);
+    try { link.click(); } finally { link.remove(); }
+  } catch (error) {
+    if (currentSessionMatches(sessionVersion,token)) showError(error.message || "Không tải được tệp về thiết bị.");
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  }
+}
+
 function attachmentCard(descriptor) {
   const button = document.createElement("button");
+  const canPreview = previewImageTypes.has(descriptor.mimeType);
+  const action = canPreview ? "Xem ảnh" : "Lưu tệp về máy";
   button.type = "button";
   button.className = "attachment-card";
-  button.setAttribute("aria-label", `Mở tệp ${descriptor.name}, ${formatBytes(descriptor.sizeBytes)}`);
+  button.setAttribute("aria-label", `${action} ${descriptor.name}, ${formatBytes(descriptor.sizeBytes)}`);
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("aria-hidden", "true"); svg.setAttribute("viewBox", "0 0 24 24");
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -1220,30 +1266,51 @@ function attachmentCard(descriptor) {
   svg.append(path); button.append(svg);
   const copy = document.createElement("span");
   const name = document.createElement("strong"); name.textContent = descriptor.name;
-  const size = document.createElement("small"); size.textContent = `${formatBytes(descriptor.sizeBytes)} · Nhấn để mở`;
+  const size = document.createElement("small"); size.textContent = `${formatBytes(descriptor.sizeBytes)} · ${action}`;
   copy.append(name, size); button.append(copy);
+  if (!canPreview) {
+    button.addEventListener("click",() => void saveAttachmentToDevice(descriptor,button));
+    return button;
+  }
+
+  const card = document.createElement("div");
+  card.className = "attachment-image-card";
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "attachment-save-button";
+  save.textContent = "Lưu ảnh về máy";
+  save.addEventListener("click",() => void saveAttachmentToDevice(descriptor,save));
+  card.append(button,save);
+  let image = null;
+  button.setAttribute("aria-expanded","false");
   button.addEventListener("click", async () => {
     if (button.disabled) return;
-    button.disabled = true; size.textContent = `${formatBytes(descriptor.sizeBytes)} · Đang giải mã…`;
+    if (image) {
+      image.hidden = !image.hidden;
+      button.setAttribute("aria-expanded",String(!image.hidden));
+      size.textContent = `${formatBytes(descriptor.sizeBytes)} · ${image.hidden ? action : "Ẩn ảnh"}`;
+      return;
+    }
+    button.disabled = true; size.textContent = `${formatBytes(descriptor.sizeBytes)} · Đang tải…`;
+    const snapshot = conversationSnapshot();
     try {
-      const blob = await downloadAndDecryptAttachment(descriptor);
-      const url = URL.createObjectURL(blob); attachmentObjectURLs.add(url);
-      if (previewImageTypes.has(descriptor.mimeType)) {
-        const image = document.createElement("img");
-        image.className = "attachment-image"; image.src = url; image.alt = descriptor.name;
-        button.replaceWith(image);
-      } else {
-        const link = document.createElement("a"); link.href = url; link.download = descriptor.name;
-        document.body.append(link); link.click(); link.remove();
-        setTimeout(() => { URL.revokeObjectURL(url); attachmentObjectURLs.delete(url); }, 1000);
-        button.disabled = false; size.textContent = `${formatBytes(descriptor.sizeBytes)} · Đã tải xuống`;
-      }
+      const blob = await loadAttachment(descriptor);
+      if (!currentConversationMatches(snapshot) || !button.isConnected) return;
+      const url = URL.createObjectURL(blob);
+      attachmentObjectURLs.add(url);
+      image = document.createElement("img");
+      image.className = "attachment-image"; image.src = url; image.alt = descriptor.name; image.decoding = "async";
+      button.before(image);
+      button.setAttribute("aria-expanded","true");
+      size.textContent = `${formatBytes(descriptor.sizeBytes)} · Ẩn ảnh`;
     } catch (error) {
-      button.disabled = false; size.textContent = `${formatBytes(descriptor.sizeBytes)} · Thử lại`;
-      showError(error instanceof Error ? error.message : "Không mở được tệp đính kèm.");
+      size.textContent = `${formatBytes(descriptor.sizeBytes)} · Thử lại`;
+      if (currentConversationMatches(snapshot)) showError(error.message || "Không mở được tệp đính kèm.");
+    } finally {
+      button.disabled = false;
     }
   });
-  return button;
+  return card;
 }
 
 function voiceMessageCard(descriptor, durationMs) {
@@ -1266,7 +1333,7 @@ function voiceMessageCard(descriptor, durationMs) {
     if (loaded) { await audio.play(); return; }
     label.textContent = "Đang tải…";
     try {
-      const blob = await downloadAndDecryptAttachment(descriptor);
+      const blob = await loadAttachment(descriptor);
       const url = URL.createObjectURL(blob);
       attachmentObjectURLs.add(url);
       audio.src = url;
@@ -1486,8 +1553,8 @@ function renderMessages(scrollMode = "preserve") {
       const decryptedContent = recalled ? (sent ? "Bạn đã thu hồi một tin nhắn" : "Tin nhắn đã được thu hồi") : !encrypted ? message.content : cryptoState === "ready" ? view.plaintext
         : cryptoState === "error" ? "Không thể đọc tin nhắn. Hãy thử lại."
         : "Đang tải tin nhắn...";
-      const attachmentMessage = message.kind === "text" && (!encrypted || cryptoState === "ready")
-        ? parseAttachmentMessage(decryptedContent) : null;
+      const attachmentMessage = !recalled && message.kind === "text" && (!encrypted || cryptoState === "ready")
+        ? parseAttachmentMessage(decryptedContent,!encrypted && cache.summary?.kind === "group") : null;
       const renderedContent = attachmentMessage ? attachmentMessage.text : decryptedContent;
       content.textContent = cache.summary?.kind === "group" ? displayMentions(renderedContent) : renderedContent;
       if (recalled) item.classList.add("recalled");
@@ -1510,13 +1577,13 @@ function renderMessages(scrollMode = "preserve") {
         const sender = document.createElement("strong"); sender.className = "message-sender"; sender.textContent = displayName(message.sender_id); item.append(sender);
       }
       if (!recalled && message.reply_to) item.append(replyQuote(cache,message.reply_to));
-      item.append(content);
+      if (!attachmentMessage || renderedContent) item.append(content);
       if (attachmentMessage) for (const attachment of attachmentMessage.attachments) {
         item.append(attachmentMessage.type === "voice" ? voiceMessageCard(attachment, attachmentMessage.durationMs) : attachmentCard(attachment));
       }
       item.append(meta);
       if (message.kind === "text" && !recalled && canUseThread(cache)) {
-        item.append(messageActions(cache,message,sent));
+        item.append(messageActions(cache,message,sent,attachmentMessage));
       }
       historyElement.append(item);
       if (encrypted && cryptoState === "ready") view.rendered = true;
@@ -2220,11 +2287,15 @@ async function openThread(threadID) {
   state.currentCache = cache;
   chatView.hidden = false;
   contentInput.value = cache.draftContent;
+  if (cache.pendingSend?.file && !selectedAttachmentFile) {
+    selectedAttachmentFile = cache.pendingSend.file;
+    renderAttachmentDraft(selectedAttachmentFile);
+  }
   membersPanel.hidden = true;
   if (composeDialog.open) composeDialog.close();
   renderPeerList();
   renderThreadHeading();
-  if (!contentInput.disabled) contentInput.focus({ preventScroll: true });
+  if (!compactChat?.matches && !contentInput.disabled) contentInput.focus({ preventScroll: true });
   showError("");
   if (cache.messagesLoaded) renderMessages("initial");
   else {
@@ -2236,10 +2307,9 @@ async function openThread(threadID) {
   if (state.currentCache === cache) {
     void window.MiniHermesGroupCalls?.observeThread(cache.summary, state.currentUserID);
     void refreshPins(cache);
-    void loadSavedMessages(cache).catch(() => {});
     if (cache.summary.kind === "group" && (!cache.members || cache.membersDirty)) void loadMembers(cache);
     void flushReadMarker();
-    if (!contentInput.disabled && (document.activeElement === previousFocus || document.activeElement === document.body)) {
+    if (!compactChat?.matches && !contentInput.disabled && (document.activeElement === previousFocus || document.activeElement === document.body)) {
       contentInput.focus({ preventScroll: true });
     }
   }
@@ -2328,7 +2398,7 @@ function searchableMessageText(cache, message) {
     if (cache.payloadConflict || !state.e2ee?.canRead() || view?.status !== "ready") return "";
     text = view.plaintext;
   }
-  const attachment = parseAttachmentMessage(text);
+  const attachment = parseAttachmentMessage(text,!encrypted && cache.summary.kind === "group");
   return attachment ? attachment.text : encrypted ? text || "" : displayMentions(text || "");
 }
 
@@ -3141,8 +3211,7 @@ loginForm.addEventListener("submit", async (event) => {
 
 messageForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (event.submitter === sendButton) contentInput.focus({ preventScroll: true });
-  if (!contentInput.disabled) contentInput.focus({ preventScroll: true });
+  if (!compactChat?.matches && !contentInput.disabled) contentInput.focus({ preventScroll: true });
   if (state.currentCache?.summary?.kind === "direct") {
     await sendE2EEFromForm();
     return;
@@ -3157,18 +3226,20 @@ messageForm.addEventListener("submit", async (event) => {
     return;
   }
   const content = contentInput.value;
+  const file = selectedAttachmentFile;
   let pending = cache.pendingSend;
-  if (pending && (content !== pending.content || (pending.replyTo || "") !== (cache.replyTo || ""))) {
+  if (pending && (content !== pending.content || (pending.replyTo || "") !== (cache.replyTo || "") || file !== (pending.file || null))) {
     showError(pendingSendMismatchMessage);
     return;
   }
   if (!pending) {
     const wireContent = encodeGroupMentions(content,cache);
-    if (!validGroupContent(wireContent)) {
-      showError(groupContentValidationMessage);
+    const payload = file ? groupAttachmentContent(wireContent,file,"00000000-0000-0000-0000-000000000000") : wireContent;
+    if (!validGroupContent(payload) || (file && content.includes("\u0000"))) {
+      showError(file ? "Nội dung kèm tệp quá dài hoặc chứa ký tự không hợp lệ." : groupContentValidationMessage);
       return;
     }
-    pending = { messageID: crypto.randomUUID(), content, wireContent, replyTo: cache.replyTo, inFlight: false };
+    pending = { messageID: crypto.randomUUID(), content, wireContent, replyTo: cache.replyTo, file, inFlight: false };
     cache.pendingSend = pending;
   }
   cache.draftContent = content;
@@ -3177,8 +3248,17 @@ messageForm.addEventListener("submit", async (event) => {
   cache.delivery = {text:"Đang gửi…"};
   updateSendButton();
   showError("");
+  let sendingMessage = false;
   try {
-    const message = await sendMessageWithRetry(snapshot, pending.messageID, pending.wireContent ?? pending.content, pending.replyTo);
+    if (pending.file && !pending.attachmentID) {
+      const uploaded = await uploadComposerAttachment(snapshot,pending.file,"attachment.bin");
+      if (!membershipSnapshotMatches(snapshot) || !canSendPlaintext(cache)) return;
+      pending.wireContent = groupAttachmentContent(pending.wireContent,pending.file,uploaded.attachmentId);
+      pending.attachmentID = uploaded.attachmentId;
+      setComposerDelivery(cache,{text:"Đang gửi…"});
+    }
+    sendingMessage = true;
+    const message = await sendMessageWithRetry(snapshot, pending.messageID, pending.wireContent ?? pending.content, pending.replyTo, pending.attachmentID);
     if (!membershipSnapshotMatches(snapshot)) {
       return;
     }
@@ -3193,6 +3273,7 @@ messageForm.addEventListener("submit", async (event) => {
     const accepted = acceptMessage(message);
     if (!accepted.conflict) updateThreadFromMessage(message);
     if (state.currentCache === cache) {
+      if (pending.file && selectedAttachmentFile === pending.file) clearSelectedAttachment();
       if (cache.draftRevision === draftRevision && contentInput.value === pending.content) {
         contentInput.value = "";
       } else {
@@ -3203,8 +3284,9 @@ messageForm.addEventListener("submit", async (event) => {
     }
   } catch (error) {
     if (!cacheSnapshotMatches(snapshot)) return;
-    const rejected = error.status === 400 || error.status === 413;
-    cache.delivery = rejected ? null : {text:"Tin nhắn chưa được xác nhận.",retry:true};
+    const rejected = !sendingMessage || error.status === 400 || error.status === 413;
+    cache.delivery = !sendingMessage ? {text:errorMessage(error),retry:true} :
+      rejected ? null : {text:"Tin nhắn chưa được xác nhận.",retry:true};
     if (rejected && cache.pendingSend === pending) cache.pendingSend = null;
     if (cacheSnapshotMatches(snapshot) && error.status === 403) void loadThreads();
     if (cacheSnapshotMatches(snapshot) && state.currentCache === cache) {
@@ -3216,7 +3298,7 @@ messageForm.addEventListener("submit", async (event) => {
     pending.inFlight = false;
     if (cacheSnapshotMatches(snapshot) && state.currentCache === cache) {
       updateSendButton();
-      if (currentConversationMatches(snapshot) && !contentInput.disabled &&
+      if (!compactChat?.matches && currentConversationMatches(snapshot) && !contentInput.disabled &&
           (document.activeElement === document.body || document.activeElement === sendButton)) {
         contentInput.focus({ preventScroll: true });
       }
@@ -3293,16 +3375,12 @@ document.addEventListener("keydown", (event) => {
 });
 
 attachmentButton.addEventListener("click", () => {
-  if (state.currentCache?.summary?.kind !== "direct") {
-    showNotice("Tệp mã hóa đầu cuối hiện chỉ hỗ trợ chat cá nhân; chat nhóm chưa có E2EE.");
-    return;
-  }
   attachmentInput.click();
 });
 attachmentInput.addEventListener("change", () => selectAttachment(attachmentInput.files?.[0]));
 contentInput.addEventListener("paste", (event) => {
   const file = event.clipboardData?.files?.[0];
-  if (!file || attachmentButton.disabled || state.currentCache?.summary?.kind !== "direct") return;
+  if (!file || attachmentButton.disabled) return;
   event.preventDefault();
   selectAttachment(file);
 });
@@ -3314,17 +3392,22 @@ function selectAttachment(file) {
     return;
   }
   selectedAttachmentFile = file;
-  attachmentName.textContent = safeAttachmentName(file.name);
-  attachmentSize.textContent = `${formatBytes(file.size)} · Sẽ mã hóa trước khi tải lên`;
-  attachmentDraft.hidden = false;
+  renderAttachmentDraft(file);
   showError("");
   updateSendButton();
-  contentInput.focus();
+  if (!compactChat?.matches) contentInput.focus();
+}
+function renderAttachmentDraft(file) {
+  attachmentName.textContent = safeAttachmentName(file.name);
+  attachmentSize.textContent = state.currentCache?.summary?.kind === "direct"
+    ? `${formatBytes(file.size)} · Mã hóa đầu cuối` : `${formatBytes(file.size)} · Chia sẻ với nhóm`;
+  attachmentDraft.hidden = false;
 }
 removeAttachmentButton.addEventListener("click", () => {
   clearSelectedAttachment();
   updateSendButton();
-  contentInput.focus();
+  if (compactChat?.matches) attachmentButton.focus({ preventScroll:true });
+  else contentInput.focus();
 });
 
 voiceRecordButton.addEventListener("click", () => {
@@ -3368,6 +3451,20 @@ historyElement.addEventListener("scroll", () => {
 });
 window.addEventListener("scroll", scheduleReadMarker);
 window.addEventListener("resize", scheduleReadMarker);
+if (compactChat && window.visualViewport) {
+  const viewport = window.visualViewport;
+  const updateChatHeight = () => {
+    const style = document.documentElement.style;
+    if (compactChat.matches && viewport.scale === 1) {
+      style.setProperty("--chat-viewport-height", `${Math.round(viewport.height)}px`);
+    } else {
+      style.removeProperty("--chat-viewport-height");
+    }
+  };
+  viewport.addEventListener("resize",updateChatHeight);
+  compactChat.addEventListener("change",updateChatHeight);
+  updateChatHeight();
+}
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") {

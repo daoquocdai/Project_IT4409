@@ -36,12 +36,12 @@ function browserFixture(fetchAPI, cache = new Map()) {
   function element(tag = "div") {
     return { tag, hidden: false, disabled: false, value: "", checked: false, textContent: "", dataset: {},
       children: [], events: {}, scrollHeight: 100, scrollTop: 0, clientHeight: 100, elements: {},
-      style: {}, classList: { add() {}, toggle() {} }, get options() { return this.children.filter((child) => child.tag === "option"); },
+      style: {}, classList: { add() {}, remove() {}, toggle() {} }, get options() { return this.children.filter((child) => child.tag === "option"); },
       addEventListener(name, listener) { this.events[name] = listener; },
       append(...items) { this.children.push(...items); if (this.tag === "select" && !this.value) this.value = this.options[0]?.value || ""; },
       replaceChildren(...items) { this.children = []; if (this.tag === "select") this.value = ""; this.append(...items); },
       reset() { for (const item of Object.values(this.elements)) item.value = ""; },
-      pause() {}, load() {}, focus() {}, scrollIntoView() { this.scrolled = true; },
+      async play() {}, pause() {}, load() {}, focus() {}, scrollIntoView() { this.scrolled = true; },
       showModal() { this.open = true; }, close() { this.open = false; this.events.close?.(); }, setAttribute() {}, removeAttribute(name) { if (name === "maxlength") this.maxLength = -1; },
       querySelectorAll(selector) {
         const descendants = this.children.flatMap((child) => [child, ...child.querySelectorAll("*")]);
@@ -72,14 +72,14 @@ function browserFixture(fetchAPI, cache = new Map()) {
     MiniHermesWASM, MiniHermesE2EEStorage, Headers, AbortController, AbortSignal, URL, URLSearchParams,
     atob, btoa, structuredClone, WebSocket: Socket, innerWidth: 100, innerHeight: 100,
     location: { origin: "https://chat.test" }, fetch: fetchAPI,
-    setInterval() { return 0; }, setTimeout(callback, delay) { timers.set(++timerID, { callback, due: now + delay }); return timerID; },
+    setInterval() { return 0; }, clearInterval() {}, setTimeout(callback, delay) { timers.set(++timerID, { callback, due: now + delay }); return timerID; },
     clearTimeout(id) { timers.delete(id); }, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     sessionStorage: { getItem: (key) => cache.get(key) ?? null, setItem: (key, value) => cache.set(key, value),
       removeItem: (key) => cache.delete(key) },
-    window: { addEventListener(name, listener) { windowEvents[name] = listener; }, innerWidth: 100, innerHeight: 100 },
+    window: { addEventListener(name, listener) { windowEvents[name] = listener; }, matchMedia: () => ({matches:false}), innerWidth: 100, innerHeight: 100 },
     document: { getElementById: id => nodes.get(id), createTextNode: text => ({textContent:text}), visibilityState: "visible", querySelector: (selector) => nodes.get(selector.slice(1)) || null,
       createElement: element, createElementNS: (_, tag) => element(tag), addEventListener(name, listener) { documentEvents[name] = listener; } } });
-  for (const file of ["e2ee.js", "realtime-core.js", "social.js", "conversation-tools.js", "app.js"]) {
+  for (const file of ["e2ee.js", "realtime-core.js", "call-api.js", "social.js", "conversation-tools.js", "app.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, file), "utf8"), context, { filename: file });
   }
   return { context, nodes, cache, timers, sockets, windowEvents, documentEvents,
@@ -132,6 +132,84 @@ function sentMessage(call, seq = 1) {
     content: call.body.content, created_at: "2026-10-11T00:00:00Z" };
 }
 
+test("save actions download attachments to the device with their original filename", async () => {
+  const downloads = [];
+  const content = new Blob(["file contents"]);
+  const ui = frontendFixture(call => {
+    assert.match(call.url,/^\/attachments\/.+\/content$/);
+    return {ok:true,status:200,blob:async () => content};
+  });
+  ui.context.URL = class extends URL {
+    static createObjectURL(blob) {
+      assert.equal(blob.size,content.size);
+      return "blob:download-fixture";
+    }
+  };
+  ui.context.document.body = {append(link) {
+    link.click = () => downloads.push({name:link.download,url:link.href});
+    link.remove = () => {};
+  }};
+  const attachmentId = crypto.randomUUID();
+  ui.context.photo = {attachmentId,algorithm:"none",name:"anh-nhom.png",mimeType:"image/png",sizeBytes:content.size};
+  ui.context.file = {...ui.context.photo,name:"tai-lieu.txt",mimeType:"application/octet-stream"};
+  const photoCard = ui.run("attachmentCard(photo)");
+  const savePhoto = photoCard.children.find(node => node.textContent === "Lưu ảnh về máy");
+  assert.ok(savePhoto);
+  savePhoto.events.click();
+  await new Promise(setImmediate);
+  const menu = ui.run(`messageActions(state.currentCache,{id:"fixture"},false,{type:"group_attachment",attachments:[file]})`);
+  const saveFile = menu.querySelectorAll("*").find(node => node.textContent === "Lưu tệp về máy");
+  assert.ok(saveFile);
+  saveFile.events.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(downloads,[
+    {name:"anh-nhom.png",url:"blob:download-fixture"},
+    {name:"tai-lieu.txt",url:"blob:download-fixture"}
+  ]);
+  assert.equal(ui.calls.length,2);
+});
+
+test("group attachments upload once, retry the same message, and show a file card after send", async () => {
+  const attachmentId = crypto.randomUUID();
+  let attempts = 0, uploads = 0;
+  const ui = frontendFixture(call => {
+    if (call.url.endsWith("/messages") && call.method === "POST") {
+      attempts += 1;
+      return attempts === 1 ? apiResponse({error:"temporary"},503) : apiResponse(sentMessage(call),201);
+    }
+    return apiResponse([]);
+  });
+  ui.context.FormData = FormData;
+  ui.context.fixtureFile = new File(["group attachment"],"fixture.txt",{type:"text/plain"});
+  ui.context.XMLHttpRequest = class {
+    handlers = {};
+    upload = {addEventListener() {}};
+    open(method,url) { assert.equal(method,"POST"); assert.ok(url.endsWith("/attachments")); }
+    setRequestHeader() {}
+    addEventListener(name,handler) { this.handlers[name] = handler; }
+    send(data) {
+      uploads += 1;
+      assert.equal(data.get("file").size,ui.context.fixtureFile.size);
+      this.status = 201;
+      this.response = {attachmentId};
+      this.handlers.load();
+      this.handlers.loadend();
+    }
+  };
+  ui.run("selectAttachment(fixtureFile)");
+  assert.equal(ui.nodes.get("attachment-draft").hidden,false);
+  assert.equal(ui.nodes.get("send-button").disabled,false);
+  await ui.submit();
+  const posts = ui.calls.filter(call => call.method === "POST" && call.url.endsWith("/messages"));
+  assert.equal(uploads,1);
+  assert.equal(posts.length,2);
+  assert.equal(posts[0].raw,posts[1].raw);
+  assert.deepEqual(posts[1].body.attachment_ids,[attachmentId]);
+  assert.equal(JSON.parse(posts[1].body.content).attachments[0].name,"fixture.txt");
+  assert.equal(ui.nodes.get("attachment-draft").hidden,true);
+  assert.ok(ui.nodes.get("history").querySelectorAll("*").some(node => node.className === "attachment-card"));
+});
+
 test("typing status stays in its conversation and clears when the sender posts", () => {
   const ui = frontendFixture(() => apiResponse(null,204));
   const typing = { type:"thread.typing", thread_id:T, sender_id:B, recipient_id:A, expires_at:Date.now() + 5000 };
@@ -167,7 +245,7 @@ test("a group video call receives video without a camera and negotiates with eac
     async createAnswer() { return {type:"answer",sdp:"answer"}; }
     async setLocalDescription(description) { this.localDescription = {toJSON:() => description}; }
   };
-  ui.context.window.MiniHermesCallAPI = {
+  Object.assign(ui.context.window.MiniHermesCallAPI,{
     groupCreate: async () => attempt,
     groupJoin: async () => ({...attempt,participants,self_session_id:"z"}),
     groupReady: async () => ({...attempt,participants}),
@@ -175,7 +253,7 @@ test("a group video call receives video without a camera and negotiates with eac
       sent.push({type,source,target,payload});
       if (target === "a") await slow.promise;
     }
-  };
+  });
   ui.run(fs.readFileSync(path.join(__dirname,"group-call-manager.js"),"utf8"));
   ui.windowEvents.DOMContentLoaded();
   const manager = ui.context.window.MiniHermesGroupCalls;
@@ -190,6 +268,101 @@ test("a group video call receives video without a camera and negotiates with eac
   await new Promise(setImmediate);
   assert.deepEqual(sent.map(item => [item.target,item.payload.offer_id]),[["a","id-a"],["b","id-b"]]);
   slow.resolve();
+});
+
+test("the speaker switch mutes received media and retries blocked playback", async () => {
+  const ui = browserFixture(async () => apiResponse(null,204));
+  const button = ui.nodes.get("speaker-btn");
+  let blocked = true;
+  const media = {muted:false,srcObject:{getAudioTracks:() => [{}]},async play() {
+    if (blocked) throw new Error("autoplay blocked");
+  }};
+  const speaker = ui.context.window.MiniHermesCallAPI.createSpeakerControl(button,() => [media]);
+  speaker.reset();
+  speaker.play(media);
+  await new Promise(setImmediate);
+  assert.equal(button.textContent,"Bật loa");
+  blocked = false;
+  button.onclick();
+  await new Promise(setImmediate);
+  assert.equal(media.muted,false);
+  assert.equal(button.textContent,"Tắt loa");
+  button.onclick();
+  assert.equal(media.muted,true);
+  const newPeer = {muted:false,async play() {}};
+  speaker.play(newPeer);
+  assert.equal(newPeer.muted,true);
+});
+
+test("group calls adapt video, control the camera and recover signaling", async () => {
+  const ui = browserFixture(async () => apiResponse(null,204));
+  const intervals = new Map(), connections = [], signals = [];
+  const camera = { kind:"video", enabled:true };
+  const microphone = { kind:"audio", enabled:true };
+  const room = {id:"room",thread_id:T,media_type:"video",status:"open",version:1};
+  let bitrate = 150000;
+  ui.context.navigator = {onLine:true,mediaDevices:{async getUserMedia() {
+    return {getTracks:() => [microphone,camera],getVideoTracks:() => [camera],getAudioTracks:() => [microphone]};
+  }}};
+  ui.context.CSS = {escape:value => value};
+  ui.context.MediaStream = class {};
+  ui.context.setInterval = (callback, delay) => intervals.set(delay,callback);
+  ui.context.RTCPeerConnection = class {
+    connectionState = "connected";
+    constructor() { connections.push(this); }
+    addTrack(track) {
+      const sender = {
+        track, parameters:{encodings:[{}]},
+        replaceTrack: async next => { sender.track = next; },
+        getParameters: () => structuredClone(sender.parameters),
+        setParameters: async parameters => { sender.parameters = parameters; }
+      };
+      this[track.kind] = sender;
+      return sender;
+    }
+    async getStats() {
+      return new Map([["pair",{type:"candidate-pair",state:"succeeded",nominated:true,availableOutgoingBitrate:bitrate}]]);
+    }
+    close() { this.connectionState = "closed"; }
+  };
+  const participants = ["a","z"].map(session_id => ({session_id,status:"ready",name:session_id}));
+  Object.assign(ui.context.window.MiniHermesCallAPI,{
+    groupCreate: async () => room,
+    groupJoin: async () => ({...room,participants,self_session_id:"z"}),
+    groupReady: async () => ({...room,participants}),
+    async groupSignal(_,type,source,target,payload) { signals.push({type,target,payload}); }
+  });
+  ui.run(fs.readFileSync(path.join(__dirname,"group-call-manager.js"),"utf8"));
+  ui.windowEvents.DOMContentLoaded();
+  const manager = ui.context.window.MiniHermesGroupCalls;
+  await manager.start({id:T,kind:"group"},"video",A);
+  const [peer] = connections;
+  const settle = () => new Promise(setImmediate);
+  await settle();
+  assert.equal(peer.video.parameters.encodings[0].maxBitrate,420000);
+  const quality = intervals.get(3000);
+  for (let i=0;i<2;i++) { await quality(); await settle(); }
+  assert.equal(peer.video.parameters.encodings[0].maxBitrate,100000);
+  assert.match(ui.nodes.get("group-call-network").textContent,/Mạng yếu/);
+  bitrate = 600000;
+  for (let i=0;i<4;i++) { await quality(); await settle(); }
+  assert.equal(peer.video.parameters.encodings[0].maxBitrate,420000);
+  const toggle = ui.nodes.get("group-camera-btn");
+  assert.equal(ui.nodes.get("end-group-call-btn").hidden,true);
+  toggle.onclick();
+  await settle();
+  assert.equal(camera.enabled,false);
+  assert.equal(peer.video.track,null);
+  assert.equal(peer.audio.track,microphone);
+  toggle.onclick();
+  await settle();
+  assert.equal(camera.enabled,true);
+  assert.equal(peer.video.track,camera);
+  peer.connectionState = "disconnected";
+  peer.onconnectionstatechange();
+  await settle();
+  assert.equal(signals.at(-1).type,"group-call.reconnect");
+  assert.match(ui.nodes.get("group-call-network").textContent,/Đang kết nối lại/);
 });
 
 async function proposeSession(client, thread) {
@@ -1298,6 +1471,27 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     assert.ok(groupHistory.messages.some((message) => message.id === groupMessage.id && message.content === "real group plaintext"));
     assert.ok((await eventFor(eventsA2, groupMessage.id)).recipient_id === a1.id);
     const groupPath = "/threads/"+group.id;
+    const groupFile = new TextEncoder().encode("Group attachment fixture");
+    const groupForm = new FormData();
+    groupForm.append("file",new Blob([groupFile]),"attachment.bin");
+    const groupUpload = await nativeFetch(base+groupPath+"/attachments",{method:"POST",
+      headers:{Authorization:"Bearer "+a1.token},body:groupForm});
+    assert.equal(groupUpload.status,201);
+    const groupFileID = (await groupUpload.json()).attachmentId;
+    const groupFileMessage = await a1.request(groupPath+"/messages",{method:"POST",body:JSON.stringify({
+      message_id:crypto.randomUUID(),attachment_ids:[groupFileID],content:JSON.stringify({
+        version:1,type:"group_attachment",text:"",attachments:[{
+          attachmentId:groupFileID,algorithm:"none",name:"group.txt",mimeType:"application/octet-stream",sizeBytes:groupFile.length
+        }]
+      })
+    })});
+    const memberHistory = await b1.request(groupPath+"/messages?limit=100");
+    assert.ok(memberHistory.messages.some(message => message.id === groupFileMessage.id));
+    const groupFilePath = base+"/attachments/"+groupFileID+"/content";
+    const memberDownload = await nativeFetch(groupFilePath,{headers:{Authorization:"Bearer "+b1.token}});
+    assert.equal(memberDownload.status,200);
+    assert.deepEqual(new Uint8Array(await memberDownload.arrayBuffer()),groupFile);
+    assert.equal((await nativeFetch(groupFilePath,{headers:{Authorization:"Bearer "+recovered.token}})).status,403);
     const pinPreference = await a1.request(groupPath+"/preferences",{method:"PUT",body:JSON.stringify({pinned:true})});
     assert.ok(pinPreference.pinned_at);
     await a1.request(groupPath+"/preferences",{method:"PUT",body:JSON.stringify({archived:true})});
@@ -1377,8 +1571,50 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     await assert.rejects(recovered.request(groupPath+"/group-calls/active"), {status:404});
     const room = await a1.request(groupPath+"/group-calls", {method:"POST", body:JSON.stringify({mediaType:"audio"})});
     assert.equal((await b1.request(groupPath+"/group-calls/active")).id, room.id);
-    await a1.request("/group-calls/"+room.id+"/end", {method:"POST"});
+    const roomPath = "/group-calls/"+room.id;
+    const aDevice = {"X-Device-ID":crypto.randomUUID()}, bDevice = {"X-Device-ID":crypto.randomUUID()};
+    const aSession = (await a1.request(roomPath+"/join",{method:"POST",headers:aDevice})).self_session_id;
+    let bSession = (await b1.request(roomPath+"/join",{method:"POST",headers:bDevice})).self_session_id;
+    await a1.request(roomPath+"/ready",{method:"POST",headers:aDevice,body:JSON.stringify({sessionId:aSession})});
+    await b1.request(roomPath+"/ready",{method:"POST",headers:bDevice,body:JSON.stringify({sessionId:bSession})});
+    await a1.request(roomPath+"/signal",{method:"POST",headers:aDevice,body:JSON.stringify({
+      type:"group-call.reconnect",sourceSessionId:aSession,targetSessionId:bSession,payload:{}
+    })});
+    await callEventFor(eventsB,"group-call.reconnect",room.id);
+    assert.equal((await a1.request(roomPath)).participants.length,2);
+    const extra = [];
+    for (let index=0;index<5;index++) {
+      const guest = await login(await register("guest_"+index));
+      await a1.request("/contacts/"+guest.id+"/friend",{method:"POST"});
+      await guest.request("/contacts/"+a1.id+"/accept-friend",{method:"POST"});
+      await a1.request(groupPath+"/members",{method:"POST",body:JSON.stringify({user_id:guest.id})});
+      const headers = {"X-Device-ID":crypto.randomUUID()};
+      if (index === 4) {
+        await assert.rejects(guest.request(roomPath+"/join",{method:"POST",headers}),{status:409});
+        break;
+      }
+      const {self_session_id} = await guest.request(roomPath+"/join",{method:"POST",headers});
+      const body = JSON.stringify({sessionId:self_session_id});
+      await guest.request(roomPath+"/ready",{method:"POST",headers,body});
+      extra.push({guest,headers,body});
+      if (index === 1 || index === 3) assert.equal((await a1.request(roomPath)).participants.length,index + 3);
+    }
+    for (const {guest,headers,body} of extra) await guest.request(roomPath+"/leave",{method:"POST",headers,body});
+    await b1.request(roomPath+"/leave",{method:"POST",headers:bDevice,body:JSON.stringify({sessionId:bSession})});
+    const replacement = (await b1.request(roomPath+"/join",{method:"POST",headers:bDevice})).self_session_id;
+    assert.notEqual(replacement,bSession);
+    bSession = replacement;
+    await b1.request(roomPath+"/ready",{method:"POST",headers:bDevice,body:JSON.stringify({sessionId:bSession})});
+    await a1.request(roomPath+"/leave",{method:"POST",headers:aDevice,body:JSON.stringify({sessionId:aSession})});
+    assert.equal((await b1.request(groupPath+"/group-calls/active")).id,room.id);
+    const left = await b1.request(roomPath+"/leave",{method:"POST",headers:bDevice,body:JSON.stringify({sessionId:bSession})});
+    assert.equal(left.status,"ended");
+    await assert.rejects(b1.request(roomPath+"/join",{method:"POST",headers:bDevice}),{status:409});
     assert.equal(await b1.request(groupPath+"/group-calls/active"), null);
+    const hosted = await a1.request(groupPath+"/group-calls",{method:"POST",body:JSON.stringify({mediaType:"audio"})});
+    const endHosted = "/group-calls/"+hosted.id+"/end";
+    await assert.rejects(b1.request(endHosted,{method:"POST"}),{status:403});
+    assert.equal((await a1.request(endHosted,{method:"POST"})).status,"ended");
     await assert.rejects(b1.request(groupPath+"/group",{method:"DELETE"}),{status:403});
     await a1.request(groupPath+"/members",{method:"POST",body:JSON.stringify({user_id:offlineID})});
     await a1.request(groupPath+"/admin/"+b1.id,{method:"POST"});
