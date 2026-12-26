@@ -27,6 +27,7 @@ import (
 	userhandler "github.com/daoquocdai/chat-api/internal/module/user/handler"
 	userrepository "github.com/daoquocdai/chat-api/internal/module/user/repository"
 	userservice "github.com/daoquocdai/chat-api/internal/module/user/service"
+	"github.com/daoquocdai/chat-api/internal/registration"
 	"github.com/daoquocdai/chat-api/internal/route"
 	"github.com/daoquocdai/chat-api/internal/token"
 	"github.com/daoquocdai/chat-api/internal/wsticket"
@@ -82,6 +83,8 @@ func run() error {
 	tools := chattools.Handler{Pool: pool, TypingRedis: redisClient, TypingStream: cfg.Redis.Stream}
 	profiles := social.Handler{Pool: pool, NotifyContacts: tools.NotifyContacts}
 	userHandler := userhandler.New(userService)
+	registrationHandler := registration.New(redisClient, userRepository)
+	userHandler.RegisterEmail = registrationHandler.Start
 	userHandler.Directory = profiles.Directory
 	go profiles.Cleanup(ctx)
 
@@ -130,6 +133,8 @@ func run() error {
 		callHandler,
 		attachmentHandler,
 	)
+	router.POST("/auth/verify-email", registrationHandler.Verify)
+	router.POST("/auth/resend-otp", registrationHandler.Resend)
 
 	accounts := router.Group("", authmiddleware.RequireAuthentication(jwtManager, profiles.Active))
 	tools.PublishActivity = messageService.PublishMessage

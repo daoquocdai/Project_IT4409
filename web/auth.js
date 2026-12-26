@@ -14,6 +14,7 @@
   const error = document.querySelector("#error");
   const passwordToggle = form.querySelector(".password-toggle");
   const submitLabel = button.textContent;
+  let pendingRegistration = null;
   function revealPassword(visible) {
     form.elements.password.type = visible ? "text" : "password";
     passwordToggle.setAttribute("aria-pressed", String(visible));
@@ -45,6 +46,7 @@
     if (detail === "username already exists") return "Tên tài khoản đã được sử dụng.";
     if (detail === "user not found") return "Tên tài khoản hoặc mật khẩu không đúng.";
     if (value?.status === 413) return "Thông tin quá dài. Vui lòng rút ngắn rồi thử lại.";
+    if (value?.status === 429) return "Bạn đã yêu cầu quá nhiều lần. Vui lòng chờ rồi thử lại.";
     if (value?.status >= 500) return "Máy chủ đang bận. Vui lòng thử lại sau.";
     return value?.message || "Chưa thể hoàn tất. Vui lòng kiểm tra thông tin và thử lại.";
   }
@@ -109,15 +111,18 @@
       const username = MiniHermesE2EEClient.normalizeUsername(name);
       if (page === "register") {
         const account = await MiniHermesE2EEClient.createAccount(username, password);
-        await request("/auth/register", {
+        const response = await request("/auth/register", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ username, auth_credential: account.auth_credential, kdf: account.kdf,
-            public_bundle: account.public_bundle, account_vault: account.account_vault }),
+          body: JSON.stringify({ email: form.elements.email.value.trim(), registration: { username, auth_credential: account.auth_credential, kdf: account.kdf,
+            public_bundle: account.public_bundle, account_vault: account.account_vault } }),
         });
-        created = true;
-        button.textContent = "Đang đăng nhập…";
-        show(notice, "Tài khoản đã tạo. Đang mở ứng dụng...");
-        await login(username, account);
+        pendingRegistration = { id: response.verification_id, username, account };
+        passwordInput.value = "";
+        form.hidden = true;
+        document.querySelector("#verify-form").hidden = false;
+        show(notice, "Đã gửi mã xác thực. Vui lòng kiểm tra Gmail.");
+        document.querySelector("#verify-code").focus();
+        return;
       } else {
         const params = await request("/auth/params?username=" + encodeURIComponent(username));
         if (params.username !== username) throw new Error("Hồ sơ đăng nhập không khớp tài khoản.");
@@ -138,4 +143,27 @@
       button.removeAttribute("aria-busy");
     }
   });
+  if (page === "register") {
+    const verifyForm = document.querySelector("#verify-form");
+    const verifyError = document.querySelector("#verify-error");
+    verifyForm.addEventListener("submit", async (event) => {
+      event.preventDefault(); if (!pendingRegistration) return;
+      const submit = document.querySelector("#verify-button"); submit.disabled = true; show(verifyError, "");
+      let created = false;
+      try {
+        await request("/auth/verify-email", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({verification_id:pendingRegistration.id, code:verifyForm.elements.code.value}) });
+        created = true;
+        await login(pendingRegistration.username, pendingRegistration.account);
+        pendingRegistration = null; location.replace("/app");
+      } catch (failure) {
+        show(verifyError, created ? "Đã tạo tài khoản. Hãy quay lại trang đăng nhập." : failure.status === 400 ? "Mã không đúng hoặc đã hết hạn. Hãy thử lại hoặc đăng ký lại." : friendlyError(failure));
+      } finally { submit.disabled = false; }
+    });
+    document.querySelector("#resend-button").addEventListener("click", async (event) => {
+      if (!pendingRegistration) return; event.currentTarget.disabled=true; show(verifyError, "");
+      try { await request("/auth/resend-otp", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({verification_id:pendingRegistration.id})}); show(notice,"Đã gửi lại mã. Thời hạn ban đầu không thay đổi."); }
+      catch (failure) { show(verifyError,friendlyError(failure)); } finally { event.currentTarget.disabled=false; }
+    });
+    document.querySelector("#restart-button").addEventListener("click", () => { pendingRegistration=null;verifyForm.reset();verifyForm.hidden=true;form.hidden=false;show(notice,"");show(verifyError,"");form.elements.username.focus(); });
+  }
 })();

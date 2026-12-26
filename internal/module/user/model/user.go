@@ -24,6 +24,7 @@ type Credentials struct {
 // E2EE key material required to create a new account atomically.
 type AccountRegistration struct {
 	Username           string
+	Email              string
 	AuthCredentialHash string
 	KDF                e2ee.KDFProfile
 	PublicBundle       e2ee.UploadRequest

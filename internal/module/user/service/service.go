@@ -56,27 +56,36 @@ func (s *Service) List(ctx context.Context) ([]model.User, error) {
 // Register normalizes the username, validates the derived auth credential and E2EE
 // recovery bundle before hashing with bcrypt and persisting the new account.
 func (s *Service) Register(ctx context.Context, username, authCredential string, kdf e2ee.KDFProfile, publicBundle e2ee.UploadRequest, accountVault e2ee.EncryptedRecord) (model.User, error) {
-	username, err := model.NormalizeUsername(username)
+	registration, err := PrepareRegistration(username, authCredential, kdf, publicBundle, accountVault)
 	if err != nil {
 		return model.User{}, err
 	}
+	return s.repository.CreateAccount(ctx, registration)
+}
+
+// PrepareRegistration validates key material and hashes the derived credential before temporary storage.
+func PrepareRegistration(username, authCredential string, kdf e2ee.KDFProfile, publicBundle e2ee.UploadRequest, accountVault e2ee.EncryptedRecord) (model.AccountRegistration, error) {
+	username, err := model.NormalizeUsername(username)
+	if err != nil {
+		return model.AccountRegistration{}, err
+	}
 	if !validAuthCredential(authCredential) {
-		return model.User{}, model.ErrInvalidAuthCredential
+		return model.AccountRegistration{}, model.ErrInvalidAuthCredential
 	}
 	if e2ee.ValidateKDFProfile(kdf) != nil || e2ee.ValidatePublicBundle(publicBundle) != nil ||
 		e2ee.ValidateEncryptedRecord(accountVault, e2ee.MaxVaultCiphertextBytes) != nil {
-		return model.User{}, model.ErrInvalidAccountData
+		return model.AccountRegistration{}, model.ErrInvalidAccountData
 	}
 
 	credentialHash, err := bcrypt.GenerateFromPassword([]byte(authCredential), bcrypt.DefaultCost)
 	if err != nil {
-		return model.User{}, err
+		return model.AccountRegistration{}, err
 	}
 
-	return s.repository.CreateAccount(ctx, model.AccountRegistration{
+	return model.AccountRegistration{
 		Username: username, AuthCredentialHash: string(credentialHash),
 		KDF: kdf, PublicBundle: publicBundle, AccountVault: accountVault,
-	})
+	}, nil
 }
 
 // AuthParams normalizes the username and returns the stored KDF parameters for login.

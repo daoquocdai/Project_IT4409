@@ -51,6 +51,11 @@ func (r *PostgresRepository) CreateAccount(ctx context.Context, registration mod
 		if err != nil {
 			return err
 		}
+		if registration.Email != "" {
+			if _, err := tx.Exec(ctx, `UPDATE users SET email=$1, email_verified_at=now() WHERE id=$2`, registration.Email, user.ID); err != nil {
+				return err
+			}
+		}
 		for _, prekey := range registration.PublicBundle.OneTimePrekeys {
 			publicKey, err := base64.StdEncoding.Strict().DecodeString(prekey.PublicKey)
 			if err != nil {

@@ -66,11 +66,16 @@ services:
     build:
       context: .
     command: ["mini-hermes-api"]
-    environment: &app-environment
+    environment:
       MINI_HERMES_DATABASE_URL: postgres://chat:chat@postgres:5432/chat_api?sslmode=disable
       MINI_HERMES_REDIS_ADDRESS: redis:6379
       MINI_HERMES_JWT_SECRET: ${MINI_HERMES_JWT_SECRET:-local-development-only-change-before-production-32-bytes}
       ATTACHMENT_DIR: /data/attachments
+      MINI_HERMES_GMAIL_CLIENT_ID: ${MINI_HERMES_GMAIL_CLIENT_ID:-}
+      MINI_HERMES_GMAIL_CLIENT_SECRET: ${MINI_HERMES_GMAIL_CLIENT_SECRET:-}
+      MINI_HERMES_GMAIL_REFRESH_TOKEN: ${MINI_HERMES_GMAIL_REFRESH_TOKEN:-}
+      MINI_HERMES_GMAIL_SENDER: ${MINI_HERMES_GMAIL_SENDER:-}
+      MINI_HERMES_OTP_SECRET: ${MINI_HERMES_OTP_SECRET:-}
     volumes:
       - attachment_data:/data/attachments
     ports:
@@ -86,7 +91,11 @@ services:
   gateway:
     image: mini-hermes:local
     command: ["mini-hermes-gateway"]
-    environment: *app-environment
+    environment:
+      MINI_HERMES_DATABASE_URL: postgres://chat:chat@postgres:5432/chat_api?sslmode=disable
+      MINI_HERMES_REDIS_ADDRESS: redis:6379
+      MINI_HERMES_JWT_SECRET: ${MINI_HERMES_JWT_SECRET:-local-development-only-change-before-production-32-bytes}
+      ATTACHMENT_DIR: /data/attachments
     ports:
       - "8081:8081"
     depends_on:

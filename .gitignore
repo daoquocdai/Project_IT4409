@@ -1,3 +1,6 @@
 /config/config.yml
 /web/e2ee.wasm
 /web/wasm_exec.js
+.env
+.env.*
+!.env.example

@@ -209,7 +209,7 @@ func (h Handler) Cleanup(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		_, err := h.Pool.Exec(ctx, `WITH expired AS (
- UPDATE users SET erased=true,username=' deleted '||external_id::text,auth_credential_hash='!',account_vault='{}',kdf='{}',public_bundle='{}',avatar=NULL,avatar_version=NULL
+ UPDATE users SET erased=true,username=' deleted '||external_id::text,auth_credential_hash='!',account_vault='{}',kdf='{}',public_bundle='{}',avatar=NULL,avatar_version=NULL,email=NULL,email_verified_at=NULL
  WHERE NOT erased AND delete_after<=now() RETURNING id),
  keys AS (DELETE FROM prekeys WHERE user_id IN (SELECT id FROM expired)),
  backups AS (DELETE FROM e2ee_epoch_backups WHERE user_id IN (SELECT id FROM expired)),

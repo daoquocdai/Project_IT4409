@@ -267,7 +267,9 @@ Trừ health và auth, endpoint nghiệp vụ yêu cầu `Authorization: Bearer 
 | --- | --- | --- |
 | `GET` | `/health` | Health check. |
 | `GET` | `/auth/params?username=...` | KDF profile công khai. |
-| `POST` | `/auth/register` | Đăng ký cùng credential, bundle và vault. |
+| `POST` | `/auth/register` | Gửi yêu cầu đăng ký và mã xác thực Gmail; chưa tạo tài khoản. |
+| `POST` | `/auth/verify-email` | Xác thực OTP và tạo tài khoản. |
+| `POST` | `/auth/resend-otp` | Gửi lại OTP trong thời hạn của yêu cầu. |
 | `POST` | `/auth/login` | Đăng nhập và trả JWT. |
 | `POST` | `/auth/ws-ticket` | Vé WebSocket dùng một lần. |
 | `GET` | `/users` | Danh sách người dùng. |
@@ -398,6 +400,7 @@ Kiểm tra nhanh trên giao diện:
 5. [ADR 002 — Unread và read marker](docs/adr/002-unread-count.md)
 6. [ADR 003 — Thứ tự và retry](docs/adr/003-message-order.md)
 7. [ADR 005 — E2EE có khả năng phục hồi](docs/adr/005-recoverable-e2ee-sessions.md)
+8. [Cấu hình Gmail và xác thực email](docs/email-verification.md)
 
 ## Giới hạn và lưu ý
 

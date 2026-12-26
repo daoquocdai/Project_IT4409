@@ -22,8 +22,9 @@ type UserService interface {
 
 // Handler serves HTTP endpoints for user registration, login, auth params, and user listing.
 type Handler struct {
-	service   UserService
-	Directory gin.HandlerFunc
+	service       UserService
+	Directory     gin.HandlerFunc
+	RegisterEmail gin.HandlerFunc
 }
 
 // New constructs a user HTTP Handler backed by the provided UserService.
@@ -33,6 +34,10 @@ func New(service UserService) *Handler {
 
 // Register handles POST /auth/register with a bounded body size and no-store cache headers.
 func (h *Handler) Register(c *gin.Context) {
+	if h.RegisterEmail != nil {
+		h.RegisterEmail(c)
+		return
+	}
 	c.Header("Cache-Control", "no-store")
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128*1024)
 	var request dto.RegisterRequest

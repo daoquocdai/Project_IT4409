@@ -1,6 +1,8 @@
 # Exclude VCS metadata, local secrets, prebuilt WASM artifacts, and docs from the Docker build context.
 .git
 .gitignore
+.env
+.env.*
 .pytest_cache
 docx/
 config/config.yml
