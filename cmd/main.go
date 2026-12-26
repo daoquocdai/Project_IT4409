@@ -79,7 +79,8 @@ func run() error {
 
 	userRepository := userrepository.New(pool)
 	userService := userservice.New(userRepository, jwtManager)
-	profiles := social.Handler{Pool: pool}
+	tools := chattools.Handler{Pool: pool, TypingRedis: redisClient, TypingStream: cfg.Redis.Stream}
+	profiles := social.Handler{Pool: pool, NotifyContacts: tools.NotifyContacts}
 	userHandler := userhandler.New(userService)
 	userHandler.Directory = profiles.Directory
 	go profiles.Cleanup(ctx)
@@ -98,6 +99,7 @@ func run() error {
 		cfg.Redis.PublishTimeout,
 	)
 	messageHandler := messagehandler.New(messageService)
+	go messageService.RetryDeliveries(ctx, messageRepository)
 	messageservice.StartRecallOutbox(ctx, messageRepository, messagePublisher, cfg.Redis.PublishTimeout)
 	attachmentHandler, err := attachmenthandler.New(attachmentrepository.New(pool), cfg.AttachmentDir)
 	if err != nil {
@@ -130,9 +132,8 @@ func run() error {
 	)
 
 	accounts := router.Group("", authmiddleware.RequireAuthentication(jwtManager, profiles.Active))
-	chattools.Handler{
-		Pool: pool, PublishActivity: messageService.PublishMessage, TypingRedis: redisClient, TypingStream: cfg.Redis.Stream,
-	}.Register(accounts)
+	tools.PublishActivity = messageService.PublishMessage
+	tools.Register(accounts)
 	accounts.POST("/contacts/:peer/:action", profiles.Change)
 	accounts.PUT("/account/avatar", profiles.Upload)
 	accounts.DELETE("/account", profiles.Delete)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,7 +22,9 @@ import (
 	e2eerepository "github.com/daoquocdai/chat-api/internal/module/e2ee/repository"
 	e2eeservice "github.com/daoquocdai/chat-api/internal/module/e2ee/service"
 	messagedto "github.com/daoquocdai/chat-api/internal/module/message/dto"
+	messageevent "github.com/daoquocdai/chat-api/internal/module/message/event"
 	messagehandler "github.com/daoquocdai/chat-api/internal/module/message/handler"
+	messagemodel "github.com/daoquocdai/chat-api/internal/module/message/model"
 	messagepublisher "github.com/daoquocdai/chat-api/internal/module/message/publisher"
 	messagerepository "github.com/daoquocdai/chat-api/internal/module/message/repository"
 	messageservice "github.com/daoquocdai/chat-api/internal/module/message/service"
@@ -368,6 +371,43 @@ func TestRecoverableE2EEIntegration(t *testing.T) {
 	if readNotifications[direct.ID] != 2 || readNotifications[group.ID] != 1 {
 		t.Fatal("read commit or retry notification was missing")
 	}
+
+	// A failed stream write must leave durable work, while either a successful
+	// publish or a recall must remove it. Inspect only this test's own messages.
+	offline := messageservice.New(messagerepository.New(pool), users, unavailableStream{}, nil, time.Second)
+	for _, action := range []string{"retry", "recall"} {
+		t.Run("publication_"+action, func(t *testing.T) {
+			id := uuid.NewString()
+			saved, created, err := offline.Send(ctx, alice.id, group.ID, id, "plaintext", "pending publication")
+			if !created || !errors.Is(err, messagemodel.ErrEventPublishFailed) {
+				t.Fatalf("expected a durable message and a publication error, got %v", err)
+			}
+			assertQueued := func(expected bool) {
+				t.Helper()
+				var queued bool
+				err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM message_delivery_queue q
+                    JOIN messages m ON m.id=q.message_id WHERE m.external_id=$1)`, id).Scan(&queued)
+				if err != nil || queued != expected {
+					t.Fatalf("queued=%v, want %v, error=%v", queued, expected, err)
+				}
+			}
+			assertQueued(true)
+			if action == "retry" {
+				if err := messages.PublishMessage(ctx, saved); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, _, err := messages.Recall(ctx, alice.id, id); err != nil {
+				t.Fatal(err)
+			}
+			assertQueued(false)
+		})
+	}
+}
+
+type unavailableStream struct{}
+
+func (unavailableStream) Publish(context.Context, messageevent.MessageCreated) error {
+	return errors.New("stream offline")
 }
 
 type recoveryAPI struct {

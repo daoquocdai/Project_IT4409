@@ -57,7 +57,8 @@ SELECT
     COALESCE(m.content, '') AS content,
     m.recalled_at,
     m.created_at,
-    m.reply_to
+    m.reply_to,
+    m.revision
 FROM messages AS m
 JOIN threads AS t ON t.id = m.thread_id
 JOIN users AS sender ON sender.id = m.sender_id
@@ -126,7 +127,8 @@ SELECT
     COALESCE(m.content, '') AS content,
     m.recalled_at,
     m.created_at,
-    m.reply_to
+    m.reply_to,
+    m.revision
 FROM messages AS m
 JOIN threads AS t ON t.id = m.thread_id
 JOIN users AS sender ON sender.id = m.sender_id

@@ -19,6 +19,7 @@ function renderTypingStatus() {
   if (thread !== typingThread) {
     typingUsers.clear();
     typingThread = thread;
+    nextTypingSignal = 0;
   }
   const now = Date.now();
   for (const [id, expires] of typingUsers) {
@@ -161,6 +162,24 @@ function scheduleMuteExpiry() {
   }, next-now+50);
 }
 
+// Keep the text legible in older clients. One reaction per member = one vote.
+const pollMarks = ["👍", "❤️", "😮", "🔥"];
+function groupPoll(message) {
+  if (message?.kind !== "text" || message.content_format !== "plaintext" || message.recalled_at ||
+      !message.content?.startsWith("📊 Bình chọn: ")) return null;
+  const [title, ...rows] = message.content.split("\n");
+  const question = title.slice("📊 Bình chọn: ".length).trim();
+  if (!question || rows.length < 2 || rows.length > pollMarks.length) return null;
+  const options = [];
+  for (const [i, row] of rows.entries()) {
+    const prefix = pollMarks[i] + " ";
+    const label = row.slice(prefix.length).trim();
+    if (!row.startsWith(prefix) || !label || options.includes(label)) return null;
+    options.push(label);
+  }
+  return {question, options};
+}
+
 function displayMentions(text) {
   return text.replace(/@\{([^{}\n]+)\}/g, "@$1");
 }
@@ -222,6 +241,8 @@ function quoteSummary(cache, message) {
   if (!message) return "Tin nhắn gốc";
   if (message.recalled_at || cache.recalls.has(message.id)) return "Tin nhắn đã thu hồi";
   const encrypted = message.content_format === "e2ee_v2" || cache.summary.kind === "direct";
+  const groupFiles = encrypted ? null : parseAttachmentMessage(message.content,true);
+  if (groupFiles) return displayMentions(groupFiles.text) || groupFiles.attachments[0].name;
   const text = encrypted ? searchableMessageText(cache,message) : displayMentions(message.content || "");
   return text || (encrypted && !state.e2ee?.canRead() ? "Tin nhắn mã hóa" : "Tệp hoặc tin nhắn thoại");
 }
@@ -272,6 +293,9 @@ function renderReplyDraft(cache) {
 }
 document.querySelector("#cancel-reply").addEventListener("click",()=>{
   if (!state.currentCache) return;
+  if (state.currentCache.pendingSend?.replyTo) {
+    showNotice("Tin đang chờ vẫn giữ trích dẫn ban đầu. Chọn Bỏ chờ nếu muốn soạn lại.");
+  }
   state.currentCache.replyTo = "";
   renderReplyDraft(state.currentCache);
   contentInput.focus();
@@ -282,7 +306,7 @@ function canPin(cache) {
     ? !unavailable(peerByID(cache.summary.peer?.id)) : cache.summary.role === "admin");
 }
 
-function messageActions(cache,message,sent) {
+function messageActions(cache,message,sent,media) {
   const menu = document.createElement("details");
   menu.className = "message-menu";
   const summary = document.createElement("summary");
@@ -297,18 +321,19 @@ function messageActions(cache,message,sent) {
     return button;
   };
   action("Trả lời",() => {
+    if (cache.e2eeSending || cache.pendingSend) { showNotice("Hãy xử lý tin đang gửi trước.");return; }
     cache.replyTo = message.id;
     renderReplyDraft(cache);
     contentInput.focus();
-  }).disabled = cache.e2eeSending || Boolean(cache.pendingSend) ||
-    (cache.summary.kind === "direct" ? !canSendE2EE(cache) : !canSendPlaintext(cache));
-  if (cache.active) {
-    const button = action(savedMessageLabel(cache,message.id),() => {
-      const remove = cache.savedMessages?.some(item => item.id === message.id) || false;
-      return toggleSavedMessage(cache,message.id,remove);
-    });
-    menu.addEventListener("toggle",() => { button.textContent = savedMessageLabel(cache,message.id); });
+  }).disabled = cache.summary.kind === "direct" ? !canSendE2EE(cache) : !canSendPlaintext(cache);
+  if (media && media.type !== "voice") {
+    for (const file of media.attachments) {
+      const label = previewImageTypes.has(file.mimeType) ? "Lưu ảnh về máy" : "Lưu tệp về máy";
+      action(media.attachments.length === 1 ? label : `${label} · ${file.name}`,
+        button => saveAttachmentToDevice(file,button));
+    }
   }
+  window.HermesTools?.actions(action,cache,message,sent,media);
   if (canPin(cache)) {
     const pinned = cache.pins.some(item => item.id === message.id);
     const pinButton = action(pinned ? "Bỏ ghim" : "Ghim tin nhắn",() => {
@@ -384,7 +409,9 @@ function showToolsStatus(text) {
 }
 
 function openTools(kind, title, cache = null) {
+  releaseSharedPreviews();
   toolView = {kind, cache, cursor:0, busy:false};
+  conversationToolsDialog.dataset.kind = kind;
   toolsList.replaceChildren();
   toolsSearch.hidden = kind !== "mention";
   sharedTabs.hidden = kind !== "shared";
@@ -397,7 +424,11 @@ function openTools(kind, title, cache = null) {
 }
 document.querySelector("#close-conversation-tools").addEventListener("click",()=>conversationToolsDialog.close());
 conversationToolsDialog.addEventListener("close", () => {
-  if (!conversationToolsDialog.open) {toolView = null;toolsList.replaceChildren();}
+  if (!conversationToolsDialog.open) {
+    releaseSharedPreviews();
+    toolView = null;
+    toolsList.replaceChildren();
+  }
 });
 
 function toolRow(title, detail, run) {
@@ -447,73 +478,6 @@ function openPinList() {
 document.querySelector("#show-pins").addEventListener("click",openPinList);
 document.querySelector("#show-pins-banner").addEventListener("click",openPinList);
 
-async function loadSavedMessages(cache) {
-  cache.savedRequest ??= apiRequest(`/threads/${cache.threadID}/saved`).finally(() => {
-    cache.savedRequest = null;
-  });
-  const snapshot = cacheSnapshot(cache);
-  const items = await cache.savedRequest;
-  if (!membershipSnapshotMatches(snapshot)) return false;
-  cache.savedMessages = Array.isArray(items) ? items : [];
-  return true;
-}
-
-function savedMessageLabel(cache, id) {
-  return cache.savedMessages?.some(item => item.id === id) ? "Bỏ lưu tin nhắn" : "Lưu tin nhắn";
-}
-
-async function toggleSavedMessage(cache, id, remove = null) {
-  if (!cache.active || cache.savedMutation) return;
-  const snapshot = cacheSnapshot(cache);
-  cache.savedMutation = true;
-  try {
-    if (!cache.savedMessages && !await loadSavedMessages(cache)) return;
-    const deleting = remove ?? cache.savedMessages.some(item => item.id === id);
-    await apiRequest(`/threads/${cache.threadID}/saved/${id}`, {method: deleting ? "DELETE" : "PUT"});
-    if (!membershipSnapshotMatches(snapshot) || !await loadSavedMessages(cache)) return;
-    if (toolView?.kind === "saved" && toolView.cache === cache) renderSavedMessages(cache);
-    if (state.currentCache === cache) showNotice(deleting ? "Đã bỏ lưu tin nhắn." : "Đã lưu tin nhắn.");
-  } catch (error) {
-    if (membershipSnapshotMatches(snapshot)) showError(error.message);
-  } finally {
-    cache.savedMutation = false;
-  }
-}
-
-function renderSavedMessages(cache) {
-  const items = cache.savedMessages.filter(item => !cache.recalls.has(item.id) && item.seq > cache.clearedThrough);
-  toolsList.replaceChildren();
-  showToolsStatus(items.length ? "" : "Chưa có tin nhắn đã lưu.");
-  for (const item of items) {
-    const message = replyOriginal(cache,item.id);
-    const view = cache.decryptedViews.get(item.id);
-    const media = parseAttachmentMessage(view?.status === "ready" ? view.plaintext : message?.content);
-    const preview = media?.type === "voice" ? "Tin nhắn thoại" : media?.attachments.map(file => file.name).join(", ");
-    const row = toolRow(displayName(item.sender_id), preview || quoteSummary(cache,message), () => {
-      conversationToolsDialog.close();
-      void jumpToMessage(cache,item.id,item.seq);
-    });
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "tool-row-action";
-    remove.textContent = "Bỏ lưu";
-    remove.addEventListener("click",() => void toggleSavedMessage(cache,item.id,true));
-    row.append(remove);
-    toolsList.append(row);
-  }
-}
-
-async function openSavedMessages(cache) {
-  if (state.currentCache !== cache || !cache?.active) return;
-  const view = openTools("saved","Tin nhắn đã lưu",cache);
-  showToolsStatus("Đang tải…");
-  try {
-    if (await loadSavedMessages(cache) && toolView === view) renderSavedMessages(cache);
-  } catch (error) {
-    if (toolView === view) showToolsStatus(error.message);
-  }
-}
-
 function renderThreadColor(cache) {
   activeConversation.dataset.chatColor = threadPreference(cache?.threadID)?.color || "blue";
 }
@@ -522,7 +486,7 @@ function openThreadColors(cache) {
   if (!cache?.active) return;
   openTools("colors","Màu đoạn chat",cache);
   const selected = threadPreference(cache.threadID)?.color || "blue";
-  const colors = {blue:"Xanh dương", violet:"Tím", teal:"Xanh ngọc", rose:"Hồng", slate:"Xám xanh"};
+  const colors = {blue:"Tím Hermes", violet:"Tím", teal:"Xanh ngọc", rose:"Hồng", slate:"Xám xanh"};
   for (const [color, label] of Object.entries(colors)) {
     const row = toolRow(label,color === selected ? "Đang dùng" : "",() => void saveThreadPreference(cache,"color",color));
     row.dataset.chatColor = color;
@@ -531,7 +495,6 @@ function openThreadColors(cache) {
   }
 }
 
-document.querySelector("#show-saved-messages").addEventListener("click",() => void openSavedMessages(state.currentCache));
 document.querySelector("#select-chat-color").addEventListener("click",() => openThreadColors(state.currentCache));
 
 function notificationItems() {
@@ -616,9 +579,6 @@ function openThreadOptions(cache) {
     toolsList.append(toolRow(isThreadMuted(cache.threadID) ? "Tùy chọn thông báo" : "Tắt thông báo",
       muteDescription(cache.threadID),() => openMuteOptions(cache)));
     toolsList.append(toolRow("Màu đoạn chat","Chỉ hiển thị với bạn",() => openThreadColors(cache)));
-    if (cache === state.currentCache) {
-      toolsList.append(toolRow("Tin nhắn đã lưu","",() => void openSavedMessages(cache)));
-    }
   }
   const preference = threadPreference(cache.threadID);
   const pinned = Boolean(preference?.pinned_at), archived = Boolean(preference?.archived);
@@ -712,8 +672,6 @@ function renderConversationTools(cache) {
   document.querySelector("#show-pins").disabled = !enabled;
   groupActivity.hidden = !group;
   groupActivity.disabled = !enabled;
-  mentionMember.hidden = !group;
-  mentionMember.disabled = !canSendPlaintext(cache);
   if (toolView?.cache && !["thread-options","thread-mute"].includes(toolView.kind) && (!enabled || cache !== toolView.cache) && conversationToolsDialog.open) conversationToolsDialog.close();
 }
 
@@ -789,36 +747,19 @@ setInterval(()=>{
   if (!state.token || document.hidden) return;
   void refreshNotifications();
   if (state.currentCache?.active) void refreshPins(state.currentCache);
-},8000);
+},15000);
 
 const groupIdentityDialog = document.querySelector("#group-identity-dialog");
 const groupIdentityForm = document.querySelector("#group-identity-form");
 const groupIdentityLabel = document.querySelector("#group-identity-label");
-const groupIdentityFile = document.querySelector("#group-identity-file");
-const groupIdentityPreview = document.querySelector("#group-identity-preview");
 const groupIdentityError = document.querySelector("#group-identity-error");
 const groupIdentitySave = document.querySelector("#save-group-identity");
-const groupIdentityRemovePhoto = document.querySelector("#remove-group-avatar");
 let groupIdentityEdit = null;
-let groupIdentityPreviewURL = "";
-
-function threadAvatar(thread) {
-  return thread?.kind === "group" ? {avatar:thread.avatar, groupAvatar:true} : peerByID(thread?.peer?.id);
-}
-
-function refreshAvatarCache() {
-  const visible = new Set(state.users.map(person => person.avatar).filter(Boolean));
-  for (const cache of state.threads.values()) {
-    if (cache.active && cache.summary?.avatar) visible.add(cache.summary.avatar);
-  }
-  clearAvatarCache(visible);
-}
 
 function renderGroupIdentityControls(cache) {
   const group = canUseThread(cache) && cache.summary.kind === "group";
   const admin = group && cache.summary.role === "admin";
   document.querySelector("#edit-group-name").hidden = !admin;
-  document.querySelector("#edit-group-avatar").hidden = !admin;
   document.querySelector("#edit-own-nickname").hidden = !group;
 }
 
@@ -827,70 +768,37 @@ function showIdentityError(message) {
   groupIdentityError.hidden = !message;
 }
 
-function releaseIdentityPreview() {
-  if (groupIdentityPreviewURL) URL.revokeObjectURL(groupIdentityPreviewURL);
-  groupIdentityPreviewURL = "";
-  groupIdentityPreview.removeAttribute("src");
-  groupIdentityPreview.hidden = true;
-  document.querySelector("#group-identity-current-avatar").hidden = false;
-}
-
 function openGroupIdentity(cache, kind, member = null) {
   if (!canUseThread(cache) || cache.summary.kind !== "group") return;
   const ownNickname = kind === "nickname" && member?.id === state.currentUserID;
   if (!ownNickname && cache.summary.role !== "admin") return;
   groupIdentityEdit = { cache, kind, member, busy:false };
-  const photo = kind === "avatar";
-  groupIdentityFile.value = "";
-  releaseIdentityPreview();
   showIdentityError("");
   document.querySelector("#group-identity-title").textContent =
-    photo ? "Ảnh đại diện nhóm" : kind === "name" ? "Đổi tên nhóm" : ownNickname ? "Biệt danh của tôi" : "Biệt danh của " + member.username;
-  document.querySelector("#group-identity-label-field").hidden = photo;
-  document.querySelector("#group-identity-photo-field").hidden = !photo;
+    kind === "name" ? "Đổi tên nhóm" : ownNickname ? "Biệt danh của tôi" : "Biệt danh của " + member.username;
   document.querySelector("#group-identity-label-title").textContent = kind === "name" ? "Tên nhóm" : "Biệt danh";
   document.querySelector("#group-identity-hint").textContent = kind === "nickname"
     ? "Biệt danh chỉ hiển thị trong nhóm này. Để trống để xóa biệt danh." : "";
-  groupIdentityLabel.value = photo ? "" : kind === "name" ? cache.summary.name : member.nickname || "";
+  groupIdentityLabel.value = kind === "name" ? cache.summary.name : member.nickname || "";
   groupIdentityLabel.required = kind === "name";
   groupIdentityLabel.maxLength = kind === "name" ? 100 : 50;
-  groupIdentitySave.disabled = photo;
-  groupIdentitySave.textContent = photo ? "Lưu ảnh" : "Lưu thay đổi";
-  groupIdentityRemovePhoto.hidden = !photo || !cache.summary.avatar;
-  groupIdentityRemovePhoto.disabled = false;
-  if (photo) {
-    const avatar = document.querySelector("#group-identity-current-avatar");
-    avatar.textContent = avatarInitial(cache.summary.name);
-    displayAvatar(avatar,threadAvatar(cache.summary));
-  }
+  groupIdentitySave.disabled = false;
   groupIdentityDialog.showModal();
-  (photo ? groupIdentityFile : groupIdentityLabel).focus();
+  groupIdentityLabel.focus();
 }
 
-async function saveGroupIdentity(removePhoto = false) {
+async function saveGroupIdentity() {
   const edit = groupIdentityEdit;
   if (!edit || edit.busy || state.currentCache !== edit.cache || !canUseThread(edit.cache)) return;
   const {cache,kind,member} = edit;
   const snapshot = conversationSnapshot();
   const base = `/threads/${cache.threadID}`;
-  let path, options;
-  if (kind === "avatar") {
-    const photo = groupIdentityFile.files[0];
-    if (!removePhoto && (!photo || photo.size > 2*1024*1024)) {
-      showIdentityError("Chọn ảnh JPEG hoặc PNG tối đa 2 MB.");
-      return;
-    }
-    path = base + "/group/avatar";
-    options = removePhoto ? {method:"DELETE"} : {method:"PUT",body:photo};
-  } else {
-    const field = kind === "name" ? "name" : "nickname";
-    path = kind === "name" ? base + "/group/name" : base + "/members/" + member.id + "/nickname";
-    options = {method:"PUT",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({[field]:groupIdentityLabel.value.trim()})};
-  }
+  const field = kind === "name" ? "name" : "nickname";
+  const path = kind === "name" ? base + "/group/name" : base + "/members/" + member.id + "/nickname";
+  const options = {method:"PUT",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({[field]:groupIdentityLabel.value.trim()})};
   edit.busy = true;
   groupIdentitySave.disabled = true;
-  groupIdentityRemovePhoto.disabled = true;
   showIdentityError("");
   try {
     await apiRequest(path,options);
@@ -899,10 +807,7 @@ async function saveGroupIdentity(removePhoto = false) {
     return;
   } finally {
     edit.busy = false;
-    if (groupIdentityEdit === edit) {
-      groupIdentitySave.disabled = kind === "avatar" && !groupIdentityFile.files[0];
-      groupIdentityRemovePhoto.disabled = false;
-    }
+    if (groupIdentityEdit === edit) groupIdentitySave.disabled = false;
   }
   if (groupIdentityEdit === edit) groupIdentityDialog.close();
   if (!currentSessionMatches(snapshot.sessionVersion,snapshot.token)) return;
@@ -917,7 +822,6 @@ async function saveGroupIdentity(removePhoto = false) {
 }
 
 document.querySelector("#edit-group-name").addEventListener("click",()=>openGroupIdentity(state.currentCache,"name"));
-document.querySelector("#edit-group-avatar").addEventListener("click",()=>openGroupIdentity(state.currentCache,"avatar"));
 document.querySelector("#edit-own-nickname").addEventListener("click",async ()=>{
   const cache = state.currentCache;
   if (!canUseThread(cache)) return;
@@ -937,26 +841,8 @@ document.querySelector("#member-nickname").addEventListener("click",()=>{
 });
 document.querySelector("#close-group-identity").addEventListener("click",()=>groupIdentityDialog.close());
 groupIdentityDialog.addEventListener("close",()=>{
-  if (!groupIdentityDialog.open) {
-    groupIdentityEdit = null;
-    groupIdentityFile.value = "";
-    releaseIdentityPreview();
-  }
+  if (!groupIdentityDialog.open) groupIdentityEdit = null;
 });
-groupIdentityFile.addEventListener("change",()=>{
-  const photo = groupIdentityFile.files[0];
-  releaseIdentityPreview();
-  const valid = photo && photo.size <= 2*1024*1024 && (!photo.type || ["image/jpeg","image/png"].includes(photo.type));
-  groupIdentitySave.disabled = !valid;
-  showIdentityError(photo && !valid ? "Chọn ảnh JPEG hoặc PNG tối đa 2 MB." : "");
-  if (valid) {
-    groupIdentityPreviewURL = URL.createObjectURL(photo);
-    groupIdentityPreview.src = groupIdentityPreviewURL;
-    groupIdentityPreview.hidden = false;
-    document.querySelector("#group-identity-current-avatar").hidden = true;
-  }
-});
-groupIdentityRemovePhoto.addEventListener("click",()=>void saveGroupIdentity(true));
 groupIdentityForm.addEventListener("submit",event=>{
   event.preventDefault();
   void saveGroupIdentity();
@@ -968,7 +854,7 @@ function messageSharedContent(cache,message) {
   const view = direct ? cache.decryptedViews.get(message.id) : null;
   if (direct && (cache.payloadConflict || !state.e2ee?.canRead() || view?.status !== "ready")) return [];
   const content = direct ? view.plaintext : message.content;
-  const attachment = parseAttachmentMessage(content);
+  const attachment = parseAttachmentMessage(content,!direct && cache.summary.kind === "group");
   const files = (attachment?.attachments || []).map(file => ({
     kind:previewImageTypes.has(file.mimeType) ? "image" : "file", title:file.name, file
   }));
@@ -985,6 +871,22 @@ function messageSharedContent(cache,message) {
 const sharedTabs = document.querySelector("#shared-content-tabs");
 const toolsFooter = document.querySelector("#conversation-tools-footer");
 let sharedRefreshTimer = null;
+const sharedObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    sharedObserver.unobserve(entry.target);
+    if (entry.target.isConnected && conversationToolsDialog.open) void entry.target.previewAlbumImage?.();
+  }
+}) : null;
+
+function releaseSharedPreviews() {
+  sharedObserver?.disconnect();
+  if (toolsList.dataset.shared !== "image") return;
+  for (const image of toolsList.querySelectorAll("img.attachment-image")) {
+    if (attachmentObjectURLs.delete(image.src)) URL.revokeObjectURL(image.src);
+  }
+  delete toolsList.dataset.shared;
+}
 
 function renderSharedContent(view) {
   for (const button of sharedTabs.querySelectorAll("button")) {
@@ -998,13 +900,25 @@ function renderSharedContent(view) {
   }
   const count = matches.length;
   const visible = matches.slice(0,view.limit);
-  const signature = JSON.stringify(visible.map(({message,item})=>[message.id,item.file?.attachmentId || item.url]));
+  const signature = view.tab + JSON.stringify(visible.map(({message,item})=>[message.id,item.file?.attachmentId || item.url]));
   if (view.signature !== signature) {
     view.signature = signature;
+    releaseSharedPreviews();
+    toolsList.dataset.shared = view.tab;
     toolsList.replaceChildren();
+    let month = "";
     for (const {message,item} of visible) {
       const row = document.createElement("li");
       row.className = "shared-content-row";
+      if (view.tab === "image") {
+        const label = new Date(message.created_at).toLocaleDateString("vi-VN",{month:"long",year:"numeric"});
+        if (month !== label) {
+          const heading = document.createElement("li");
+          heading.className = "shared-month";
+          heading.textContent = month = label;
+          toolsList.append(heading);
+        }
+      }
       const info = document.createElement("small");
       info.textContent = displayName(message.sender_id,view.cache) + " · " + new Date(message.created_at).toLocaleString("vi-VN");
       const go = document.createElement("button");
@@ -1013,7 +927,12 @@ function renderSharedContent(view) {
         conversationToolsDialog.close();
         void jumpToMessage(view.cache,message.id,message.seq);
       });
-      if (item.file) row.append(attachmentCard(item.file));
+      if (item.file) {
+        const card = attachmentCard(item.file,view.tab === "image");
+        row.append(card);
+        const thumbnail = card.querySelector(".attachment-card");
+        if (thumbnail?.previewAlbumImage) sharedObserver?.observe(thumbnail);
+      }
       else {
         const link = document.createElement("a");
         link.href = item.url; link.textContent = item.title; link.target = "_blank"; link.rel = "noopener noreferrer";
@@ -1062,17 +981,22 @@ async function loadSharedContent(view) {
 document.querySelector("#open-shared-content").addEventListener("click",()=>{
   const cache=state.currentCache;
   if(!canUseThread(cache))return;
-  const view=openTools("shared","Ảnh, tệp và liên kết",cache);
+  const view=openTools("shared","Kho chung · " + threadTitle(cache.summary),cache);
   view.tab="image";
+  view.positions={};
   view.limit=24;
   renderSharedContent(view);
 });
 sharedTabs.addEventListener("click",event=>{
   const tab=event.target.closest("button[data-shared]");
   if(toolView?.kind!=="shared" || !tab)return;
+  const pane=toolsList.parentElement;
+  toolView.positions[toolView.tab]={scroll:pane?.scrollTop || 0,limit:toolView.limit};
   toolView.tab=tab.dataset.shared;
-  toolView.limit=24;
+  const saved=toolView.positions[toolView.tab];
+  toolView.limit=saved?.limit || 24;
   renderSharedContent(toolView);
+  if (pane) pane.scrollTop=saved?.scroll || 0;
 });
 
 const composerStatus = document.querySelector("#composer-status");
@@ -1088,6 +1012,7 @@ function renderComposerDelivery(cache) {
   if (delivery.percent === undefined) composerProgress.removeAttribute("value");
   else composerProgress.value = delivery.percent;
   composerRetry.hidden = !delivery.retry;
+  document.querySelector("#discard-pending").hidden = !(delivery.retry && cache.pendingSend);
   composerStatus.classList.toggle("delivery-error",Boolean(delivery.retry));
 }
 
@@ -1098,7 +1023,18 @@ function setComposerDelivery(cache, delivery) {
 composerRetry.addEventListener("click",()=>{
   if (state.currentCache?.delivery?.voice) void sendVoiceDraft();
   else if (state.currentCache?.delivery?.messageID) void sendE2EEFromForm(state.currentCache.delivery.messageID);
+  else if (state.currentCache?.pendingSend) void submitComposer({preventDefault(){}},true);
   else messageForm.requestSubmit();
+});
+document.querySelector("#discard-pending").addEventListener("click",async ()=>{
+  const cache = state.currentCache, pending = cache?.pendingSend;
+  if (!pending || pending.inFlight) return;
+  if (!await confirmAction({title:"Bỏ chờ xác nhận?", detail:"Tin có thể đã được gửi. Kiểm tra lịch sử trước khi gửi lại để tránh trùng tin.",label:"Bỏ chờ"})) return;
+  if (state.currentCache !== cache || cache.pendingSend !== pending || pending.inFlight) return;
+  cache.pendingSend = cache.delivery = null;
+  showError("");
+  updateSendButton();
+  void catchUpConversation(cache);
 });
 
 function uploadComposerAttachment(snapshot, blob, fileName) {

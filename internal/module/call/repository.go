@@ -127,7 +127,14 @@ func (r *Repository) Transition(ctx context.Context, actor, id, action, reason s
 			if status != "connecting" && status != "active" {
 				return ErrConflict
 			}
-			_, err = tx.Exec(ctx, `UPDATE calls SET status='active',connected_at=COALESCE(connected_at,NOW()) WHERE id=$1`, internal)
+			participantID := internalCallee
+			if actor == caller {
+				participantID = internalCaller
+			}
+			_, err = tx.Exec(ctx, `UPDATE calls SET status='active',connected_at=COALESCE(connected_at,NOW()),
+				caller_seen_at=CASE WHEN caller_id=$2 THEN NOW() ELSE caller_seen_at END,
+				callee_seen_at=CASE WHEN callee_id=$2 THEN NOW() ELSE callee_seen_at END
+				WHERE id=$1`, internal, participantID)
 		case "reject":
 			if actor != callee || status != "ringing" {
 				return ErrConflict
@@ -211,18 +218,24 @@ func callSystemContent(value Call) string {
 
 func (r *Repository) Expire(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id,thread_id,caller_id,external_id::text,media_type FROM calls WHERE status='ringing' AND ring_expires_at<=NOW() FOR UPDATE SKIP LOCKED`)
+		rows, err := tx.Query(ctx, `SELECT id,thread_id,caller_id,external_id::text,media_type,
+	        CASE WHEN status='ringing' THEN 'missed' ELSE 'failed' END
+		FROM calls WHERE (status='ringing' AND ring_expires_at<=NOW())
+		OR (status='connecting' AND accepted_at < NOW()-INTERVAL '60 seconds')
+		OR (status='active' AND LEAST(COALESCE(caller_seen_at,connected_at), COALESCE(callee_seen_at,connected_at))
+		   < NOW()-INTERVAL '3 minutes')
+		ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED`)
 		if err != nil {
 			return err
 		}
 		type expired struct {
-			id, threadID, callerID int64
-			externalID, mediaType  string
+			id, threadID, callerID        int64
+			externalID, mediaType, reason string
 		}
 		var items []expired
 		for rows.Next() {
 			var item expired
-			if err = rows.Scan(&item.id, &item.threadID, &item.callerID, &item.externalID, &item.mediaType); err != nil {
+			if err = rows.Scan(&item.id, &item.threadID, &item.callerID, &item.externalID, &item.mediaType, &item.reason); err != nil {
 				rows.Close()
 				return err
 			}
@@ -234,7 +247,7 @@ func (r *Repository) Expire(ctx context.Context) error {
 		}
 		rows.Close()
 		for _, item := range items {
-			if _, err = tx.Exec(ctx, `UPDATE calls SET status='ended',end_reason='missed',ended_at=NOW() WHERE id=$1`, item.id); err != nil {
+			if _, err = tx.Exec(ctx, `UPDATE calls SET status='ended',end_reason=$2,ended_at=NOW() WHERE id=$1`, item.id, item.reason); err != nil {
 				return err
 			}
 			if _, err = tx.Exec(ctx, `DELETE FROM active_call_users WHERE call_id=$1`, item.id); err != nil {
@@ -244,8 +257,8 @@ func (r *Repository) Expire(ctx context.Context) error {
 			if err = tx.QueryRow(ctx, `UPDATE threads SET last_seq=last_seq+1 WHERE id=$1 RETURNING last_seq`, item.threadID).Scan(&seq); err != nil {
 				return err
 			}
-			content := fmt.Sprintf("Cuộc gọi %s nhỡ", map[bool]string{true: "video", false: "thoại"}[item.mediaType == "video"])
-			if _, err = tx.Exec(ctx, `INSERT INTO messages(thread_id,sender_id,seq,kind,content_format,content,metadata) VALUES($1,$2,$3,'system','plaintext',$4,jsonb_build_object('call_id',$5::text,'call_media_type',$6::text,'call_end_reason','missed'))`, item.threadID, item.callerID, seq, content, item.externalID, item.mediaType); err != nil {
+			content := callSystemContent(Call{MediaType: item.mediaType, EndReason: item.reason})
+			if _, err = tx.Exec(ctx, `INSERT INTO messages(thread_id,sender_id,seq,kind,content_format,content,metadata) VALUES($1,$2,$3,'system','plaintext',$4,jsonb_build_object('call_id',$5::text,'call_media_type',$6::text,'call_end_reason',$7::text))`, item.threadID, item.callerID, seq, content, item.externalID, item.mediaType, item.reason); err != nil {
 				return err
 			}
 			if _, err = tx.Exec(ctx, `INSERT INTO call_events(call_id,event_type) VALUES($1,'call.ended')`, item.id); err != nil {

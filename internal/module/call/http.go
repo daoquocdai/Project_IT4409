@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/daoquocdai/chat-api/internal/social"
+	"log"
 	"net/http"
 	"time"
 
@@ -172,8 +173,12 @@ func StartWorkers(ctx context.Context, r *Repository, p *Publisher) {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
-			_ = r.Expire(ctx)
-			_ = r.ExpireGroups(ctx)
+			if err := r.Expire(ctx); err != nil {
+				log.Printf("expire calls: %v", err)
+			}
+			if err := r.ExpireGroups(ctx); err != nil {
+				log.Printf("expire groups: %v", err)
+			}
 			events, e := r.Pending(ctx)
 			if e == nil {
 				for _, event := range events {
@@ -185,7 +190,8 @@ func StartWorkers(ctx context.Context, r *Repository, p *Publisher) {
 			groupEvents, groupErr := r.PendingGroups(ctx)
 			if groupErr == nil {
 				for _, event := range groupEvents {
-					if p.publishGroup(ctx, event) == nil {
+					// A dissolved group can have older events without any live recipients.
+					if len(event.Recipients) == 0 || p.publishGroup(ctx, event) == nil {
 						_ = r.PublishedGroup(ctx, event.ID)
 					}
 				}

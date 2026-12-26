@@ -264,6 +264,15 @@
       this.posts.set(item.message_id, request);
       return request;
     }
+    async sealEdit(thread, message, text) {
+      assert(this.canSend(thread) && message.sender_id === this.userID &&
+        thread.id === message.thread_id && message.content_format === "e2ee_v2", "Không thể sửa tin này.");
+      const epochID = JSON.parse(message.content).epoch_id;
+      const epoch = await this._epoch(thread, epochID);
+      const context = {thread_id:thread.id,epoch_id:epochID,message_id:message.id,
+        sender_id:this.userID,recipient_id:thread.peer.id};
+      return this._crypto("sealMessage",{context,session_key:epoch.session_key,plaintext:text}).content;
+    }
     async send(thread, plaintext, attachmentIDs = [], replyTo = "", onQueued) {
       assert(this.canSend(thread), "Chat mã hóa chưa sẵn sàng.");
       assert(Array.isArray(attachmentIDs) && attachmentIDs.length <= 5 && attachmentIDs.every(uuid) &&

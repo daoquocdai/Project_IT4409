@@ -17,11 +17,19 @@ const MiniHermesRealtime = (() => {
       if (existing && existing.id !== id) {
         throw new Error("Seq message đã xuất hiện với UUID khác.");
       }
-      if (existing && ["thread_id", "sender_id", "kind", "content_format", "content"].some((field) => existing[field] !== raw[field])) {
+      if (existing && ["thread_id", "sender_id", "kind", "content_format"].some((field) => existing[field] !== raw[field])) {
         throw new Error("Context hoặc nội dung của UUID message đã thay đổi.");
       }
       if (existing && (existing.reply_to || "") !== (raw.reply_to || "")) {
         throw new Error("Tin nhắn có tham chiếu trả lời không nhất quán.");
+      }
+      const revision = raw.revision ?? 0;
+      if (!Number.isSafeInteger(revision) || revision < 0) throw new Error("Phiên bản tin không hợp lệ.");
+      if (existing) {
+        const previous = existing.revision ?? 0;
+        if (revision < previous) continue;
+        if (revision === previous && existing.content !== raw.content) throw new Error("Nội dung tin nhắn không nhất quán.");
+        changed ||= revision > previous;
       }
       const message = { ...raw, id, seq };
       delete message.message_id;

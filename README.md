@@ -1,6 +1,6 @@
 # Mini Hermes
 
-Mini Hermes là ứng dụng nhắn tin thời gian thực gồm chat cá nhân, chat nhóm, gửi tệp, thu hồi tin nhắn và gọi thoại/video 1–1 hoặc theo nhóm. Backend viết bằng Go; PostgreSQL lưu dữ liệu nghiệp vụ; Redis Streams vận chuyển sự kiện tới WebSocket Gateway; giao diện dùng HTML, CSS và JavaScript thuần. Chat cá nhân và tệp đính kèm sử dụng mã hóa đầu cuối tại trình duyệt qua Go WebAssembly.
+Mini Hermes là ứng dụng nhắn tin thời gian thực gồm chat cá nhân, chat nhóm, gửi tệp, thu hồi tin nhắn và gọi thoại/video 1–1 hoặc theo nhóm. Backend viết bằng Go; PostgreSQL lưu dữ liệu nghiệp vụ; Redis Streams vận chuyển sự kiện tới WebSocket Gateway; giao diện dùng HTML, CSS và JavaScript thuần. Chat cá nhân và tệp đính kèm trong chat cá nhân sử dụng mã hóa đầu cuối qua Go WebAssembly. Tệp nhóm được lưu trên máy chủ và truy cập theo quyền xem tin nhắn.
 
 ## Kiến trúc hệ thống
 
@@ -11,7 +11,7 @@ flowchart LR
     GW["WebSocket Gateway :8081"]
     DB[("PostgreSQL 16<br/>nghiệp vụ + outbox")]
     R[("Redis 7<br/>Streams + ticket + cache")]
-    FS[("attachment_data<br/>ciphertext tệp")]
+    FS[("attachment_data<br/>tệp cá nhân và nhóm")]
     B -->|"JWT + REST"| API
     B <-->|"vé một lần + WebSocket"| GW
     API --> DB
@@ -31,7 +31,7 @@ flowchart LR
 | WebSocket Gateway | Xác thực bằng vé dùng một lần, đọc Redis Stream và định tuyến sự kiện tới các kết nối của đúng người nhận. Không xử lý media. |
 | PostgreSQL | Nguồn dữ liệu chuẩn cho tài khoản, hội thoại, tin nhắn, khóa E2EE, attachment, thu hồi và cuộc gọi. |
 | Redis | Event bus API → Gateway, cache membership và vé WebSocket ngắn hạn; không phải nơi lưu lịch sử chuẩn. |
-| Attachment volume | Lưu ciphertext của tệp; metadata và quyền truy cập nằm trong PostgreSQL. |
+| Attachment volume | Lưu tệp cá nhân đã mã hóa và tệp nhóm. PostgreSQL lưu thông tin tệp và quyền truy cập. |
 | Migration container | Chạy Goose trước API/Gateway để cập nhật schema. |
 
 ### Luồng tin nhắn và realtime
@@ -49,10 +49,11 @@ sequenceDiagram
     A->>R: message.created + recipient_ids
     R->>G: XREADGROUP
     G-->>C: WebSocket realtime
-    G->>R: XACK
+    G->>R: XACK rồi XDEL
 ```
 
-- PostgreSQL được ghi trước khi phát realtime.
+- Giao dịch gửi tin ghi cả tin và mã tin cần phát vào `message_delivery_queue`. Khi Redis xác nhận, API xóa mục chờ. Nếu lần đầu thất bại, worker lấy lại mục chờ sau 5 giây. Mỗi lượt lấy tối đa 10 mục, giữ quyền xử lý trong 30 giây. Tin thu hồi được gỡ khỏi hàng đợi.
+- Bản sửa mang `revision` tăng dần để tin gửi lại chậm không ghi đè nội dung mới. Các sự kiện `thread.interactions` và `contacts.changed` yêu cầu giao diện đồng bộ lại từ API.
 - UUID do client tạo giúp retry không sinh tin trùng; `seq` quyết định thứ tự trong từng thread.
 - Khi WebSocket gián đoạn, client lấy bù lịch sử qua REST.
 - Thu hồi giữ ID/vị trí nhưng xóa payload cũ khỏi dữ liệu phục vụ; thiết bị offline đồng bộ qua cursor thay đổi.
@@ -75,7 +76,8 @@ sequenceDiagram
 | Tài khoản | `users`, `prekeys` | Username, credential hash, KDF, public bundle, vault mã hóa và prekey. |
 | Hội thoại | `threads`, `participants` | Direct/group, role, khoảng membership, read marker và sequence. |
 | Tin nhắn | `messages`, `message_change_events` | Text/system, envelope E2EE, metadata, recall và cursor thay đổi. |
-| Tệp | `attachments` + volume `attachment_data` | Metadata/quyền trong DB; ciphertext vật lý trong volume. |
+| Tương tác và gửi lại | `message_reactions`, `messages.revision`, `participants.delivered_seq`, `message_delivery_queue` | Cảm xúc, phiên bản, mốc nhận tin cá nhân và hàng đợi phát sự kiện. |
+| Tệp | `attachments` + volume `attachment_data` | Quyền trong DB, dữ liệu tệp trong volume. |
 | E2EE | `e2ee_epochs`, `e2ee_epoch_backups` | Bootstrap và backup khóa phiên mã hóa. |
 | Gọi 1–1 | `calls`, `active_call_users`, `call_events` | Trạng thái, busy lock và outbox. |
 | Gọi nhóm | `group_calls`, `group_call_sessions`, `group_call_events` | Phòng, session thiết bị, version và outbox. |
@@ -125,7 +127,7 @@ Project_IT4409/
 | google/uuid | Public ID, request/session/device ID. |
 | libsignal, x/crypto | X3DH, Argon2id, HKDF và primitive mật mã. |
 | Go WebAssembly | Chạy E2EE Go trong browser. |
-| WebRTC API | Media P2P 1–1 và Mesh tối đa 4 người. |
+| WebRTC API | Media P2P 1–1 và Mesh tối đa 6 người. |
 | Goose | Migration trong container `migrate`. |
 | Docker Compose | Chạy toàn bộ hệ thống. |
 
@@ -143,7 +145,7 @@ docker compose up -d --build
 
 - Trong **Danh bạ và lời mời**, tìm tài khoản để gửi hoặc chấp nhận lời mời kết bạn, chặn và bỏ chặn.
 - Tin nhắn đầu tiên từ người chưa kết bạn xuất hiện trong **Tin nhắn từ người lạ** của người nhận. Người gửi có tối đa 5 tin cho đến khi người nhận chấp nhận tin nhắn hoặc hai bên trở thành bạn bè. Chấp nhận tin nhắn chỉ mở cuộc trò chuyện. Những đoạn chat đã có lịch sử trước khi cập nhật vẫn nhắn được.
-- Trong menu tài khoản, chọn **Đổi ảnh đại diện** để tải ảnh JPEG hoặc PNG, tối đa 2 MB và 4096 × 4096 pixel.
+- Mini Hermes hiển thị chữ cái đầu tên người dùng hoặc tên nhóm trên nền màu. Ảnh trong tin nhắn vẫn được hiển thị bình thường.
 - Chọn **Xóa tài khoản** để bắt đầu thời hạn 30 ngày. Đăng nhập đúng trong thời hạn này sẽ kích hoạt lại tài khoản. Khi hết hạn, hệ thống từ chối đăng nhập và dọn thông tin xác thực, ảnh cùng khóa riêng đã sao lưu. Định danh nội bộ được giữ để hiển thị các cuộc trò chuyện cũ.
 
 ### Tổ chức đoạn chat và tìm nội dung
@@ -152,6 +154,18 @@ docker compose up -d --build
 - Trong bảng thông tin, mở **Ảnh, tệp và liên kết** để xem nội dung trong lịch sử đã tải, mở ảnh hoặc tải tệp và nhảy tới tin gốc. Những trang cũ có thể tải tiếp. Kho nội dung chat cá nhân chỉ đọc tin đã giải mã tại trình duyệt.
 - Trong màn tìm tin nhắn, lọc theo người gửi, loại nội dung và khoảng ngày. Bộ lọc có thể dùng cùng từ khóa hoặc độc lập.
 - Khi soạn tin nhóm, gõ **@** để hiện gợi ý thành viên. Tệp chat cá nhân hiển thị tiến độ tải, còn tin gửi lỗi có nút **Thử lại** gần ô soạn.
+
+### Nhắn tin, ghi âm và gọi điện
+
+- Trong nhóm, nhấn biểu tượng biểu đồ khi ô soạn đang trống để tạo bình chọn với 2–4 lựa chọn. Chọn phương án khác để đổi phiếu, nhấn lại để hủy. Bình chọn dùng tin nhắn nhóm và cảm xúc hiện có. Phiên bản cũ hiển thị câu hỏi và các lựa chọn dạng văn bản kèm emoji.
+
+- Mở menu của tin nhắn để **Thả cảm xúc**, **Chỉnh sửa** hoặc **Chuyển tiếp**. Bạn có thể sửa tin văn bản của mình và chuyển tiếp văn bản tới cuộc trò chuyện hiện có. Khi chuyển sang nhóm, ứng dụng yêu cầu xác nhận vì nhóm không dùng mã hóa đầu cuối.
+- Trong chat cá nhân, **Đã nhận** cho biết ứng dụng phía bên kia đã nhận tin. **Đã xem** dựa vào mốc đọc. Mỗi trang lịch sử có tối đa 30 tin. Lượt tải đầu hiển thị trang mới nhất.
+- Chọn, dán hoặc kéo tệp vào vùng chat. Mỗi tệp tối đa 20 MiB. Một lần gửi tối đa 3 tệp cá nhân hoặc 5 tệp nhóm. Tên tệp, thông tin đính kèm và lời nhắn cùng tính vào giới hạn nội dung. Nhấn vào ảnh để xem và phóng to.
+- Ghi âm tối đa 5 phút và 5 MiB. Có thể nghe lại hoặc hủy trước khi gửi. Tin và ghi âm cá nhân được mã hóa đầu cuối. Máy chủ kiểm soát quyền đọc tin, tệp và ghi âm nhóm theo thành viên. Cảm xúc được lưu riêng trên máy chủ.
+- Nếu mất kết nối khi gửi, chọn **Thử lại** để giữ nguyên tin và mã gửi. **Bỏ chờ** chỉ bỏ bản chờ trên máy. Nếu máy chủ đã lưu tin, thao tác này không thu hồi tin.
+- Trong menu tài khoản, mở **Lịch sử cuộc gọi** để lọc và gọi lại, chọn giao diện sáng hoặc tối, hoặc bật thông báo trên máy. Thông báo hoạt động khi tab đang mở ở nền, trong phiên hiện tại và khi trình duyệt cấp quyền. Nội dung tin được ẩn.
+- Trong cuộc gọi video trên trình duyệt hỗ trợ, chọn **Chia sẻ màn hình**, chọn cửa sổ cần chia sẻ rồi **Dừng chia sẻ** để trở lại camera. Trình duyệt chỉ chia sẻ hình ảnh màn hình. Có thể thu nhỏ cuộc gọi để tiếp tục nhắn tin.
 
 ### Xóa đoạn chat và tắt thông báo
 
@@ -165,7 +179,7 @@ Nút **…** cạnh mỗi cuộc trò chuyện ở danh sách bên trái mở th
 
 ### Quản lý nhóm
 
-Trong bảng **…**, quản trị viên có thể đổi tên và ảnh đại diện nhóm. Ảnh dùng JPEG hoặc PNG, tối đa 2 MB và chỉ thành viên hiện tại có thể tải. Mỗi thành viên có thể đặt hoặc xóa **Biệt danh của tôi** cho lần tham gia nhóm hiện tại. Quản trị viên có thể đặt biệt danh cho thành viên trong menu cạnh tên. Biệt danh chỉ thay đổi tên hiển thị trong nhóm, còn tên tài khoản vẫn dùng để đăng nhập và nhắc tên.
+Trong bảng thông tin, quản trị viên có thể đổi tên nhóm. Mỗi thành viên có thể đặt hoặc xóa **Biệt danh của tôi** cho lần tham gia nhóm hiện tại. Quản trị viên có thể đặt biệt danh cho thành viên trong menu cạnh tên. Biệt danh chỉ thay đổi tên hiển thị trong nhóm, còn tên tài khoản vẫn dùng để đăng nhập và nhắc tên.
 
 Trong **Danh bạ → Đã gửi**, chọn **Thu hồi lời mời** để hủy yêu cầu kết bạn còn chờ.
 Khi tạo nhóm hoặc thêm thành viên, danh sách tìm kiếm chỉ hiện bạn bè và những người đã chấp nhận cuộc trò chuyện riêng với người mời.
@@ -228,7 +242,7 @@ Cả API và WebSocket gateway đọc cấu hình nền từ `config/config.yml`
 | `MINI_HERMES_REDIS_ADDRESS` | Địa chỉ Redis (`host:port`) cho API và gateway |
 | `MINI_HERMES_REDIS_PASSWORD` | Mật khẩu Redis (tùy chọn) |
 | `MINI_HERMES_JWT_SECRET` | Khóa ký HS256 dùng chung giữa API và gateway |
-| `ATTACHMENT_DIR` | Thư mục lưu ciphertext tệp đính kèm |
+| `ATTACHMENT_DIR` | Thư mục lưu dữ liệu tệp cá nhân và nhóm |
 
 Xác thực tài khoản sử dụng credential dẫn xuất 32 byte (Base64 chuẩn) kết hợp bcrypt phía server và JWT HS256 (`Authorization: Bearer <access_token>`); các trang công khai gồm `/` (landing), `/login` và `/register`.
 
@@ -270,6 +284,10 @@ Trừ health và auth, endpoint nghiệp vụ yêu cầu `Authorization: Bearer 
 | `POST` | `/threads/:id/leave` | Rời nhóm. |
 | `GET/POST` | `/threads/:id/messages` | Lịch sử/gửi tin. |
 | `PUT` | `/threads/:id/read` | Cập nhật read marker. |
+| `PUT` | `/threads/:id/messages/:message/text` | Sửa văn bản với `content` và `revision` hiện tại. Phiên bản cũ trả về 409. |
+| `PUT` | `/threads/:id/messages/:message/reaction` | Đặt `emoji` hoặc truyền chuỗi rỗng để bỏ cảm xúc. |
+| `GET` | `/threads/:id/interactions?from=1` | Bản sửa, cảm xúc từ số thứ tự yêu cầu và mốc nhận của bên kia. |
+| `PUT` | `/threads/:id/received` | Cập nhật mốc nhận `seq` của chat cá nhân. |
 | `POST` | `/messages/:id/recall` | Thu hồi tin của actor. |
 | `GET` | `/message-changes` | Đồng bộ thay đổi theo cursor. |
 | `POST` | `/threads/:id/attachments` | Upload ciphertext tối đa 20 MiB + tag. |
@@ -289,15 +307,18 @@ Trừ health và auth, endpoint nghiệp vụ yêu cầu `Authorization: Bearer 
 | Method | Endpoint | Chức năng |
 | --- | --- | --- |
 | `POST` | `/threads/:id/calls` | Tạo audio/video call. |
+| `GET` | `/calls/history` | Tối đa 100 cuộc gọi đã kết thúc còn hiển thị, gồm cả gọi nhóm. |
 | `GET` | `/calls/:id` | Trạng thái call. |
 | `POST` | `/calls/:id/accept` | Chấp nhận. |
 | `POST` | `/calls/:id/reject` | Từ chối. |
-| `POST` | `/calls/:id/connected` | Báo media đã kết nối. |
+| `POST` | `/calls/:id/connected` | Báo media đã kết nối và xác nhận lại mỗi 30 giây. |
 | `POST` | `/calls/:id/end` | Kết thúc/hủy. |
 | `GET` | `/calls/:id/ice-config` | ICE servers. |
 | `POST` | `/calls/:id/signal` | Offer/answer/ICE. |
 
 ### Gọi nhóm
+
+Dùng các nút **Loa**, **Mic** và **Camera** để điều khiển cuộc gọi. Khi kết nối yếu kéo dài, ứng dụng thử giảm chất lượng hình và hiện trạng thái ở dưới lưới cuộc gọi.
 
 | Method | Endpoint | Chức năng |
 | --- | --- | --- |
@@ -313,6 +334,8 @@ Trừ health và auth, endpoint nghiệp vụ yêu cầu `Authorization: Bearer 
 Chi tiết xem [Kiến trúc gọi thoại và video](docs/calling-architecture.md).
 
 ## Kiểm tra
+
+Quy trình [test.yml](.github/workflows/test.yml) kiểm tra Go, biên dịch WASM, tạo môi trường Compose riêng và chạy kiểm thử tích hợp. Khi chạy thủ công ngoài Docker, dùng Go theo `go.mod`, Node.js 22 trở lên và bản sao `config/config.yml.example` tại `config/config.yml`. Kiểm thử tích hợp Go chỉ cho phép cơ sở dữ liệu thử tên `chat_api` trên máy cục bộ. Chạy đủ migration trước khi khởi động phiên bản mới.
 
 ```powershell
 docker compose ps
@@ -340,11 +363,14 @@ Kiểm tra thủ công:
 2. Ngắt mạng một bên rồi kết nối lại; client lấy bù mà không nhân đôi UUID.
 3. Thu hồi text/emoji/attachment; payload cũ biến mất và download mới bị chặn.
 4. Gọi 1–1 hai chiều rồi kết thúc; lịch sử có system message.
-5. Cho 2–4 tài khoản gọi nhóm; người vào muộn kết nối được với peer hiện có.
-6. Một người rời không đóng phòng; vào lại có session mới; người thứ 5 nhận `409`.
+5. Cho 2–6 tài khoản gọi nhóm; người vào muộn kết nối được với peer hiện có.
+6. Một người rời không đóng phòng; vào lại có session mới; người thứ 7 nhận `409`.
 7. Kiểm tra Wi‑Fi/4G sau khi cấu hình TURN.
 
 ```powershell
+$env:CHAT_API_INTEGRATION = '1'
+go test -count=1 ./internal/route
+Remove-Item Env:CHAT_API_INTEGRATION
 $env:CHAT_API_TEST_URL = 'http://localhost:8080'
 node --test web/e2ee-client.test.cjs
 Remove-Item Env:CHAT_API_TEST_URL
@@ -361,7 +387,7 @@ Kiểm tra nhanh trên giao diện:
 5. Đăng ký C sau khi A đã mở web, dùng nút “Làm mới danh sách” để thấy C. Với nhóm, thử tin bị từ chối rồi sửa và gửi; lỗi mạng giữ bản gửi lại cho đến khi được xác nhận.
 6. Kiểm tra nhãn presence của A/B trong sidebar, danh sách mở chat, header direct và panel thành viên nhóm. Mở hai tab B, đóng/đăng xuất một tab: B vẫn trực tuyến; đóng tab cuối: A thấy B ngoại tuyến. Chuyển tab hoặc thu nhỏ cửa sổ không làm B ngoại tuyến.
 7. Ngắt mạng ở phía người xem: các nhãn chuyển thành “Chưa xác định”. Khi nối lại, snapshot phải sửa các thay đổi đã bỏ lỡ. Với mất mạng im lặng của B, theo dõi A phát hiện offline sau chu kỳ Ping/Pong (thường khoảng 15 giây); restart gateway rồi xác nhận snapshot mới vẫn được nhận dù revision thấp hơn trước. Trong lúc thử, giữ draft và lựa chọn thành viên để kiểm tra chúng không bị mất.
-8. Gọi 1–1 hai chiều rồi kết thúc; kiểm tra system message. Với gọi nhóm, cho 2–4 người tham gia, một người rời rồi vào lại và kiểm tra giới hạn người thứ năm.
+8. Gọi 1–1 hai chiều rồi kết thúc; kiểm tra system message. Với gọi nhóm, cho 2–6 người tham gia, một người rời rồi vào lại và kiểm tra giới hạn người thứ bảy.
 
 ## Tài liệu
 
@@ -375,7 +401,7 @@ Kiểm tra nhanh trên giao diện:
 
 ## Giới hạn và lưu ý
 
-- Gọi nhóm dùng Mesh tối đa 4 người; phòng lớn cần SFU như LiveKit, Janus hoặc mediasoup.
+- Gọi nhóm dùng Mesh tối đa 6 người; phòng lớn cần SFU như LiveKit, Janus hoặc mediasoup.
 - Cấu hình hiện tại chỉ có STUN công cộng; production cần TURN với credential ngắn hạn.
 - Gateway hiện phù hợp một consumer ổn định; scale ngang cần định tuyến connection ownership.
 - Chat nhóm hiện là plaintext; E2EE áp dụng cho direct chat và attachment direct.

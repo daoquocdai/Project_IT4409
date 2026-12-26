@@ -32,7 +32,42 @@ func (s *Service) PublishMessage(ctx context.Context, message model.Message) err
 			SenderID: message.SenderExternalID, Seq: message.Seq, Cause: err,
 		}
 	}
+	if queue, ok := s.repository.(DeliveryQueue); ok && message.Kind == "text" {
+		if err := queue.ConfirmDelivery(ctx, message.ID); err != nil {
+			log.Printf("confirm message publication id=%d: %v", message.ID, err)
+		}
+	}
 	return nil
+}
+
+type DeliveryQueue interface {
+	ClaimDelivery(context.Context) ([]model.Message, error)
+	ConfirmDelivery(context.Context, int64) error
+}
+
+func (s *Service) RetryDeliveries(ctx context.Context, queue DeliveryQueue) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			items, err := queue.ClaimDelivery(ctx)
+			if err != nil {
+				log.Printf("message delivery queue: %v", err)
+				continue
+			}
+			for _, m := range items {
+				if ctx.Err() != nil {
+					return
+				}
+				if err := s.PublishMessage(ctx, m); err != nil {
+					log.Printf("retry message id=%d: %v", m.ID, err)
+				}
+			}
+		}
+	}
 }
 
 func (s *Service) messageRecipients(ctx context.Context, message model.Message) ([]string, error) {

@@ -4,11 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Mini Hermes — nhắn tin trực tiếp được mã hóa đầu cuối và trò chuyện nhóm trong một không gian gọn gàng.">
-  <title>Mini Hermes — Kết nối từ một lời chào</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/site.css?v=20261019">
+  <title>Mini Hermes — Chuyện nhỏ, niềm vui lớn</title>
+  <script src="/theme.js?v=2"></script>
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/design.css?v=2">
+  <link rel="stylesheet" href="/site.css?v=hermes2">
+  <link rel="icon" href="/hermes-mark.svg">
 </head>
 <body class="marketing-page">
   <a class="skip-link" href="#main-content">Đi đến nội dung chính</a>
@@ -16,17 +17,15 @@
   <header class="site-header">
     <nav class="nav container" aria-label="Điều hướng chính">
       <a class="brand" href="/" aria-label="Mini Hermes — trang chủ">
-        <span class="brand-mark" aria-hidden="true">H</span>
+        <img class="hermes-mark" src="/hermes-mark.svg" width="42" height="42" alt="">
         <span>Mini Hermes</span>
       </a>
       <div class="nav-links" aria-label="Điều hướng trong trang">
-        <a href="#gioi-thieu">Giới thiệu</a>
         <a href="#tinh-nang">Tính năng</a>
         <a href="#cach-su-dung">Cách sử dụng</a>
       </div>
       <div class="nav-actions" data-auth-actions>
         <a class="button button-ghost" href="/login">Đăng nhập</a>
-        <a class="button button-primary" href="/register">Đăng ký</a>
       </div>
     </nav>
   </header>
@@ -36,42 +35,17 @@
     <section id="gioi-thieu" class="hero-section section">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <p class="kicker"><span class="status-dot" aria-hidden="true"></span> Trò chuyện riêng tư, kết nối tức thì</p>
-          <h1>Kết nối mọi người, bắt đầu từ một lời chào.</h1>
-          <p class="hero-description">Mini Hermes giúp bạn nhắn tin trực tiếp được mã hóa đầu cuối và trò chuyện nhóm trong cùng một không gian rõ ràng, dễ sử dụng.</p>
-          <div class="hero-actions">
-            <a class="button button-primary button-large" href="/register">Tạo tài khoản</a>
-            <a class="button button-secondary button-large" href="#tinh-nang">Khám phá tính năng</a>
+          <p class="kicker"><span class="status-dot"></span> Góc hẹn của hội bạn thân</p>
+          <h1>Chuyện nhỏ,<br><span>niềm vui lớn.</span></h1>
+          <p class="hero-description">Kể nhau nghe một ngày của bạn, chia sẻ khoảnh khắc và lên hẹn cùng hội bạn thân.</p>
+          <div class="hero-actions" data-auth-actions>
+            <a class="button button-primary button-large" href="/register">Tạo tài khoản　→</a>
+            <a class="button button-link" href="/login">Đăng nhập</a>
           </div>
-          <ul class="trust-list" aria-label="Điểm nổi bật">
-            <li><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>Mã hóa đầu cuối cho chat trực tiếp</li>
-            <li><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 4 7v5c0 5 3.4 8 8 9 4.6-1 8-4 8-9V7l-8-4Z"/></svg>Khôi phục khóa an toàn bằng mật khẩu</li>
-          </ul>
         </div>
-
-        <div class="product-preview" aria-label="Mô phỏng giao diện Mini Hermes">
-          <div class="preview-window">
-            <div class="preview-topbar"><span></span><span></span><span></span><strong>Mini Hermes</strong></div>
-            <div class="preview-body">
-              <aside class="preview-sidebar">
-                <div class="preview-profile"><span class="avatar">A</span><span><b>Anh Minh</b><small>Đang hoạt động</small></span></div>
-                <div class="preview-search">Tìm cuộc trò chuyện</div>
-                <div class="preview-contact active"><span class="avatar blue">L</span><span><b>Lan Anh</b><small>Hẹn gặp bạn lúc 9 giờ nhé!</small></span></div>
-                <div class="preview-contact"><span class="avatar violet">N</span><span><b>Nhóm IT4409</b><small>3 tin nhắn mới</small></span></div>
-                <div class="preview-contact"><span class="avatar green">T</span><span><b>Tuấn</b><small>Đã gửi một tin nhắn</small></span></div>
-              </aside>
-              <div class="preview-chat">
-                <div class="preview-chat-head"><span><b>Lan Anh</b><small>Đang hoạt động</small></span><span class="secure-pill">Mã hóa đầu cuối</span></div>
-                <div class="preview-messages">
-                  <p class="bubble received">Chào bạn! Dự án hôm nay thế nào?</p>
-                  <p class="bubble sent">Mọi thứ đang tiến triển rất tốt.</p>
-                  <p class="bubble sent">Hẹn gặp bạn lúc 9 giờ nhé!</p>
-                </div>
-                <div class="preview-composer"><span>Nhập tin nhắn...</span><b aria-hidden="true">→</b></div>
-              </div>
-            </div>
-          </div>
-          <div class="floating-note"><span class="note-icon" aria-hidden="true">✓</span><span><strong>Tin nhắn đã gửi</strong><small>Vừa xong</small></span></div>
+        <div class="hermes-poster" aria-hidden="true">
+          <div>Đà Lạt cuối tuần này nha?</div>
+          <div>Chốt luôn! Hẹn ở bến xe.</div>
         </div>
       </div>
     </section>
@@ -87,21 +61,18 @@
         <div class="feature-grid">
           <article class="feature-card">
             <span class="feature-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v8Z"/></svg></span>
-            <h3>Nhắn tin trực tiếp</h3>
-            <p>Bắt đầu cuộc trò chuyện riêng tư, đồng bộ nhiều thiết bị và giữ liên lạc với bạn bè.</p>
-            <span class="feature-meta">Có sẵn · E2EE</span>
+            <h3>Nhắn tin cá nhân</h3>
+            <p>Tin nhắn và tệp trong cuộc trò chuyện cá nhân được mã hóa đầu cuối.</p>
           </article>
           <article class="feature-card">
             <span class="feature-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
             <h3>Trò chuyện nhóm</h3>
-            <p>Tạo nhóm, quản lý thành viên và trao đổi cùng nhiều người trong một luồng hội thoại.</p>
-            <span class="feature-meta">Có sẵn</span>
+            <p>Nhắc tên bạn bè, bình chọn giờ khởi hành và ghim lịch trình để cả nhóm dễ tìm.</p>
           </article> 
-          <article class="feature-card feature-upcoming">
+          <article class="feature-card">
             <span class="feature-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.68 2.8a2 2 0 0 1-.45 2.11L8.07 9.9a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.32 1.84.55 2.8.68A2 2 0 0 1 22 16.92Z"/></svg></span>
-            <h3>Gọi điện trực tuyến</h3>
-            <p>Chuyển từ tin nhắn sang cuộc gọi khi cần trao đổi trực tiếp — tính năng đang được hoàn thiện.</p>
-            <span class="feature-meta">Có sẵn</span>
+            <h3>Gọi thoại và video</h3>
+            <p>Gọi riêng hoặc trò chuyện nhóm tối đa 6 người. Chia sẻ màn hình trong cuộc gọi video.</p>
           </article>
         </div>
       </div>
@@ -117,8 +88,8 @@
         </div>
         <ol class="step-list">
           <li><span>01</span><div><h3>Tạo tài khoản</h3><p>Chọn tên tài khoản và mật khẩu để Mini Hermes tạo hồ sơ cùng khóa mã hóa.</p></div></li>
-          <li><span>02</span><div><h3>Tìm người để kết nối</h3><p>Làm mới danh sách người dùng và chọn người bạn muốn bắt đầu trò chuyện.</p></div></li>
-          <li><span>03</span><div><h3>Bắt đầu trò chuyện</h3><p>Gửi tin nhắn trực tiếp hoặc tạo nhóm để trao đổi cùng nhiều thành viên.</p></div></li>
+          <li><span>02</span><div><h3>Tìm người để kết nối</h3><p>Mở Danh bạ, tìm tên tài khoản và gửi lời mời kết bạn.</p></div></li>
+          <li><span>03</span><div><h3>Bắt đầu trò chuyện</h3><p>Gửi lời chào hoặc tạo nhóm để cùng chốt lịch đi chơi.</p></div></li>
         </ol>
       </div>
     </section>
@@ -126,7 +97,7 @@
     <section class="section cta-section">
       <div class="container cta-card">
         <div><p class="kicker">Sẵn sàng kết nối?</p><h2>Cuộc trò chuyện tiếp theo bắt đầu từ đây.</h2><p>Tạo tài khoản Mini Hermes và gửi lời chào đầu tiên.</p></div>
-        <a class="button button-primary button-large" href="/register">Đăng ký tài khoản</a>
+        <div data-auth-actions><a class="button button-primary button-large" href="/register">Tạo tài khoản</a></div>
       </div>
     </section>
   </main>
@@ -134,11 +105,11 @@
   <!-- Public site footer -->
   <footer class="site-footer">
     <div class="container footer-inner">
-      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">H</span><span>Mini Hermes</span></a>
-      <p>Đồ án ứng dụng trò chuyện realtime với Go, WebSocket và mã hóa đầu cuối.</p>
+      <a class="brand" href="/"><img class="hermes-mark" src="/hermes-mark.svg" width="42" height="42" alt=""><span>Mini Hermes</span></a>
+      <p>Nhắn tin, gọi điện và hẹn gặp bạn bè ngay trên trình duyệt.</p>
       <p>© 2026 Mini Hermes</p>
     </div>
   </footer>
-  <script src="/landing.js?v=contacts2" defer></script>
+  <script src="/landing.js?v=hermes2" defer></script>
 </body>
 </html>

@@ -4,6 +4,7 @@
   let call = null, peer = null, stream = null, pendingIce = [], serial = Promise.resolve();
   let connectedReported = false, durationTimer = null, connectedAt = 0, disconnectTimer = null;
   let recoveries = 0;
+  let speaker, sharing, heartbeatTimer, cameraSender, session = 0;
   let starting = false;
   let ringAudio, ringBuffer, ringSource, ringingCall, ringTimer;
   const byID = (id) => document.getElementById(id);
@@ -62,25 +63,76 @@
   // Browsers may suspend playback until the first interaction with this page.
   document.addEventListener("pointerup", unlockRingtone, { passive: true });
   document.addEventListener("keydown", unlockRingtone);
-  window.addEventListener("pagehide", stopRinging);
-  function peerName(value) { return value?.caller_name || value?.peerName || "Người dùng Mini Hermes"; }
-  function showPanel(value) { ui.incoming.hidden = true; ui.panel.hidden = false; ui.peer.textContent = peerName(value); ui.camera.hidden = value.media_type !== "video"; }
+  function shutdown() {
+    session++;
+    if (call && (call.isCaller || call.acceptedHere)) void finish();
+    else if (call) cleanup();
+    else stopRinging();
+  }
+  window.addEventListener("pagehide", shutdown);
+  async function heartbeat(owner) {
+    if (call !== owner || peer?.connectionState !== "connected") return;
+    try { await api.connected(owner.id); }
+    catch (error) {
+      if (call === owner && [401,403,404,409].includes(error.status)) cleanup();
+    }
+  }
+  function peerName(value) { return value?.peerName || value?.caller_name || "Người dùng Mini Hermes"; }
+  function showPanel(value) {
+    ui.incoming.hidden = true;
+    ui.panel.hidden = false;
+    ui.peer.textContent = peerName(value);
+    ui.camera.disabled = false;
+    ui.camera.hidden = value.media_type !== "video";
+    ui.panel.classList.remove("has-remote-video","has-local-video");
+    speaker.reset();
+    const remoteID = value.isCaller ? value.callee_id : value.caller_id;
+    api.paintAvatar(ui.waitingAvatar,remoteID,peerName(value));
+    api.paintAvatar(byID("call-blurred-avatar"),remoteID,peerName(value));
+  }
   async function prepare(value) {
     showPanel(value); setStatus("Đang xin quyền thiết bị…");
-    const media = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: value.media_type === "video" ? { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } } : false });
+    const media = await navigator.mediaDevices.getUserMedia({
+      audio: {echoCancellation:true,noiseSuppression:true},
+      video: value.media_type === "video" ? api.videoConstraints() : false
+    });
     if (call !== value) { media.getTracks().forEach((track) => track.stop()); throw new Error("Cuộc gọi đã kết thúc."); }
     stream = media;
     ui.local.srcObject = stream;
+    ui.panel.classList.toggle("has-local-video",stream.getVideoTracks().length > 0);
+    for (const [button,label] of [[ui.camera,"Tắt camera"],[ui.mic,"Tắt mic"]]) {
+      button.textContent = label;
+      button.setAttribute("aria-pressed","false");
+    }
     const config = await api.ice(value.id);
     if (call !== value) throw new Error("Cuộc gọi đã kết thúc.");
     peer = new RTCPeerConnection({ iceServers: config.iceServers || [] });
-    stream.getTracks().forEach((track) => peer.addTrack(track, stream));
+    stream.getTracks().forEach((track) => {
+      const sender = peer.addTrack(track, stream);
+      if (track.kind === "video") cameraSender = sender;
+    });
+    sharing?.attach(cameraSender ? value : null);
     const remote = new MediaStream(); ui.remote.srcObject = remote;
-    peer.ontrack = ({ track }) => { remote.addTrack(track); ui.remote.play().catch(() => { ui.resume.hidden = false; }); };
+    peer.ontrack = ({track}) => {
+      remote.addTrack(track);
+      if (track.kind === "video") {
+        const update = () => {
+          if (call === value) ui.panel.classList.toggle("has-remote-video",
+            remote.getVideoTracks().some(video => !video.muted && video.readyState === "live"));
+        };
+        for (const event of ["mute","unmute","ended"]) track.addEventListener(event,update);
+        update();
+      }
+      if (call === value) speaker.play(ui.remote);
+    };
     peer.onicecandidate = ({ candidate }) => { if (candidate && call) void api.signal(call.id, "call.ice", candidate.toJSON()).catch(() => {}); };
     peer.onconnectionstatechange = () => {
       if (!peer || !call) return;
-      if (peer.connectionState === "connected") { clearTimeout(disconnectTimer); disconnectTimer = null; recoveries = 0; setStatus("Đã kết nối"); startDuration(); if (!connectedReported) { connectedReported = true; void api.connected(call.id).catch(() => {}); } }
+      if (peer.connectionState === "connected") { clearTimeout(disconnectTimer); disconnectTimer = null; recoveries = 0; setStatus("Đã kết nối"); startDuration(); if (!connectedReported) {
+        connectedReported = true;
+        void heartbeat(value);
+        heartbeatTimer = setInterval(()=>void heartbeat(value),30000);
+      } }
       else if (peer.connectionState === "connecting") setStatus("Đang kết nối…");
       else if (["disconnected","failed"].includes(peer.connectionState)) scheduleRecovery();
     };
@@ -124,7 +176,12 @@
     pendingIce = [];
     for (const candidate of queued) if (peer && iceMatchesDescription(peer,candidate)) await addIce(candidate);
   }
-  function cleanup(){stopRinging();clearInterval(durationTimer);clearTimeout(disconnectTimer);durationTimer=null;disconnectTimer=null;recoveries=0;peer?.close();peer=null;stream?.getTracks().forEach((track)=>track.stop());stream=null;ui.local.srcObject=null;ui.remote.srcObject=null;ui.resume.hidden=true;ui.panel.hidden=true;ui.incoming.hidden=true;ui.duration.textContent="00:00";pendingIce=[];connectedReported=false;call=null;}
+  function cleanup(){
+    sharing?.attach(null);
+    cameraSender = null;
+    byID("restore-call").hidden = true;
+    clearInterval(heartbeatTimer);
+    stopRinging();clearInterval(durationTimer);clearTimeout(disconnectTimer);durationTimer=null;disconnectTimer=null;recoveries=0;peer?.close();peer=null;stream?.getTracks().forEach((track)=>track.stop());stream=null;ui.local.srcObject=null;ui.remote.srcObject=null;speaker.reset();ui.panel.hidden=true;ui.incoming.hidden=true;ui.duration.textContent="00:00";pendingIce=[];connectedReported=false;call=null;}
   async function finish(reason=""){const id=call?.id;cleanup();if(id)try{await api.end(id,reason);}catch(_) {}}
   async function reconcile() {
     const observed = call;
@@ -150,8 +207,10 @@
     if (call) { setStatus("Bạn đang trong một cuộc gọi."); return; }
     starting = true;
     let outgoing;
+    const generation = session;
     try {
       const created = await api.create(thread.id, mediaType);
+      if (session !== generation || call) return;
       outgoing = call = { ...created, peerName: thread.peer?.username, isCaller: true };
       if (created.status === "ringing") void startRinging(outgoing);
       outgoing.ready = prepare(outgoing);
@@ -200,6 +259,7 @@
         isCaller: false,
       };
       ui.title.textContent = peerName(call);
+      api.paintAvatar(ui.incomingAvatar,call.caller_id,call.caller_name);
       ui.kind.textContent = call.media_type === "video" ? "Cuộc gọi video" : "Cuộc gọi thoại";
       ui.incoming.hidden = false;
       void startRinging(call);
@@ -226,6 +286,57 @@
     else if(event.type==="call.answer"&&call.isCaller&&peer?.signalingState==="have-local-offer"){await peer.setRemoteDescription(event.payload);await flushIce()}
     else if(event.type==="call.ice"&&(call.isCaller||call.acceptedHere)){if(peer?.remoteDescription&&iceMatchesDescription(peer,event.payload))await addIce(event.payload);else if(pendingIce.length<128)pendingIce.push(event.payload)}
   }
-  window.addEventListener("DOMContentLoaded",()=>{Object.assign(ui,{incoming:byID("incoming-call"),title:byID("incoming-call-title"),kind:byID("incoming-call-kind"),panel:byID("call-panel"),status:byID("call-status"),duration:byID("call-duration"),peer:byID("call-peer-name"),local:byID("local-video"),remote:byID("remote-media"),resume:byID("resume-audio-btn"),mic:byID("mic-btn"),camera:byID("camera-btn")});byID("accept-call-btn").onclick=()=>void accept();byID("reject-call-btn").onclick=()=>{const id=call?.id;cleanup();if(id)void api.reject(id)};byID("end-call-btn").onclick=()=>void finish();ui.mic.onclick=()=>{const track=stream?.getAudioTracks()[0];if(track){track.enabled=!track.enabled;ui.mic.setAttribute("aria-pressed",String(!track.enabled));ui.mic.textContent=track.enabled?"Mic":"Bật mic"}};ui.camera.onclick=()=>{const track=stream?.getVideoTracks()[0];if(track){track.enabled=!track.enabled;ui.camera.setAttribute("aria-pressed",String(!track.enabled));ui.camera.textContent=track.enabled?"Camera":"Bật camera"}};ui.resume.onclick=()=>ui.remote.play().then(()=>ui.resume.hidden=true);});
-  window.MiniHermesCalls={start,reconcile,handleEvent:(event)=>{serial=serial.then(()=>handle(event)).catch((error)=>{console.error(error);void finish("failed")})}};
+  window.addEventListener("DOMContentLoaded", () => {
+    Object.assign(ui,{
+      incoming:byID("incoming-call"), title:byID("incoming-call-title"), kind:byID("incoming-call-kind"),
+      panel:byID("call-panel"), waitingAvatar:byID("call-waiting-avatar"), incomingAvatar:byID("incoming-call-avatar"),
+      status:byID("call-status"), duration:byID("call-duration"), peer:byID("call-peer-name"),
+      local:byID("local-video"), remote:byID("remote-media"), mic:byID("mic-btn"), camera:byID("camera-btn")
+    });
+    speaker = api.createSpeakerControl(byID("speaker-btn"),() => [ui.remote]);
+    sharing = api.screenControl?.(byID("share-screen"), track => {
+      const owner = call, sender = cameraSender;
+      if (!owner || !sender) return;
+      const camera = stream.getVideoTracks()[0];
+      void sender.replaceTrack(track || camera).catch(() => {
+        if (call !== owner) return;
+        if (track) sharing.stop();
+        showError("Không thể chuyển nguồn hình ảnh.");
+      });
+      ui.local.srcObject = track ? new MediaStream([track]) : stream;
+      ui.camera.disabled = Boolean(track);
+      ui.panel.classList.toggle("has-local-video",Boolean(track || camera.enabled));
+    });
+    byID("minimize-call").onclick = () => {
+      ui.panel.hidden = true;
+      byID("restore-call").hidden = false;
+    };
+    byID("restore-call").onclick = () => {
+      byID("restore-call").hidden = true;
+      if (call) ui.panel.hidden = false;
+    };
+    byID("accept-call-btn").onclick = () => void accept();
+    byID("reject-call-btn").onclick = () => {
+      const id = call?.id;
+      cleanup();
+      if (id) void api.reject(id);
+    };
+    byID("end-call-btn").onclick = () => void finish();
+    ui.mic.onclick = () => {
+      const track = stream?.getAudioTracks()[0];
+      if (!track) return;
+      track.enabled = !track.enabled;
+      ui.mic.setAttribute("aria-pressed",String(!track.enabled));
+      ui.mic.textContent = track.enabled ? "Tắt mic" : "Bật mic";
+    };
+    ui.camera.onclick = () => {
+      const track = stream?.getVideoTracks()[0];
+      if (!track) return;
+      track.enabled = !track.enabled;
+      ui.camera.setAttribute("aria-pressed",String(!track.enabled));
+      ui.camera.textContent = track.enabled ? "Tắt camera" : "Bật camera";
+      ui.panel.classList.toggle("has-local-video",track.enabled);
+    };
+  });
+  window.MiniHermesCalls={start,reconcile,shutdown,handleEvent:(event)=>{serial=serial.then(()=>handle(event)).catch((error)=>{console.error(error);void finish("failed")})}};
 })();

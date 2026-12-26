@@ -2,6 +2,8 @@ package call
 
 import "time"
 
+// Mesh participants each send one media stream per remote participant.
+const maximumGroupCallParticipants = 6
 
 type GroupParticipant struct {
 	SessionID string `json:"session_id"`

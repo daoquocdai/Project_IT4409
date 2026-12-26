@@ -10,6 +10,7 @@ const MessageCreatedType = "message.created"
 const MessageRecalledType = "message.recalled"
 
 type MessageCreated struct {
+	Revision      int32
 	ReplyTo       string
 	MessageID     string
 	ThreadID      string
@@ -38,6 +39,6 @@ func FromMessage(message model.Message, recipients []string) MessageCreated {
 		MessageID: message.ExternalID, ThreadID: message.ThreadExternalID, ThreadKind: message.ThreadKind,
 		SenderID: message.SenderExternalID, RecipientIDs: recipients,
 		Seq: message.Seq, Kind: message.Kind, ContentFormat: message.ContentFormat,
-		Content: message.Content, ReplyTo: message.ReplyTo, CreatedAt: message.CreatedAt,
+		Revision: message.Revision, Content: message.Content, ReplyTo: message.ReplyTo, CreatedAt: message.CreatedAt,
 	}
 }

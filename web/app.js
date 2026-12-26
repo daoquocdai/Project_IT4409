@@ -8,7 +8,7 @@ const websocketConnectTimeoutMs = 10000;
 const websocketHeartbeatTimeoutMs = 15000;
 const websocketResumeGraceMs = 5000;
 const historyBottomTolerance = 4; 
-const pendingSendMismatchMessage = "Tin trước chưa được xác nhận. Khôi phục đúng nội dung cũ để bấm Gửi lại; chỉ gửi tin mới sau khi tin cũ thành công.";
+const pendingSendMismatchMessage = "Tin trước chưa được xác nhận. Chọn Thử lại để gửi nguyên bản hoặc Bỏ chờ để tiếp tục soạn.";
 const groupContentValidationMessage = "Tin nhắn cần có từ 1 đến 1000 ký tự Unicode sau khi bỏ khoảng trắng đầu/cuối và không chứa NUL.";
 
 const authView = document.querySelector("#auth-view");
@@ -48,6 +48,7 @@ const attachmentButton = document.querySelector("#attachment-button");
 const attachmentInput = document.querySelector("#attachment-input");
 const attachmentDraft = document.querySelector("#attachment-draft");
 const attachmentName = document.querySelector("#attachment-name");
+const draftFiles = document.querySelector("#draft-files");
 const attachmentSize = document.querySelector("#attachment-size");
 const removeAttachmentButton = document.querySelector("#remove-attachment");
 const loadOlderButton = document.querySelector("#load-older-button");
@@ -105,8 +106,18 @@ const emojiOnlyPattern = /^(?:(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|
 const maximumAttachmentBytes = 20 * 1024 * 1024;
 const maximumVoiceBytes = 5 * 1024 * 1024;
 const previewImageTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+const wideChat = window.matchMedia?.("(min-width: 1280px)");
+let keepInfoOpen = false;
+const compactChat = window.matchMedia?.("(max-width: 767px)");
 let selectedAttachmentFile = null;
 const attachmentObjectURLs = new Set();
+let playingVoice = null;
+let playbackGeneration = 0;
+function stopVoicePlayback() {
+  playbackGeneration++;
+  playingVoice?.pause();
+  playingVoice = null;
+}
 let voiceDraft = null;
 let voicePreviewURL = null;
 let voiceState = "idle";
@@ -131,7 +142,7 @@ const state = {
   socket: null, socketConnecting: false, socketGeneration: 0,
   socketTicketAbort: null, socketHealthTimer: null, socketLastActivityAt: 0,
   socketSummaryStale: false, reconnectTimer: null, reconnectDelay: 1000,
-  recallCursor: 0, recallSyncRequest: null,
+  recallCursor: 0, recallSyncedThrough: 0, recallSyncRequest: null,
   e2ee: null, vaultKey: "", authBusy: false,
   conversationFilter: "all", conversationSearch: "",
 };
@@ -298,6 +309,7 @@ async function startE2EE() {
   await client.start();
 }
 function updateSendButton() {
+  if (!contentInput.value && contentInput.style) contentInput.style.height = "";
   const cache = state.currentCache;
   renderReplyDraft(cache);
   renderComposerDelivery(cache);
@@ -314,15 +326,22 @@ function updateSendButton() {
   sendButton.setAttribute("aria-label", busy ? label : label + " tin nhắn");
   sendButton.setAttribute("aria-busy", String(busy));
   sendButton.hidden = recording || hasVoice;
-  sendButton.disabled = !allowed || busy || !hasTextOrFile || recording || hasVoice || Boolean(pending && pending.content !== contentInput.value);
-  voiceRecordButton.hidden = !encrypted || hasTextOrFile || recording || hasVoice;
-  voiceRecordButton.disabled = !allowed || busy || !encrypted;
-  voiceRecordButton.title = encrypted ? "Ghi âm tin nhắn thoại" : "Tin nhắn thoại E2EE hiện chỉ hỗ trợ chat cá nhân";
+  sendButton.disabled = !allowed || busy || !hasTextOrFile || recording || hasVoice ||
+    Boolean(pending && (pending.content !== contentInput.value || (pending.file || null) !== selectedAttachmentFile));
+  voiceRecordButton.hidden = hasTextOrFile || recording || hasVoice;
+  voiceRecordButton.disabled = !allowed || busy || Boolean(pending);
+  voiceRecordButton.title = encrypted ? "Ghi âm tin nhắn thoại" : "Ghi âm cho nhóm · không mã hóa đầu cuối";
   contentInput.disabled = !allowed || recording || hasVoice;
+  document.querySelector("#composer-more").disabled = !allowed || busy || Boolean(pending);
+  const pollButton = document.querySelector("#create-poll");
+  pollButton.hidden = cache?.summary?.kind !== "group" || hasTextOrFile || recording || hasVoice;
+  pollButton.disabled = !allowed || busy || Boolean(pending);
+  mentionMember.hidden = cache?.summary?.kind !== "group" || recording || hasVoice;
+  mentionMember.disabled = !canSendPlaintext(cache) || busy || Boolean(pending);
   emojiToggle.disabled = contentInput.disabled;
-  attachmentButton.disabled = !allowed || busy || recording || hasVoice;
-  attachmentButton.title = cache?.summary?.kind === "group"
-    ? "Tệp E2EE cho nhóm chưa được hỗ trợ" : "Đính kèm tệp (tối đa 20 MiB)";
+  attachmentButton.disabled = !allowed || busy || recording || hasVoice || Boolean(pending);
+  removeAttachmentButton.disabled = busy || Boolean(pending?.file);
+  for (const button of draftFiles.querySelectorAll("button")) button.disabled = removeAttachmentButton.disabled;
   if (emojiToggle.disabled) closeEmojiPicker();
   // HTML maxlength counts UTF-16 units; group validation counts Unicode points.
   if (encrypted) contentInput.maxLength = 2000;
@@ -373,22 +392,36 @@ async function encryptAttachment(file) {
     name: safeAttachmentName(file.name), mimeType: file.type || "application/octet-stream", sizeBytes: file.size,
   } };
 }
-function parseAttachmentMessage(value) {
+function parseAttachmentMessage(value, group = false) {
   try {
     const parsed = JSON.parse(value);
-    if (parsed?.version !== 1 || !["attachment", "voice"].includes(parsed.type) || typeof parsed.text !== "string" ||
+    const groupAttachment = parsed?.type === "group_attachment" || parsed?.type === "group_voice";
+    if (parsed?.type === "group_voice") parsed.type="voice";
+    if (parsed?.version !== 1 || (group ? !groupAttachment : groupAttachment || !["attachment", "voice"].includes(parsed.type)) ||
+        typeof parsed.text !== "string" ||
         !Array.isArray(parsed.attachments) || parsed.attachments.length < 1 || parsed.attachments.length > 5) return null;
     if (parsed.type === "voice" && (parsed.attachments.length !== 1 || !Number.isSafeInteger(parsed.durationMs) || parsed.durationMs < 0 || parsed.durationMs > 300_000)) return null;
     for (const item of parsed.attachments) {
-      if (typeof item?.attachmentId !== "string" || item.algorithm !== "AES-256-GCM" ||
-          typeof item.key !== "string" || base64ToBytes(item.key).length !== 32 ||
-          typeof item.iv !== "string" || base64ToBytes(item.iv).length !== 12 ||
+      if (typeof item?.attachmentId !== "string" ||
           typeof item.name !== "string" || typeof item.mimeType !== "string" ||
           !Number.isSafeInteger(item.sizeBytes) || item.sizeBytes <= 0 || item.sizeBytes > maximumAttachmentBytes) return null;
+      if (groupAttachment) {
+        if (item.algorithm !== "none" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(item.attachmentId)) return null;
+        item.name = safeAttachmentName(item.name);
+      } else if (item.algorithm !== "AES-256-GCM" || typeof item.key !== "string" || base64ToBytes(item.key).length !== 32 ||
+          typeof item.iv !== "string" || base64ToBytes(item.iv).length !== 12) return null;
       if (parsed.type === "voice" && (!item.mimeType.startsWith("audio/") || item.sizeBytes > maximumVoiceBytes)) return null;
     }
     return parsed;
   } catch { return null; }
+}
+function filesIn(selection) { return Array.isArray(selection) ? selection : [selection]; }
+function groupAttachmentContent(text, selection, ids) {
+  const attachments = filesIn(selection).map((file,i) => ({
+    attachmentId:Array.isArray(ids) ? ids[i] : ids, algorithm:"none", name:safeAttachmentName(file.name),
+    mimeType:previewImageTypes.has(file.type) ? file.type : "application/octet-stream", sizeBytes:file.size
+  }));
+  return JSON.stringify({version:1,type:"group_attachment",text,attachments});
 }
 function formatDuration(durationMs) {
   const seconds = Math.max(0, Math.round(Number(durationMs || 0) / 1000));
@@ -512,10 +545,15 @@ function clearSelectedAttachment() {
   selectedAttachmentFile = null;
   attachmentInput.value = "";
   attachmentDraft.hidden = true;
+  draftFiles.replaceChildren();
+  draftFiles.hidden = true;
   attachmentName.textContent = "";
   attachmentSize.textContent = "";
 }
 function revokeAttachmentURLs() {
+  albumObserver?.disconnect();
+  window.HermesTools?.closePreview();
+  stopVoicePlayback();
   for (const url of attachmentObjectURLs) URL.revokeObjectURL(url);
   attachmentObjectURLs.clear();
 }
@@ -536,17 +574,20 @@ function renderThreadHeading() {
   }
   peerName.textContent = thread ? threadTitle(thread) : "Chọn cuộc trò chuyện";
   renderThreadColor(cache);
-  conversationAvatar.textContent = avatarInitial(threadTitle(thread));
+  paintInitial(conversationAvatar, threadTitle(thread));
   const group = thread?.kind === "group";
+  threadStatus.dataset.ready = String(!group && state.e2ee?.snapshot().status === "ready");
   threadStatus.textContent = group
     ? !cache.active ? "Bạn không còn trong nhóm này."
       : cache.permissionsPending ? "Đang cập nhật nhóm..."
-      : `${thread.member_count} thành viên · ${thread.role === "admin" ? "Quản trị viên" : "Thành viên"}`
+      : `${thread.member_count} thành viên`
     : thread?.kind === "direct" || hasEncryptedMessages(cache)
       ? e2eeLabels[state.e2ee?.snapshot().status] || e2eeLabels.initializing
       : "";
   renderSocialHeader(thread);
+  renderPinnedBanner(cache);
   membersButton.hidden = !cache.active;
+  peerName.disabled = !cache.active;
   if (threadSearch && !searchIsCurrent(threadSearch)) closeThreadSearch();
   if (!cache.active) {
     if (memberDialog.open) memberDialog.close();
@@ -592,9 +633,10 @@ async function apiRequest(path, options = {}, authenticated = true) {
   }
   return readResponse(response);
 }
-async function sendMessageWithRetry(snapshot, messageID, content, replyTo) {
+async function sendMessageWithRetry(snapshot, messageID, content, replyTo, attachmentID) {
   const request = { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message_id: messageID, content, ...(replyTo ? { reply_to: replyTo } : {}) }) };
+    body: JSON.stringify({ message_id: messageID, content, ...(replyTo ? { reply_to: replyTo } : {}),
+      ...(attachmentID ? { attachment_ids:Array.isArray(attachmentID) ? attachmentID : [attachmentID] } : {}) }) };
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (!canSendPlaintext(snapshot.cache)) {
       if (!snapshot.cache?.summary) scheduleThreadSummaryRefresh();
@@ -632,13 +674,16 @@ function resetConversation() {
   loadOlderButton.hidden = true;
 }
 function clearSession() {
+  window.HermesTools?.reset();
+  window.MiniHermesCalls?.shutdown?.();
+  window.MiniHermesGroupCalls?.shutdown?.();
   finishConfirmation(false);
   showNotice("");
   showError("");
   resetConversationTools();
   if (memberDialog.open) memberDialog.close();
   if (addMemberDialog.open) addMemberDialog.close();
-  clearAvatarCache();
+
   renderInvitationNotice([]);
   resetVoiceComposer();
   const previousE2EE = state.e2ee;
@@ -663,7 +708,7 @@ function clearSession() {
   state.threadListRequest = null;
   state.threadListDirty = false;
   state.threadListCatchup = false;
-  state.recallCursor = 0;
+  state.recallCursor = state.recallSyncedThrough = 0;
   state.recallSyncRequest = null;
   state.membershipSerial = 0;
   state.groupCreation = null;
@@ -697,8 +742,8 @@ function showChatView() {
   chatView.hidden = false;
   logoutButton.hidden = false;
   currentUsername.textContent = state.currentUsername;
-  accountAvatar.textContent = avatarInitial(state.currentUsername);
-  displayAvatar(accountAvatar,peerByID(state.currentUserID));
+  paintInitial(accountAvatar, state.currentUsername);
+
 }
 function currentSessionMatches(sessionVersion, token) {
   return sessionVersion === state.sessionVersion && token === state.token && Boolean(token);
@@ -739,7 +784,17 @@ function membershipSnapshotMatches(snapshot) {
 function peerByID(id) { return state.users.find((user) => user.id === id); }
 function threadTitle(thread) { return thread.kind === "group" ? thread.name : peerByID(thread.peer?.id)?.username || thread.peer?.username || "Chat 1-1"; }
 function avatarInitial(value) {
-  return [...String(value || "H").trim()][0]?.toLocaleUpperCase("vi-VN") || "H";
+  const first = Array.from(String(value || "").trim().normalize("NFC"))[0];
+  return first?.toLocaleUpperCase("vi-VN") || "H";
+}
+function paintInitial(node, name) {
+  node.textContent = avatarInitial(name);
+  // A stable palette makes similar names easier to distinguish across views.
+  let tone = 0;
+  for (const ch of String(name || "").trim().normalize("NFC").toLocaleLowerCase("vi-VN")) {
+    tone = (tone * 47 + ch.codePointAt(0)) % 7;
+  }
+  node.dataset.tone = String(tone);
 }
 function threadTimestamp(thread) {
   return new Date(thread.last_message?.created_at || thread.created_at || 0).getTime();
@@ -755,19 +810,40 @@ function threadPreview(thread) {
   if (!thread.last_message) return thread.kind === "group" ? `${thread.member_count} thành viên` : "Bắt đầu trò chuyện";
   if (thread.last_message.recalled_at) return "Tin nhắn đã được thu hồi";
   if (thread.kind === "direct") return "Tin nhắn được mã hóa đầu cuối";
+  const poll = groupPoll(thread.last_message);
+  if (poll) return "Bình chọn · " + displayMentions(poll.question);
+  const attachment = parseAttachmentMessage(thread.last_message.content,true);
+  if (attachment?.type==="voice") return "Tin nhắn thoại · "+formatDuration(attachment.durationMs);
+  if (attachment) return attachment.text ? displayMentions(attachment.text) : "Tệp · " + attachment.attachments[0].name;
   return displayMentions(thread.last_message.content || "Tin nhắn mới");
 }
 function directThreadForPeer(peerID) {
   return [...state.threads.values()].find((cache) => cache.summary?.kind === "direct" &&
     cache.summary.peer?.id === peerID);
 }
+function personOption(user) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "person-option";
+  button.dataset.name = user.username.toLocaleLowerCase("vi-VN");
+  const avatar = document.createElement("span");
+  avatar.className = "avatar";
+  paintInitial(avatar, user.username);
+  const label = document.createElement("span");
+  label.textContent = user.username;
+  button.append(avatar, label);
+  button.disabled = !state.e2ee?.canRead();
+  button.addEventListener("click", () => openDirect(user.id));
+  return button;
+}
+
 function renderPeerList() {
   renderNotificationBadge();
   const requests = [...state.threads.values()].filter(cache => {
     const peer = peerByID(cache.summary?.peer?.id);
     return cache.active && !historyWasCleared(cache) && !unavailable(peer) && peer?.inbox === "incoming";
   }).length;
-  document.querySelector("#requests-filter").textContent = requests ? `Tin nhắn từ người lạ (${requests})` : "Tin nhắn từ người lạ";
+  document.querySelector("#requests-filter").textContent = requests ? `Người lạ (${requests})` : "Người lạ";
   directThreadList.replaceChildren();
   groupThreadList.replaceChildren();
   const query = state.conversationSearch.toLocaleLowerCase("vi-VN");
@@ -793,8 +869,8 @@ function renderPeerList() {
     button.type = "button";
     const unread = cache.active ? Number(thread.unread_count || 0) : 0;
     button.className = `conversation-item${thread.id === state.threadID ? " active" : ""}${unread ? " unread" : ""}`;
-    const avatar = document.createElement("span"); avatar.className = `avatar ${thread.kind === "group" ? "avatar-group" : ""}`; avatar.textContent = avatarInitial(threadTitle(thread));
-    displayAvatar(avatar,threadAvatar(thread));
+    const avatar = document.createElement("span"); avatar.className = `avatar ${thread.kind === "group" ? "avatar-group" : ""}`; paintInitial(avatar, threadTitle(thread));
+
     const copy = document.createElement("span"); copy.className = "conversation-copy";
     const top = document.createElement("span"); top.className = "conversation-top";
     const name = document.createElement("strong"); name.textContent = threadTitle(thread);
@@ -849,29 +925,53 @@ function renderPeerList() {
     entry.append(button, actions);
     directThreadList.append(entry);
   }
+  const newPeers = state.users.filter(user => !unavailable(user) && user.id !== state.currentUserID)
+    .sort((a,b) => Number(b.contact === "friends") - Number(a.contact === "friends"));
+  if (query && state.conversationFilter === "all") {
+    const existing = new Set([...state.threads.values()].map(cache => cache.summary?.peer?.id));
+    const matches = newPeers.filter(user => !existing.has(user.id) && user.username.toLocaleLowerCase("vi-VN").includes(query));
+    if (matches.length) {
+      const heading = document.createElement("h2");
+      heading.className = "people-heading";
+      heading.textContent = "Tài khoản";
+      directThreadList.append(heading);
+      for (const user of matches) directThreadList.append(personOption(user));
+    }
+  }
   if (!directThreadList.children.length) {
     const empty = document.createElement("p");
     empty.className = "conversation-list-empty";
-    empty.textContent = !query && state.conversationFilter === "archived" ? "Chưa có đoạn chat lưu trữ." :
-      query || state.conversationFilter !== "all" ? "Không tìm thấy cuộc trò chuyện phù hợp." : "Chưa có cuộc trò chuyện nào.";
+    const emptyLabels = {
+      archived: "Chưa có đoạn chat lưu trữ.",
+      unread: "Bạn đã đọc hết tin nhắn.",
+      requests: "Không có tin nhắn từ người lạ.",
+      group: "Bạn chưa tham gia nhóm nào."
+    };
+    empty.textContent = query ? "Không tìm thấy cuộc trò chuyện phù hợp." :
+      emptyLabels[state.conversationFilter] || "Chưa có cuộc trò chuyện nào.";
     directThreadList.append(empty);
+    if (!query && state.conversationFilter === "all") {
+      const start = document.createElement("div");
+      start.className = "start-options";
+      for (const [title, action] of [["Tìm bạn", () => openContacts("none")], ["Tạo nhóm", () => openComposeDialog("group")]]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = title;
+        button.addEventListener("click", action);
+        start.append(button);
+      }
+      directThreadList.append(start);
+    }
   }
   peerList.replaceChildren();
-  const newPeers = state.users.filter(user => !unavailable(user) && user.id !== state.currentUserID);
   newDirectSection.hidden = newPeers.length === 0;
+  const peopleQuery = peopleSearch.value.trim().toLocaleLowerCase("vi-VN");
   for (const user of newPeers) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "person-option";
-    button.dataset.name = user.username.toLocaleLowerCase("vi-VN");
-    const avatar = document.createElement("span"); avatar.className = "avatar"; avatar.textContent = avatarInitial(user.username);
-    displayAvatar(avatar,user);
-    const label = document.createElement("span"); label.textContent = user.username;
-    button.append(avatar, label);
-    button.disabled = !state.e2ee?.canRead();
-    button.addEventListener("click", () => openDirect(user.id));
+    const button = personOption(user);
+    button.hidden = !button.dataset.name.includes(peopleQuery);
     peerList.append(button);
   }
+  document.querySelector("#people-empty").hidden = [...peerList.children].some(button => !button.hidden);
 }
 async function loadUsers() {
   if (state.usersRequest) return state.usersRequest.promise;
@@ -883,19 +983,22 @@ async function loadUsers() {
     try {
       const users = await apiRequest("/users");
       if (!currentSessionMatches(sessionVersion, token)) return;
+      if (state.users.length && JSON.stringify(users) === JSON.stringify(state.users)) return;
       const me = users.find((user) => user.id === state.currentUserID);
       if (!me) { clearSession(); throw new Error("Tài khoản không còn tồn tại."); }
       const selected = new Set([...groupUsers.querySelectorAll('input:checked')].map((input) => input.value));
       state.users = users;
-      refreshAvatarCache();
+
       state.currentUsername = me.username;
       currentUsername.textContent = me.username;
-      accountAvatar.textContent = avatarInitial(me.username);
-      displayAvatar(accountAvatar,me);
+      paintInitial(accountAvatar, me.username);
+
       renderInvitationNotice(users);
       renderNotificationBadge();
       const invites = users.filter(p => p.contact === "incoming").length;
-      document.querySelector("#contacts-open").textContent = invites ? `Danh bạ và lời mời (${invites})` : "Danh bạ và lời mời";
+      const contacts = document.querySelector("#contacts-open");
+      contacts.title = invites ? "Danh bạ và lời mời (" + invites + ")" : "Danh bạ và lời mời";
+      contacts.setAttribute("aria-label", contacts.title);
       groupUsers.replaceChildren();
       for (const user of users.filter((user) => eligibleGroupContact(user) && user.id !== state.currentUserID)) {
         const label = document.createElement("label");
@@ -927,6 +1030,7 @@ function reconcileThreadSummary(thread) {
   const old = cache.summary;
   const rejoined = old && thread.kind === "group" && Number(old.joined_seq) !== Number(thread.joined_seq);
   if (rejoined) {
+    cache.lastSearch = null;
     cache.membershipEpoch += 1;
     cache.lastReadSeq = Number(thread.last_read_seq || 0);
     cache.pendingReadSeq = 0;
@@ -960,6 +1064,7 @@ function reconcileThreadSummary(thread) {
   return cache;
 }
 function deactivateGroup(cache) {
+  window.MiniHermesGroupCalls?.closeThread?.(cache.threadID);
   if (cache.active) cache.membershipEpoch += 1;
   cache.active = false;
   cache.permissionsPending = false;
@@ -1062,7 +1167,7 @@ async function loadThreads(catchUpCached = false) {
           }
         }
         renderPeerList();
-        refreshAvatarCache();
+
         renderThreadHeading();
         const cache = state.currentCache;
         if (cache?.messagesLoaded) renderMessages("preserve");
@@ -1118,8 +1223,14 @@ function mergeMessages(cache, messages) {
       }
       mergeable.push(message);
     }
+    const edited = mergeable.filter(m => (m.revision || 0) > (cache.messages.get(Number(m.seq))?.revision || 0));
     const changed = MiniHermesRealtime.merge(cache.messages, cache.messageIDs, mergeable);
+    for (const message of edited) {
+      cache.decryptedViews.delete(message.id);
+      cache.decryptJobs.delete(message.id);
+    }
     processE2EEMessages(cache);
+    if (changed) window.HermesTools?.received(cache,mergeable);
     return changed;
   } catch (error) {
     cache.payloadConflict = true;
@@ -1155,11 +1266,12 @@ function processE2EEMessages(cache, retryErrors = false) {
     const snapshot = cacheSnapshot(cache);
     cache.decryptedViews.set(message.id, { status: "pending" });
     const job = client.receive(cache.summary, message).then((view) => {
-      if (!membershipSnapshotMatches(snapshot) || state.e2ee !== client || cache.payloadConflict || cache.recalls.has(message.id)) return;
+      if (!membershipSnapshotMatches(snapshot) || state.e2ee !== client || cache.payloadConflict || cache.recalls.has(message.id) || cache.decryptJobs.get(message.id) !== job) return;
       cache.decryptedViews.set(message.id, view);
       if (state.currentCache === cache && cache.messagesLoaded) renderMessages("new");
     }).catch(() => {
       if (membershipSnapshotMatches(snapshot) && state.e2ee === client) {
+        if (cache.decryptJobs.get(message.id) !== job || cache.recalls.has(message.id)) return;
         cache.decryptedViews.set(message.id, { status: "error", error: "Không thể khôi phục khóa hoặc giải mã tin nhắn. Hãy thử lại." });
         if (state.currentCache === cache && cache.messagesLoaded) renderMessages("preserve");
       }
@@ -1184,7 +1296,7 @@ function atConversationBottom() {
   return historyElement.scrollHeight - historyElement.scrollTop - historyElement.clientHeight <= historyBottomTolerance;
 }
 
-async function downloadAndDecryptAttachment(descriptor) {
+async function loadAttachment(descriptor) {
   const token = state.token, sessionVersion = state.sessionVersion;
   const response = await fetch(`/attachments/${encodeURIComponent(descriptor.attachmentId)}/content`, {
     headers: { Authorization: `Bearer ${token}` }, signal: state.sessionAbort.signal,
@@ -1195,6 +1307,14 @@ async function downloadAndDecryptAttachment(descriptor) {
     throw new Error("Phiên đăng nhập đã hết hạn.");
   }
   if (!response.ok) throw new Error(response.status === 403 ? "Bạn không có quyền tải tệp này." : "Không tải được tệp đính kèm.");
+  if (!currentSessionMatches(sessionVersion,token)) throw new Error("Phiên đăng nhập đã thay đổi.");
+  if (descriptor.algorithm === "none") {
+    const blob = await response.blob();
+    if (blob.size !== descriptor.sizeBytes) throw new Error("Kích thước tệp không khớp.");
+    const type = previewImageTypes.has(descriptor.mimeType) || /^audio\/(webm|ogg|mp4)(;|$)/.test(descriptor.mimeType)
+      ? descriptor.mimeType : "application/octet-stream";
+    return blob.slice(0,blob.size,type);
+  }
   const ciphertext = await response.arrayBuffer();
   if (ciphertext.byteLength !== descriptor.sizeBytes + 16) throw new Error("Kích thước tệp mã hóa không hợp lệ.");
   const key = await crypto.subtle.importKey("raw", base64ToBytes(descriptor.key), { name: "AES-GCM" }, false, ["decrypt"]);
@@ -1208,11 +1328,46 @@ async function downloadAndDecryptAttachment(descriptor) {
   return new Blob([plaintext], { type: descriptor.mimeType });
 }
 
-function attachmentCard(descriptor) {
+async function saveAttachmentToDevice(descriptor, button) {
+  if (button.disabled) return;
+  const {token, sessionVersion} = state;
+  button.disabled = true;
+  button.setAttribute("aria-busy","true");
+  try {
+    const blob = await loadAttachment(descriptor);
+    if (!currentSessionMatches(sessionVersion,token)) return;
+    const url = URL.createObjectURL(blob);
+    setTimeout(() => URL.revokeObjectURL(url),30000);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = safeAttachmentName(descriptor.name).replace(/[\\/]/g,"_");
+    document.body.append(link);
+    try { link.click(); } finally { link.remove(); }
+  } catch (error) {
+    if (currentSessionMatches(sessionVersion,token)) showError(error.message || "Không tải được tệp về thiết bị.");
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  }
+}
+
+// Automatically preview small album images only as they enter the chat viewport.
+// Keep large files and metered connections on explicit download.
+const albumObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    albumObserver.unobserve(entry.target);
+    if (entry.target.isConnected) void entry.target.previewAlbumImage?.();
+  }
+}, {root: historyElement}) : null;
+
+function attachmentCard(descriptor, album = false) {
   const button = document.createElement("button");
+  const canPreview = previewImageTypes.has(descriptor.mimeType);
+  const action = canPreview ? "Xem ảnh" : "Lưu tệp về máy";
   button.type = "button";
   button.className = "attachment-card";
-  button.setAttribute("aria-label", `Mở tệp ${descriptor.name}, ${formatBytes(descriptor.sizeBytes)}`);
+  button.setAttribute("aria-label", `${action} ${descriptor.name}, ${formatBytes(descriptor.sizeBytes)}`);
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("aria-hidden", "true"); svg.setAttribute("viewBox", "0 0 24 24");
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -1220,30 +1375,73 @@ function attachmentCard(descriptor) {
   svg.append(path); button.append(svg);
   const copy = document.createElement("span");
   const name = document.createElement("strong"); name.textContent = descriptor.name;
-  const size = document.createElement("small"); size.textContent = `${formatBytes(descriptor.sizeBytes)} · Nhấn để mở`;
+  const size = document.createElement("small"); size.textContent = `${formatBytes(descriptor.sizeBytes)} · ${action}`;
   copy.append(name, size); button.append(copy);
-  button.addEventListener("click", async () => {
+  if (!canPreview) {
+    button.addEventListener("click",() => void saveAttachmentToDevice(descriptor,button));
+    return button;
+  }
+
+  const card = document.createElement("div");
+  card.className = "attachment-image-card";
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "attachment-save-button";
+  save.textContent = "Lưu ảnh về máy";
+  save.addEventListener("click",() => void saveAttachmentToDevice(descriptor,save));
+  card.append(button,save);
+  let image = null;
+  button.setAttribute("aria-expanded","false");
+  async function reveal(preload = false) {
     if (button.disabled) return;
-    button.disabled = true; size.textContent = `${formatBytes(descriptor.sizeBytes)} · Đang giải mã…`;
-    try {
-      const blob = await downloadAndDecryptAttachment(descriptor);
-      const url = URL.createObjectURL(blob); attachmentObjectURLs.add(url);
-      if (previewImageTypes.has(descriptor.mimeType)) {
-        const image = document.createElement("img");
-        image.className = "attachment-image"; image.src = url; image.alt = descriptor.name;
-        button.replaceWith(image);
-      } else {
-        const link = document.createElement("a"); link.href = url; link.download = descriptor.name;
-        document.body.append(link); link.click(); link.remove();
-        setTimeout(() => { URL.revokeObjectURL(url); attachmentObjectURLs.delete(url); }, 1000);
-        button.disabled = false; size.textContent = `${formatBytes(descriptor.sizeBytes)} · Đã tải xuống`;
-      }
-    } catch (error) {
-      button.disabled = false; size.textContent = `${formatBytes(descriptor.sizeBytes)} · Thử lại`;
-      showError(error instanceof Error ? error.message : "Không mở được tệp đính kèm.");
+    if (preload && image) return;
+    if (image && window.HermesTools) { window.HermesTools.preview(image.src,descriptor.name); return; }
+    if (image) {
+      image.hidden = !image.hidden;
+      button.setAttribute("aria-expanded",String(!image.hidden));
+      size.textContent = `${formatBytes(descriptor.sizeBytes)} · ${image.hidden ? action : "Ẩn ảnh"}`;
+      return;
     }
-  });
-  return button;
+    button.disabled = true; size.textContent = `${formatBytes(descriptor.sizeBytes)} · Đang tải…`;
+    const snapshot = conversationSnapshot();
+    try {
+      const blob = await loadAttachment(descriptor);
+      if (!currentConversationMatches(snapshot) || !button.isConnected) return;
+      const url = URL.createObjectURL(blob);
+      attachmentObjectURLs.add(url);
+      image = document.createElement("img");
+      image.className = "attachment-image"; image.src = url; image.alt = descriptor.name; image.decoding = "async";
+      if (album) {
+        button.prepend(image);
+        button.classList.add("has-preview");
+        button.title = descriptor.name;
+        image.addEventListener("error", () => {
+          button.classList.remove("has-preview");
+          attachmentObjectURLs.delete(url);
+          URL.revokeObjectURL(url);
+          image.remove();
+          image = null;
+          size.textContent = "Không thể xem trước";
+          button.setAttribute("aria-expanded","false");
+        }, {once:true});
+      } else {
+        button.before(image);
+        image.addEventListener("click",()=>window.HermesTools?.preview(image.src,descriptor.name));
+      }
+      button.setAttribute("aria-expanded","true");
+      size.textContent = `${formatBytes(descriptor.sizeBytes)} · Ẩn ảnh`;
+    } catch (error) {
+      size.textContent = `${formatBytes(descriptor.sizeBytes)} · Thử lại`;
+      if (!preload && currentConversationMatches(snapshot)) showError(error.message || "Không mở được tệp đính kèm.");
+    } finally {
+      button.disabled = false;
+    }
+  }
+  button.addEventListener("click", () => reveal());
+  if (album && albumObserver && descriptor.sizeBytes <= 2 * 1024 * 1024 && !navigator.connection?.saveData) {
+    button.previewAlbumImage = () => reveal(true);
+  }
+  return card;
 }
 
 function voiceMessageCard(descriptor, durationMs) {
@@ -1260,13 +1458,15 @@ function voiceMessageCard(descriptor, durationMs) {
   wrapper.append(audio, play, progress, label, speed);
   let loaded = false;
   const loadAndPlay = async () => {
-    for (const other of document.querySelectorAll(".voice-message audio")) {
-      if (other !== audio) other.pause();
-    }
-    if (loaded) { await audio.play(); return; }
-    label.textContent = "Đang tải…";
+    stopVoicePlayback();
+    const generation = playbackGeneration, snapshot = conversationSnapshot();
+    playingVoice = audio;
     try {
-      const blob = await downloadAndDecryptAttachment(descriptor);
+      if (loaded) { await audio.play(); return; }
+      label.textContent = "Đang tải…";
+      const blob = await loadAttachment(descriptor);
+      if (generation !== playbackGeneration || !currentConversationMatches(snapshot) ||
+          !membershipSnapshotMatches(snapshot) || !wrapper.isConnected) return;
       const url = URL.createObjectURL(blob);
       attachmentObjectURLs.add(url);
       audio.src = url;
@@ -1274,6 +1474,7 @@ function voiceMessageCard(descriptor, durationMs) {
       label.textContent = formatDuration(durationMs);
       await audio.play();
     } catch (error) {
+      if (generation !== playbackGeneration || !currentConversationMatches(snapshot)) return;
       label.textContent = "Thử lại";
       showError(error instanceof Error ? error.message : "Không thể phát tin nhắn thoại.");
     }
@@ -1312,7 +1513,7 @@ function applyRecall(change, render = true) {
   }
   const changeSeq = Number(change.change_seq || 0);
   if (Number.isSafeInteger(changeSeq)) state.recallCursor = Math.max(state.recallCursor, changeSeq);
-  revokeAttachmentURLs();
+  if (state.currentCache === cache) window.HermesTools?.closePreview();
   renderPeerList();
   if (render && state.currentCache === cache && cache.messagesLoaded) renderMessages("preserve");
   if (!message || !cache.summary) scheduleThreadSummaryRefresh();
@@ -1344,13 +1545,17 @@ async function syncRecallChanges() {
   const request = (async () => {
     try {
       while (currentSessionMatches(version, token)) {
-        const page = await apiRequest(`/message-changes?after=${state.recallCursor}`);
+        // A live event can arrive before an older page. Only completed REST pages advance this cursor.
+        const after = state.recallSyncedThrough;
+        const page = await apiRequest(`/message-changes?after=${after}`);
+        if (!currentSessionMatches(version, token)) return;
         const changes = Array.isArray(page.changes) ? page.changes : [];
+        const next = Number(page.next_cursor);
+        if (!changes.length) break;
+        if (!Number.isSafeInteger(next) || next <= after) throw new Error("Mốc đồng bộ thu hồi không hợp lệ.");
         for (const change of changes) applyRecall(change, false);
-        const previousCursor = state.recallCursor;
-        const next = Number(page.next_cursor || previousCursor);
-        if (Number.isSafeInteger(next)) state.recallCursor = Math.max(previousCursor, next);
-        if (changes.length < 100 || state.recallCursor <= previousCursor) break;
+        state.recallSyncedThrough = next;
+        if (changes.length < 100) break;
       }
       if (state.currentCache?.messagesLoaded) renderMessages("preserve");
     } catch (error) {
@@ -1422,15 +1627,21 @@ function renderMessages(scrollMode = "preserve") {
   const wasAtBottom = atConversationBottom();
   const messages = sortedMessages(cache);
 
-  historyElement.replaceChildren();
+  // Preserve live players, focus and open menus when a different row changes.
+  const oldRows = new Map(), ordered = [];
+  for (const el of historyElement.children) if (el.rowID) oldRows.set(el.rowID,el);
+  const active = canUseThread(cache);
+  const readable = state.e2ee?.canRead();
+  const maySend = cache.summary?.kind === "direct" ? canSendE2EE(cache) : canSendPlaintext(cache);
+  const day = new Date().toDateString();
   if (messages.length === 0) {
     const empty = document.createElement("p");
     empty.className = "empty";
     empty.textContent = "Chưa có tin nhắn nào.";
-    historyElement.append(empty);
+    ordered.push(empty);
   } else {
     let previousDate = "", previousSender = "", previousKind = "";
-    const lastReadableSent = [...messages].reverse().find((message) => message.kind === "text" && message.sender_id === state.currentUserID);
+    let unreadDivider = false;
     for (const message of messages) {
       const sent = message.sender_id === state.currentUserID;
       const created = new Date(message.created_at);
@@ -1438,11 +1649,39 @@ function renderMessages(scrollMode = "preserve") {
       if (dateKey !== previousDate) {
         const divider = document.createElement("div");
         divider.className = "date-divider";
-        divider.textContent = created.toDateString() === new Date().toDateString() ? "Hôm nay" : dateKey;
-        historyElement.append(divider);
+        divider.textContent = created.toDateString() === day ? "Hôm nay" : dateKey;
+        ordered.push(divider);
         previousDate = dateKey; previousSender = ""; previousKind = "";
       }
+      if (!unreadDivider && !sent && message.seq > cache.lastReadSeq && cache.summary?.unread_count > 0) {
+        const line = document.createElement("div");
+        line.className = "unread-divider";
+        line.textContent = "Tin nhắn chưa đọc";
+        ordered.push(line);
+        unreadDivider = true;
+      }
+      const old = oldRows.get(message.id);
+      const view = cache.decryptedViews.get(message.id);
+      const quote = message.reply_to && replyOriginal(cache,message.reply_to);
+      const stamp = JSON.stringify([cache.threadID,cache.membershipEpoch,message.revision, message.recalled_at,cache.recalls.has(message.id),
+        view?.status,cache.payloadConflict,readable,active,maySend,cache.summary?.role,cache.searchHighlightSeq===message.seq,
+        previousSender,previousKind,displayName(message.sender_id),cache.reactions?.get(message.id),
+        quote?.revision,quote?.recalled_at,quote?.id,quote && cache.decryptedViews.get(quote.id)?.status,
+        quote && displayName(quote.sender_id)]);
+      const receipt = sent && message.kind==="text" && !message.recalled_at && !cache.recalls.has(message.id)
+        ? cache.summary?.kind==="direct" && message.seq<=cache.peerLastReadSeq ? " · Đã xem"
+          : message.seq<=cache.peerDeliveredSeq ? " · Đã nhận" : " · Đã gửi" : "";
+      if (old && old.rowStamp === stamp && message.kind==="text") {
+        old.receiptLabel.textContent=old.timeText+receipt;
+        ordered.push(old);
+        previousSender=message.sender_id;
+        previousKind=message.kind;
+        if (view?.status==="ready") view.rendered=true;
+        continue;
+      }
       const item = document.createElement("article");
+      item.rowID=message.id;
+      item.rowStamp=stamp;
       item.className = `message ${message.kind === "system" ? "system" : sent ? "sent" : "received"}`;
       if (message.kind === "text" && previousKind === "text" && previousSender === message.sender_id) item.classList.add("continued");
       item.dataset.seq = String(message.seq);
@@ -1451,11 +1690,12 @@ function renderMessages(scrollMode = "preserve") {
         item.tabIndex = -1;
       }
       item.dataset.kind = message.kind;
+      if (cache.summary?.kind === "group" && !sent && message.kind === "text") item.classList.add("from-member");
 
       const missedCallType = missedCallMedia(cache, message);
       if (missedCallType) {
         renderMissedCall(item, cache, message, missedCallType);
-        historyElement.append(item);
+        ordered.push(item);
         previousKind = message.kind;
         previousSender = "";
         continue;
@@ -1469,7 +1709,7 @@ function renderMessages(scrollMode = "preserve") {
         time.dateTime = message.created_at;
         time.textContent = created.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
         item.append(label, time);
-        historyElement.append(item);
+        ordered.push(item);
         previousKind = message.kind;
         previousSender = "";
         continue;
@@ -1478,7 +1718,6 @@ function renderMessages(scrollMode = "preserve") {
       const content = document.createElement("p");
       const recalled = Boolean(message.recalled_at || cache.recalls.has(message.id));
       const encrypted = !recalled && message.kind === "text" && (message.content_format === "e2ee_v2" || cache.summary?.kind === "direct");
-      const view = cache.decryptedViews.get(message.id);
       const cryptoState = !encrypted ? "plaintext" : cache.payloadConflict ? "error"
         : state.e2ee?.canRead() ? view?.status || "pending" : "pending";
       item.dataset.cryptoState = cryptoState;
@@ -1486,8 +1725,8 @@ function renderMessages(scrollMode = "preserve") {
       const decryptedContent = recalled ? (sent ? "Bạn đã thu hồi một tin nhắn" : "Tin nhắn đã được thu hồi") : !encrypted ? message.content : cryptoState === "ready" ? view.plaintext
         : cryptoState === "error" ? "Không thể đọc tin nhắn. Hãy thử lại."
         : "Đang tải tin nhắn...";
-      const attachmentMessage = message.kind === "text" && (!encrypted || cryptoState === "ready")
-        ? parseAttachmentMessage(decryptedContent) : null;
+      const attachmentMessage = !recalled && message.kind === "text" && (!encrypted || cryptoState === "ready")
+        ? parseAttachmentMessage(decryptedContent,!encrypted && cache.summary?.kind === "group") : null;
       const renderedContent = attachmentMessage ? attachmentMessage.text : decryptedContent;
       content.textContent = cache.summary?.kind === "group" ? displayMentions(renderedContent) : renderedContent;
       if (recalled) item.classList.add("recalled");
@@ -1501,29 +1740,70 @@ function renderMessages(scrollMode = "preserve") {
 
       const meta = document.createElement("small");
       const time = created.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-      const readStatus = sent && message === lastReadableSent
-        ? cache.summary?.kind === "direct" && message.seq <= cache.peerLastReadSeq ? " · Đã xem" : " · Đã gửi"
-        : "";
-      meta.textContent = `${time}${readStatus}`;
+      item.receiptLabel=meta;
+      item.timeText=time+(message.revision && !recalled ? " · Đã sửa" : "");
+      meta.textContent=item.timeText+receipt;
       if (cache.summary?.kind === "group" && !sent && message.kind === "text" &&
           (previousSender !== message.sender_id || previousKind !== "text")) {
-        const sender = document.createElement("strong"); sender.className = "message-sender"; sender.textContent = displayName(message.sender_id); item.append(sender);
+        const sender = document.createElement("strong");
+        sender.className = "message-sender";
+        sender.textContent = displayName(message.sender_id);
+        const badge = document.createElement("span");
+        badge.className = "avatar sender-initial";
+        badge.setAttribute("aria-hidden", "true");
+        paintInitial(badge, sender.textContent);
+        item.append(badge, sender);
       }
       if (!recalled && message.reply_to) item.append(replyQuote(cache,message.reply_to));
-      item.append(content);
-      if (attachmentMessage) for (const attachment of attachmentMessage.attachments) {
-        item.append(attachmentMessage.type === "voice" ? voiceMessageCard(attachment, attachmentMessage.durationMs) : attachmentCard(attachment));
+      const poll = !recalled && !encrypted && !attachmentMessage && window.HermesTools?.pollCard(cache, message);
+      if (poll) item.append(poll);
+      else if (!attachmentMessage || renderedContent) item.append(content);
+      if (attachmentMessage) {
+        const files = attachmentMessage.attachments;
+        const album = files.length > 1 && files.every(file => previewImageTypes.has(file.mimeType));
+        const container = album ? document.createElement("div") : item;
+        if (album) {
+          container.className = "photo-album";
+          item.append(container);
+        }
+        for (const attachment of files) {
+          container.append(attachmentMessage.type === "voice"
+            ? voiceMessageCard(attachment, attachmentMessage.durationMs) : attachmentCard(attachment, album));
+        }
       }
+      if (!recalled && !poll) window.HermesTools?.reactions(item,cache,message);
       item.append(meta);
       if (message.kind === "text" && !recalled && canUseThread(cache)) {
-        item.append(messageActions(cache,message,sent));
+        item.append(messageActions(cache,message,sent,attachmentMessage));
       }
-      historyElement.append(item);
+      ordered.push(item);
       if (encrypted && cryptoState === "ready") view.rendered = true;
       previousSender = message.sender_id; previousKind = message.kind;
     }
   }
 
+  albumObserver?.disconnect();
+  if (historyElement.insertBefore) {
+    const keep = new Set(ordered);
+    for (const el of [...historyElement.children]) {
+      if (keep.has(el)) continue;
+      if (playingVoice && el.contains(playingVoice)) stopVoicePlayback();
+      for (const media of el.querySelectorAll("audio,img")) {
+        if (attachmentObjectURLs.delete(media.src)) URL.revokeObjectURL(media.src);
+      }
+      el.remove();
+    }
+    let next=historyElement.firstChild;
+    for (const el of ordered) {
+      if (next===el) next=next.nextSibling;
+      else historyElement.insertBefore(el,next);
+    }
+  } else historyElement.replaceChildren(...ordered);
+  if (albumObserver) {
+    for (const button of historyElement.querySelectorAll(".photo-album .attachment-card:not(.has-preview)")) {
+      if (button.previewAlbumImage) albumObserver.observe(button);
+    }
+  }
   if (scrollMode === "initial" || scrollMode === "bottom" || (scrollMode === "new" && wasAtBottom)) {
     historyElement.scrollTop = historyElement.scrollHeight;
   } else if (scrollMode === "older") {
@@ -1552,26 +1832,18 @@ async function loadInitialHistory(cache = state.currentCache) {
   if (!cache || !state.token || cache.messagesLoaded) return;
   if (cache.initialHistoryRequest) return cache.initialHistoryRequest.promise;
   const snapshot = cacheSnapshot(cache);
-  // A read marker is a conservative boundary, not proof of a synced cache.
-  const baseline = Math.max(0, cache.clearedThrough, Number(cache.summary?.last_read_seq || 0));
   const request = {};
   cache.initialHistoryRequest = request;
   request.promise = (async () => {
     try {
-      const maxSeq = await MiniHermesRealtime.fetchThroughBoundary(
-        async (beforeSeq) => {
-          const page = await apiRequest(pageURL(snapshot.threadID, beforeSeq));
-          if (!membershipSnapshotMatches(snapshot)) throw new Error("session or membership changed");
-          return page;
-        }, baseline,
-        (messages, page) => {
-          mergeMessages(cache, messages);
-          cache.nextCursor = page.next_cursor ?? null;
-        },
-      );
+      const page = await apiRequest(pageURL(snapshot.threadID));
       if (!membershipSnapshotMatches(snapshot)) return;
-      cache.syncedSeq = maxSeq;
+      const messages = Array.isArray(page.messages) ? page.messages : [];
+      mergeMessages(cache, messages);
+      cache.nextCursor = page.next_cursor ?? null;
+      cache.syncedSeq = messages.reduce((max, message) => Math.max(max, Number(message.seq)), Math.max(0,cache.clearedThrough));
       cache.messagesLoaded = true;
+      window.HermesTools?.refresh(cache);
       if (state.currentCache === cache) renderMessages("initial");
       const target = Math.max(highestMessageSeq(cache), Number(cache.summary?.last_seq || 0));
       if (target > cache.syncedSeq) await catchUpConversation(cache, target);
@@ -1753,6 +2025,15 @@ function handleSocketMessage(data) {
     updatePresence(event);
     return;
   }
+  if (event.type === "contacts.changed" && event.recipient_id === state.currentUserID) {
+    void refreshContacts(true).catch(showError);
+    return;
+  }
+  if (event.type === "thread.interactions" && event.recipient_id === state.currentUserID) {
+    const cache = state.threads.get(event.thread_id);
+    if (cache?.messagesLoaded) window.HermesTools?.refresh(cache);
+    return;
+  }
   if (event.type === "thread.typing") {
     receiveTypingStatus(event);
     return;
@@ -1798,6 +2079,7 @@ function handleSocketMessage(data) {
   clearTypingStatus(event);
   const { cache, changed, conflict } = acceptMessage(event);
   if (!conflict) updateThreadFromMessage(event);
+  if (changed && !conflict) window.HermesTools?.notify(cache,event);
   if (state.currentCache === cache) renderThreadHeading();
   if (state.currentCache === cache && cache.messagesLoaded && changed) {
     renderMessages("new");
@@ -1847,6 +2129,7 @@ async function connectWebSocket() {
       void window.MiniHermesCalls?.reconcile();
       void window.MiniHermesGroupCalls?.reconcile();
       void syncRecallChanges();
+      if (state.currentCache) window.HermesTools?.refresh(state.currentCache);
       if (state.socketSummaryStale) {
         state.socketSummaryStale = false;
         void loadThreads(true);
@@ -1917,6 +2200,7 @@ function loadOlderMessages() {
       const cursor = Number(page.next_cursor);
       cache.nextCursor = cursor > 0 && cursor < Number(request.beforeSeq) ? cursor : null;
       if (state.currentCache === cache) {
+        window.HermesTools?.refresh(cache);
         renderMessages("older");
         showError("");
       }
@@ -1949,6 +2233,8 @@ function renderedReadSequence(snapshot) {
   ) {
     return 0;
   }
+  // Do not advance past a gap of unread messages that has not been loaded.
+  if (cache.nextCursor != null && cache.nextCursor > Math.max(cache.lastReadSeq,cache.clearedThrough,Number(cache.summary.joined_seq || 1)-1)+1) return 0;
   if (cache.summary.kind === "direct") {
     if (!state.e2ee?.canRead()) return 0;
     // System and recalled messages are already safely rendered as local UI text.
@@ -2016,13 +2302,17 @@ async function sendE2EEFromForm(retryID = "") {
       let prepared = cache.preparedAttachment;
       if (!prepared || prepared.file !== file || prepared.text !== content) {
         setComposerDelivery(cache,{text:"Đang chuẩn bị tệp…",upload:true});
-        const encrypted = await encryptAttachment(file);
-        if (!membershipSnapshotMatches(snapshot)) return;
-        const uploaded = await uploadComposerAttachment(snapshot,encrypted.blob,"attachment.bin");
-        encrypted.descriptor.attachmentId = uploaded.attachmentId;
-        plaintext = JSON.stringify({ version: 1, type: "attachment", text: content.trim(), attachments: [encrypted.descriptor] });
-        if ([...plaintext].length > 1000) throw new Error("Tên tệp hoặc nội dung quá dài để gửi an toàn.");
-        prepared = { file, text: content, plaintext, attachmentIDs: [uploaded.attachmentId] };
+        const attachments=[];
+        for (const selected of filesIn(file)) {
+          const encrypted = await encryptAttachment(selected);
+          if (!membershipSnapshotMatches(snapshot)) return;
+          const uploaded = await uploadComposerAttachment(snapshot,encrypted.blob,"attachment.bin");
+          if (!membershipSnapshotMatches(snapshot)) return;
+          attachments.push({...encrypted.descriptor,attachmentId:uploaded.attachmentId});
+        }
+        plaintext = JSON.stringify({ version:1,type:"attachment",text:content.trim(),attachments });
+        if ([...plaintext].length > 1000) throw new Error("Hãy rút ngắn chú thích hoặc chia tệp thành nhiều tin.");
+        prepared = {file,text:content,plaintext,attachmentIDs:attachments.map(a=>a.attachmentId)};
         cache.preparedAttachment = prepared;
       }
       plaintext = prepared.plaintext;
@@ -2054,7 +2344,7 @@ async function sendE2EEFromForm(retryID = "") {
     }
   } finally {
     cache.e2eeSending = false;
-    if (cache === state.currentCache) void refreshContacts().catch(showError);
+    if (cache === state.currentCache && cache.summary?.kind === "direct" && peerByID(cache.summary.peer?.id)?.inbox !== "accepted") void refreshContacts().catch(showError);
     if (state.e2ee === client) renderE2EEPanel();
     if (currentConversationMatches(snapshot)) {
       updateSendButton();
@@ -2067,7 +2357,8 @@ async function sendE2EEFromForm(retryID = "") {
 
 async function sendVoiceDraft() {
   const cache = state.currentCache, client = state.e2ee, draft = voiceDraft;
-  if (!draft || !canSendE2EE(cache) || cache.e2eeSending) return;
+  const group=canSendPlaintext(cache);
+  if (!draft || (!group && !canSendE2EE(cache)) || cache.e2eeSending || cache.pendingSend) return;
   if (!draft.origin || draft.origin.cache !== cache || !membershipSnapshotMatches(draft.origin)) {
     clearVoiceDraft();
     return;
@@ -2082,17 +2373,20 @@ async function sendVoiceDraft() {
     let prepared = draft.prepared;
     if (!prepared) {
       setComposerDelivery(cache,{text:"Đang chuẩn bị bản ghi…",upload:true});
-      const encrypted = await encryptAttachment(draft.file);
+      const encrypted = group ? {blob:draft.file,descriptor:{algorithm:"none",name:draft.file.name,
+        sizeBytes:draft.file.size,mimeType:draft.file.type}} : await encryptAttachment(draft.file);
       if (!membershipSnapshotMatches(snapshot)) return;
       const uploaded = await uploadComposerAttachment(snapshot,encrypted.blob,"voice-message.bin");
       encrypted.descriptor.attachmentId = uploaded.attachmentId;
-      const plaintext = JSON.stringify({ version: 1, type: "voice", text: "", durationMs: Math.round(draft.durationMs), attachments: [encrypted.descriptor] });
+      const plaintext = JSON.stringify({ version: 1, type:group ? "group_voice" : "voice", text: "", durationMs: Math.round(draft.durationMs), attachments: [encrypted.descriptor] });
       if ([...plaintext].length > 1000) throw new Error("Thông tin tin nhắn thoại quá dài để gửi an toàn.");
-      prepared = { plaintext, attachmentIDs: [uploaded.attachmentId] };
+      prepared = { plaintext, attachmentIDs: [uploaded.attachmentId], replyTo };
       draft.prepared = prepared;
     }
     setComposerDelivery(cache,{text:"Đang gửi…"});
-    const message = draft.messageID ? (replyOriginal(cache,draft.messageID) || await client.retry(draft.messageID)) :
+    const message = group
+      ? await sendMessageWithRetry(snapshot, draft.messageID ||= crypto.randomUUID(),prepared.plaintext,prepared.replyTo,prepared.attachmentIDs)
+      : draft.messageID ? (replyOriginal(cache,draft.messageID) || await client.retry(draft.messageID)) :
       await client.send(structuredClone(cache.summary), prepared.plaintext, prepared.attachmentIDs, replyTo,
         id => { draft.messageID = id; });
     if (!membershipSnapshotMatches(snapshot) || state.e2ee !== client) return;
@@ -2104,11 +2398,12 @@ async function sendVoiceDraft() {
     if (state.currentCache === cache) renderMessages(currentConversationMatches(snapshot) ? "bottom" : "new");
   } catch (error) {
     if (membershipSnapshotMatches(snapshot) && state.currentCache === cache && state.e2ee === client) {
+      if (group && [400,409,413].includes(error.status)) { draft.prepared=null; draft.messageID=""; }
       cache.delivery = {text:errorMessage(error),retry:true,voice:true};
     }
   } finally {
     cache.e2eeSending = false;
-    if (cache === state.currentCache) void refreshContacts().catch(showError);
+    if (cache === state.currentCache && cache.summary?.kind === "direct" && peerByID(cache.summary.peer?.id)?.inbox !== "accepted") void refreshContacts().catch(showError);
     if (state.e2ee === client) renderE2EEPanel();
     if (state.currentCache === cache) updateSendButton();
   }
@@ -2220,13 +2515,23 @@ async function openThread(threadID) {
   state.currentCache = cache;
   chatView.hidden = false;
   contentInput.value = cache.draftContent;
-  membersPanel.hidden = true;
+  fitComposer();
+  if (cache.pendingSend?.file && !selectedAttachmentFile) {
+    selectedAttachmentFile = cache.pendingSend.file;
+    renderAttachmentDraft(selectedAttachmentFile);
+  }
+  membersPanel.hidden = !wideChat?.matches || !keepInfoOpen;
+  memberSearch.value = "";
   if (composeDialog.open) composeDialog.close();
   renderPeerList();
   renderThreadHeading();
-  if (!contentInput.disabled) contentInput.focus({ preventScroll: true });
+  if (compactChat?.matches) backToListButton.focus({ preventScroll:true });
+  if (!compactChat?.matches && !contentInput.disabled) contentInput.focus({ preventScroll: true });
   showError("");
-  if (cache.messagesLoaded) renderMessages("initial");
+  if (cache.messagesLoaded) {
+    window.HermesTools?.refresh(cache);
+    renderMessages("initial");
+  }
   else {
     showHistoryLoading(cache);
     loadOlderButton.hidden = true;
@@ -2236,10 +2541,9 @@ async function openThread(threadID) {
   if (state.currentCache === cache) {
     void window.MiniHermesGroupCalls?.observeThread(cache.summary, state.currentUserID);
     void refreshPins(cache);
-    void loadSavedMessages(cache).catch(() => {});
     if (cache.summary.kind === "group" && (!cache.members || cache.membersDirty)) void loadMembers(cache);
     void flushReadMarker();
-    if (!contentInput.disabled && (document.activeElement === previousFocus || document.activeElement === document.body)) {
+    if (!compactChat?.matches && !contentInput.disabled && (document.activeElement === previousFocus || document.activeElement === document.body)) {
       contentInput.focus({ preventScroll: true });
     }
   }
@@ -2328,7 +2632,7 @@ function searchableMessageText(cache, message) {
     if (cache.payloadConflict || !state.e2ee?.canRead() || view?.status !== "ready") return "";
     text = view.plaintext;
   }
-  const attachment = parseAttachmentMessage(text);
+  const attachment = parseAttachmentMessage(text,!encrypted && cache.summary.kind === "group");
   return attachment ? attachment.text : encrypted ? text || "" : displayMentions(text || "");
 }
 
@@ -2395,6 +2699,12 @@ function showSearchMessage(search, message) {
     renderThreadSearch();
     return;
   }
+  // Restore only this thread's filters when returning from a result.
+  cache.lastSearch = {
+    query:search.query, sender:searchSender.value, kind:searchKind.value,
+    from:searchFrom.value, to:searchTo.value, limit:search.limit,
+    scroll:document.querySelector("#thread-search-body").scrollTop
+  };
   closeThreadSearch();
   membersPanel.hidden = true;
   cache.searchHighlightSeq = message.seq;
@@ -2442,8 +2752,8 @@ function searchResultRow(search, result, dayLabel) {
   const avatar = document.createElement("span");
   avatar.className = "avatar";
   avatar.setAttribute("aria-hidden", "true");
-  avatar.textContent = avatarInitial(sender?.username || author.textContent);
-  displayAvatar(avatar, sender);
+  paintInitial(avatar, sender?.username || author.textContent);
+
   const copy = document.createElement("span");
   copy.className = "thread-search-copy";
   copy.append(meta, snippet);
@@ -2551,18 +2861,32 @@ openThreadSearchButton.addEventListener("click", () => {
   const snapshot = conversationSnapshot();
   if (!canUseThread(snapshot.cache) || threadSearchDialog.open) return;
   clearThreadSearch();
-  for (const filter of [searchSender,searchKind,searchFrom,searchTo]) filter.value = "";
-  threadSearch = { snapshot, query: "", limit: searchResultPageSize, scanning: false, error: "", refreshTimer: null };
+  const previous = snapshot.cache.lastSearch;
+  snapshot.cache.lastSearch = null;
+  refreshSearchSenders(snapshot.cache);
+  searchSender.value = previous?.sender || "";
+  searchKind.value = previous?.kind || "";
+  searchFrom.value = previous?.from || "";
+  searchTo.value = previous?.to || "";
+  threadSearchQuery.value = previous?.query || "";
+  threadSearch = { snapshot, query: threadSearchQuery.value, limit: previous?.limit || searchResultPageSize, scanning: false, error: "", refreshTimer: null };
   const thread = snapshot.cache.summary;
   const title = threadTitle(thread);
   document.querySelector("#thread-search-name").textContent = title;
   const avatar = document.querySelector("#thread-search-avatar");
-  avatar.textContent = avatarInitial(title);
-  displayAvatar(avatar, threadAvatar(thread));
+  paintInitial(avatar, title);
+
   threadSearchDialog.showModal();
   renderThreadSearch();
+  document.querySelector("#thread-search-body").scrollTop = previous?.scroll || 0;
 });
 document.querySelector("#close-thread-search").addEventListener("click", closeThreadSearch);
+threadSearchQuery.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !event.isComposing) {
+    event.preventDefault();
+    closeThreadSearch();
+  }
+});
 threadSearchDialog.addEventListener("close", () => {
   if (!threadSearchDialog.open) clearThreadSearch();
 });
@@ -2609,8 +2933,8 @@ function openMemberActions(cache, member) {
   document.querySelector("#selected-member-name").textContent = member.nickname || member.username;
   document.querySelector("#selected-member-role").textContent = memberRole(member);
   const avatar = document.querySelector("#selected-member-avatar");
-  avatar.textContent = avatarInitial(member.username);
-  displayAvatar(avatar, peerByID(member.id));
+  paintInitial(avatar, member.username);
+
   memberChoices.hidden = false;
   memberConfirm.hidden = true;
   memberConfirmation.hidden = true;
@@ -2676,8 +3000,8 @@ function renderMembers(cache) {
     row.className = "group-member-row";
     const avatar = document.createElement("span");
     avatar.className = "avatar";
-    avatar.textContent = avatarInitial(member.username);
-    displayAvatar(avatar, peerByID(member.id));
+    paintInitial(avatar, member.username);
+
     const label = document.createElement("span");
     label.className = "group-member-name";
     const name = member.nickname || member.username;
@@ -2718,16 +3042,16 @@ function renderConversationInfo(cache = state.currentCache) {
   if (!cache?.summary || membersPanel.hidden) return;
   const thread = cache.summary;
   const title = threadTitle(thread);
-  infoAvatar.textContent = avatarInitial(title);
+  paintInitial(infoAvatar, title);
   const person = peerByID(thread.peer?.id);
-  displayAvatar(infoAvatar,threadAvatar(thread));
+
   const actions = document.querySelector("#info-contact-actions");
   actions.replaceChildren();
   contactActions(actions,person,true);
   infoTitle.textContent = title;
   infoDescription.textContent = thread.kind === "group"
     ? `${thread.member_count} thành viên · ${thread.role === "admin" ? "Bạn là quản trị viên" : "Bạn là thành viên"}`
-    : "Cuộc trò chuyện được mã hóa đầu cuối";
+    : "Tin nhắn và tệp được mã hóa đầu cuối";
   openThreadSearchButton.disabled = !canUseThread(cache);
   renderConversationTools(cache);
   groupManagement.hidden = thread.kind !== "group";
@@ -2835,7 +3159,10 @@ function setComposeMode(mode) {
 }
 function renderSelectedMembers() {
   selectedMembers.replaceChildren();
-  for (const checkbox of groupUsers.querySelectorAll('input:checked')) {
+  const checked = groupUsers.querySelectorAll("input:checked");
+  document.querySelector("#group-total").textContent = (checked.length + 1) + "/100 · gồm cả bạn";
+  for (const option of groupUsers.querySelectorAll("input")) option.disabled = !option.checked && checked.length >= 99;
+  for (const checkbox of checked) {
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "member-chip";
@@ -2853,6 +3180,18 @@ directTab.addEventListener("click", () => setComposeMode("direct"));
 groupTab.addEventListener("click", () => setComposeMode("group"));
 composeDialog.addEventListener("click", (event) => {
   if (event.target === composeDialog) composeDialog.close();
+});
+wideChat?.addEventListener?.("change", () => {
+  membersPanel.hidden = !wideChat.matches || !keepInfoOpen || !state.currentCache?.active;
+  renderThreadHeading();
+});
+compactChat?.addEventListener?.("change", event => {
+  if (!event.matches && state.token && logoutButton.hidden === false) chatView.hidden = false;
+});
+document.querySelector("#nav-chats").addEventListener("click", () => {
+  conversationSearch.value = state.conversationSearch = "";
+  conversationFilters.querySelector('[data-filter="all"]').click();
+  conversationSearch.focus();
 });
 conversationSearch.addEventListener("input", () => {
   state.conversationSearch = conversationSearch.value.trim();
@@ -2879,6 +3218,7 @@ for (const [search, list] of [[peopleSearch, peerList], [conversationSearch, dir
 peopleSearch.addEventListener("input", () => {
   const query = peopleSearch.value.trim().toLocaleLowerCase("vi-VN");
   for (const option of peerList.querySelectorAll(".person-option")) option.hidden = Boolean(query) && !option.dataset.name.includes(query);
+  document.querySelector("#people-empty").hidden = Boolean(peerList.querySelector(".person-option:not([hidden])"));
 });
 groupUserSearch.addEventListener("input", () => {
   const query = groupUserSearch.value.trim().toLocaleLowerCase("vi-VN");
@@ -2886,6 +3226,7 @@ groupUserSearch.addEventListener("input", () => {
 });
 groupUsers.addEventListener("change", renderSelectedMembers);
 function closeConversationInfo() {
+  if (wideChat?.matches) keepInfoOpen = false;
   membersPanel.hidden = true;
   membersButton.setAttribute("aria-expanded","false");
   membersButton.focus();
@@ -2905,6 +3246,7 @@ backToListButton.addEventListener("click", () => {
   resetVoiceComposer();
   membersPanel.hidden = true;
   chatView.hidden = true;
+  directThreadList.querySelector(".conversation-item.active")?.focus({preventScroll:true});
 });
 
 groupForm.addEventListener("submit", async (event) => {
@@ -2950,10 +3292,12 @@ recoverGroupButton.addEventListener("click", () => {
     void recoverCreatedGroup(state.groupCreation);
   }
 });
+peerName.addEventListener("click", () => membersButton.click());
 membersButton.addEventListener("click", () => {
   const cache = state.currentCache;
   if (!cache?.active) return;
   membersPanel.hidden = !membersPanel.hidden;
+  if (wideChat?.matches) keepInfoOpen = !membersPanel.hidden;
   membersButton.setAttribute("aria-expanded",String(!membersPanel.hidden));
   if (!membersPanel.hidden) memberSearch.value = "";
   if (!membersPanel.hidden) {
@@ -2978,8 +3322,8 @@ function renderInviteOptions(cache) {
     row.dataset.invitee = user.id;
     row.setAttribute("aria-pressed", String(user.id === inviteSelection));
     const avatar = document.createElement("span");
-    avatar.className = "avatar"; avatar.textContent = avatarInitial(user.username);
-    displayAvatar(avatar, user);
+    avatar.className = "avatar"; paintInitial(avatar, user.username);
+
     const label = document.createElement("span");
     label.className = "group-member-name"; label.textContent = user.username;
     const check = document.createElement("span");
@@ -3139,10 +3483,10 @@ loginForm.addEventListener("submit", async (event) => {
   }
 });
 
-messageForm.addEventListener("submit", async (event) => {
+messageForm.addEventListener("submit", submitComposer);
+async function submitComposer(event, retryOriginal = false) {
   event.preventDefault();
-  if (event.submitter === sendButton) contentInput.focus({ preventScroll: true });
-  if (!contentInput.disabled) contentInput.focus({ preventScroll: true });
+  if (!compactChat?.matches && !contentInput.disabled) contentInput.focus({ preventScroll: true });
   if (state.currentCache?.summary?.kind === "direct") {
     await sendE2EEFromForm();
     return;
@@ -3156,29 +3500,44 @@ messageForm.addEventListener("submit", async (event) => {
   if (cache.pendingSend?.inFlight) {
     return;
   }
-  const content = contentInput.value;
   let pending = cache.pendingSend;
-  if (pending && (content !== pending.content || (pending.replyTo || "") !== (cache.replyTo || ""))) {
+  const content = retryOriginal && pending ? pending.content : contentInput.value;
+  const file = retryOriginal && pending ? pending.file : selectedAttachmentFile;
+  if (pending && !retryOriginal && (content !== pending.content || file !== (pending.file || null))) {
     showError(pendingSendMismatchMessage);
     return;
   }
   if (!pending) {
     const wireContent = encodeGroupMentions(content,cache);
-    if (!validGroupContent(wireContent)) {
-      showError(groupContentValidationMessage);
+    const payload = file ? groupAttachmentContent(wireContent,file,"00000000-0000-0000-0000-000000000000") : wireContent;
+    if (!validGroupContent(payload) || (file && content.includes("\u0000"))) {
+      showError(file ? "Nội dung kèm tệp quá dài hoặc chứa ký tự không hợp lệ." : groupContentValidationMessage);
       return;
     }
-    pending = { messageID: crypto.randomUUID(), content, wireContent, replyTo: cache.replyTo, inFlight: false };
+    pending = { messageID: crypto.randomUUID(), content, wireContent, replyTo: cache.replyTo, file, inFlight: false };
     cache.pendingSend = pending;
   }
-  cache.draftContent = content;
+  cache.draftContent = contentInput.value;
   pending.inFlight = true;
   const draftRevision = cache.draftRevision;
   cache.delivery = {text:"Đang gửi…"};
   updateSendButton();
   showError("");
+  let sendingMessage = false;
   try {
-    const message = await sendMessageWithRetry(snapshot, pending.messageID, pending.wireContent ?? pending.content, pending.replyTo);
+    if (pending.file && !pending.attachmentID) {
+      const ids=[];
+      for (const file of filesIn(pending.file)) {
+        const uploaded = await uploadComposerAttachment(snapshot,file,"attachment.bin");
+        if (!membershipSnapshotMatches(snapshot) || !canSendPlaintext(cache)) return;
+        ids.push(uploaded.attachmentId);
+      }
+      pending.wireContent = groupAttachmentContent(pending.wireContent,pending.file,ids);
+      pending.attachmentID = ids;
+      setComposerDelivery(cache,{text:"Đang gửi…"});
+    }
+    sendingMessage = true;
+    const message = await sendMessageWithRetry(snapshot, pending.messageID, pending.wireContent ?? pending.content, pending.replyTo, pending.attachmentID);
     if (!membershipSnapshotMatches(snapshot)) {
       return;
     }
@@ -3193,6 +3552,7 @@ messageForm.addEventListener("submit", async (event) => {
     const accepted = acceptMessage(message);
     if (!accepted.conflict) updateThreadFromMessage(message);
     if (state.currentCache === cache) {
+      if (pending.file && selectedAttachmentFile === pending.file) clearSelectedAttachment();
       if (cache.draftRevision === draftRevision && contentInput.value === pending.content) {
         contentInput.value = "";
       } else {
@@ -3203,8 +3563,10 @@ messageForm.addEventListener("submit", async (event) => {
     }
   } catch (error) {
     if (!cacheSnapshotMatches(snapshot)) return;
-    const rejected = error.status === 400 || error.status === 413;
-    cache.delivery = rejected ? null : {text:"Tin nhắn chưa được xác nhận.",retry:true};
+    const rejected = !sendingMessage || error.status === 400 || error.status === 413 ||
+      ["attachment_conflict","message_id_conflict","format_conflict"].includes(error.details?.code);
+    cache.delivery = !sendingMessage ? {text:errorMessage(error),retry:true} :
+      rejected ? null : {text:"Tin nhắn chưa được xác nhận.",retry:true};
     if (rejected && cache.pendingSend === pending) cache.pendingSend = null;
     if (cacheSnapshotMatches(snapshot) && error.status === 403) void loadThreads();
     if (cacheSnapshotMatches(snapshot) && state.currentCache === cache) {
@@ -3216,23 +3578,25 @@ messageForm.addEventListener("submit", async (event) => {
     pending.inFlight = false;
     if (cacheSnapshotMatches(snapshot) && state.currentCache === cache) {
       updateSendButton();
-      if (currentConversationMatches(snapshot) && !contentInput.disabled &&
+      if (!compactChat?.matches && currentConversationMatches(snapshot) && !contentInput.disabled &&
           (document.activeElement === document.body || document.activeElement === sendButton)) {
         contentInput.focus({ preventScroll: true });
       }
     }
   }
-});
+}
 
 contentInput.addEventListener("blur", event => {
   if (!mentionSuggestions.contains(event.relatedTarget)) mentionSuggestions.hidden = true;
 });
+function fitComposer() {
+  if (!contentInput.style) return;
+  contentInput.style.height = "auto";
+  if (contentInput.value) contentInput.style.height = Math.min(contentInput.scrollHeight, 144) + "px";
+}
 contentInput.addEventListener("input", (event) => {
   updateMentionSuggestions();
-  if (contentInput.style) {
-    contentInput.style.height = "auto";
-    contentInput.style.height = `${Math.min(contentInput.scrollHeight, 144)}px`;
-  }
+  fitComposer();
   const cache = state.currentCache;
   if (!cache) return;
   cache.draftContent = contentInput.value;
@@ -3293,46 +3657,76 @@ document.addEventListener("keydown", (event) => {
 });
 
 attachmentButton.addEventListener("click", () => {
-  if (state.currentCache?.summary?.kind !== "direct") {
-    showNotice("Tệp mã hóa đầu cuối hiện chỉ hỗ trợ chat cá nhân; chat nhóm chưa có E2EE.");
-    return;
-  }
   attachmentInput.click();
 });
-attachmentInput.addEventListener("change", () => selectAttachment(attachmentInput.files?.[0]));
+attachmentInput.addEventListener("change", () => selectFiles(attachmentInput.files));
 contentInput.addEventListener("paste", (event) => {
-  const file = event.clipboardData?.files?.[0];
-  if (!file || attachmentButton.disabled || state.currentCache?.summary?.kind !== "direct") return;
+  const files=event.clipboardData?.files;
+  if (!files?.length || attachmentButton.disabled) return;
   event.preventDefault();
-  selectAttachment(file);
+  selectFiles(files);
 });
+for (const type of ["dragover","dragleave","drop"]) {
+  activeConversation.addEventListener(type,event=>{
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    messageForm.classList.toggle("is-dragging",type==="dragover" && !attachmentButton.disabled);
+    if (type==="drop") selectFiles(event.dataTransfer.files);
+  });
+}
+function selectFiles(files) {
+  if (!files?.length) return;
+  selectAttachment(files.length===1 ? files[0] : Array.from(files));
+}
 function selectAttachment(file) {
   if (!file || attachmentButton.disabled) return;
-  if (file.size <= 0 || file.size > maximumAttachmentBytes) {
-    clearSelectedAttachment();
-    showError(file.size <= 0 ? "Tệp phải lớn hơn 0 byte." : "Tệp không được vượt quá 20 MiB.");
+  const files=filesIn(file);
+  const limit=state.currentCache?.summary?.kind==="direct" ? 3 : 5;
+  if (files.length>limit) { showError("Mỗi lần chọn tối đa "+limit+" tệp.");return; }
+  if (files.some(f=>f.size<=0 || f.size>maximumAttachmentBytes)) {
+    showError("Mỗi tệp phải lớn hơn 0 byte và không vượt quá 20 MiB.");
     return;
   }
+  clearSelectedAttachment();
   selectedAttachmentFile = file;
-  attachmentName.textContent = safeAttachmentName(file.name);
-  attachmentSize.textContent = `${formatBytes(file.size)} · Sẽ mã hóa trước khi tải lên`;
-  attachmentDraft.hidden = false;
+  renderAttachmentDraft(file);
   showError("");
   updateSendButton();
-  contentInput.focus();
+  if (!compactChat?.matches) contentInput.focus();
+}
+function renderAttachmentDraft(file) {
+  const files=filesIn(file), size=files.reduce((n,f)=>n+f.size,0);
+  attachmentName.textContent=files.length===1?safeAttachmentName(files[0].name):files.length+" tệp";
+  attachmentName.title=files.map(f=>safeAttachmentName(f.name)).join(", ");
+  draftFiles.replaceChildren();
+  draftFiles.hidden = files.length < 2;
+  if (files.length > 1) files.forEach((entry,index) => {
+    const remove = document.createElement("button");
+    const name = safeAttachmentName(entry.name);
+    remove.type = "button";
+    remove.setAttribute("aria-label", "Bỏ tệp " + name);
+    remove.textContent = name + " · " + formatBytes(entry.size) + " ×";
+    remove.addEventListener("click", () => {
+      if (removeAttachmentButton.disabled || selectedAttachmentFile !== file) return;
+      selectFiles(files.filter((_,i) => i !== index));
+      (draftFiles.children[index] || draftFiles.lastElementChild || removeAttachmentButton).focus();
+    });
+    draftFiles.append(remove);
+  });
+  attachmentSize.textContent = formatBytes(size) + (state.currentCache?.summary?.kind === "direct"
+    ? " · Mã hóa đầu cuối" : " · Chia sẻ với nhóm");
+  attachmentDraft.hidden = false;
 }
 removeAttachmentButton.addEventListener("click", () => {
   clearSelectedAttachment();
   updateSendButton();
-  contentInput.focus();
+  if (compactChat?.matches) document.querySelector("#composer-more").focus({ preventScroll:true });
+  else contentInput.focus();
 });
 
 voiceRecordButton.addEventListener("click", () => {
-  if (state.currentCache?.summary?.kind !== "direct") {
-    showNotice("Tin nhắn thoại mã hóa đầu cuối hiện chỉ hỗ trợ chat cá nhân.");
-    return;
-  }
-  if (voiceState !== "idle" || voiceDraft || !canSendE2EE(state.currentCache)) return;
+  if (voiceState !== "idle" || voiceDraft || state.currentCache?.pendingSend ||
+      (!canSendE2EE(state.currentCache) && !canSendPlaintext(state.currentCache))) return;
   initializeVoiceRecorder();
   if (!voiceRecorder) { showError("Không thể khởi tạo chức năng ghi âm."); return; }
   void voiceRecorder.start();
@@ -3368,6 +3762,20 @@ historyElement.addEventListener("scroll", () => {
 });
 window.addEventListener("scroll", scheduleReadMarker);
 window.addEventListener("resize", scheduleReadMarker);
+if (compactChat && window.visualViewport) {
+  const viewport = window.visualViewport;
+  const updateChatHeight = () => {
+    const style = document.documentElement.style;
+    if (compactChat.matches && viewport.scale === 1) {
+      style.setProperty("--chat-viewport-height", `${Math.round(viewport.height)}px`);
+    } else {
+      style.removeProperty("--chat-viewport-height");
+    }
+  };
+  viewport.addEventListener("resize",updateChatHeight);
+  compactChat.addEventListener("change",updateChatHeight);
+  updateChatHeight();
+}
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") {

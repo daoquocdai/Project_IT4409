@@ -243,13 +243,13 @@ func writeError(c *gin.Context, err error) {
 		c.JSON(http.StatusForbidden, gin.H{"error": model.ErrRecallForbidden.Error()})
 
 	case errors.Is(err, model.ErrMessageIDConflict):
-		c.JSON(http.StatusConflict, gin.H{"error": model.ErrMessageIDConflict.Error()})
+		c.JSON(http.StatusConflict, gin.H{"error": model.ErrMessageIDConflict.Error(), "code": "message_id_conflict"})
 
 	case errors.Is(err, model.ErrAttachmentConflict):
-		c.JSON(http.StatusConflict, gin.H{"error": model.ErrAttachmentConflict.Error()})
+		c.JSON(http.StatusConflict, gin.H{"error": model.ErrAttachmentConflict.Error(), "code": "attachment_conflict"})
 
 	case errors.Is(err, model.ErrContentFormatConflict):
-		c.JSON(http.StatusConflict, gin.H{"error": model.ErrContentFormatConflict.Error()})
+		c.JSON(http.StatusConflict, gin.H{"error": model.ErrContentFormatConflict.Error(), "code": "format_conflict"})
 
 	case errors.Is(err, model.ErrEventPublishFailed):
 		log.Printf("message handler: %v", err)

@@ -9,7 +9,7 @@ HTTP API xử lý transaction ngắn, WebSocket giữ kết nối dài hạn. Ha
 ## Quyết định
 
 - API kết nối PostgreSQL/Redis; gateway chỉ dùng Redis, ticket/JWT và Hub, không truy vấn database.
-- Sau commit, API ghi cùng Redis Stream hai event: `message.created` mang snapshot thành viên tại message seq (gồm sender), `thread.updated` yêu cầu các kết nối tải lại summary sau read marker.
+- Sau khi commit, API ghi các sự kiện vào cùng Redis Stream. Trong đó, `message.created` mang snapshot thành viên tại message seq (gồm sender), `thread.updated` yêu cầu các kết nối tải lại summary sau read marker.
 - Gateway gửi tới mọi socket của recipient, dùng một instance, group `ws-gateway` và consumer cố định `gateway-1`. Đọc pending `0` trước entry mới `>`, rồi `XACK` sau xử lý/queue; recipient offline vẫn ACK.
 - Queue socket có giới hạn; kết nối chậm bị đóng. Client gộp UUID và lấy bù REST khi reconnect/gap.
 - Presence lấy trực tiếp từ map socket trong RAM của Hub, phát tới các socket đã xác thực. User online khi còn ít nhất một socket đã xác thực, upgrade và đăng ký thành công; HTTP login chưa đủ. Chỉ chuyển online khi số socket từ 0 → 1 và offline khi từ 1 → 0; nhiều tab/thiết bị dùng chung trạng thái user. Chuyển tab hoặc không thao tác không làm user offline.
@@ -19,7 +19,9 @@ HTTP API xử lý transaction ngắn, WebSocket giữ kết nối dài hạn. Ha
 
 ## Đánh đổi
 
-DB commit và XADD không nguyên tử; chưa có transactional outbox. Publish message lỗi trả `503` dù tin đã lưu; retry cùng UUID có thể phát event trùng. Publish read notification là best effort: log lỗi, marker đã commit vẫn thành công. XACK không xác nhận delivery hoặc việc đọc. Mô hình consumer hiện tại chưa hỗ trợ nhiều gateway instance.
+Tin văn bản và tham chiếu cần phát được ghi trong cùng giao dịch PostgreSQL. API thử XADD ngay sau khi commit. Worker đọc lại các tham chiếu còn chờ nếu tiến trình dừng hoặc Redis tạm thời mất kết nối. Thu hồi có hàng đợi riêng. Nếu XADD thành công nhưng chưa xóa được tham chiếu, sự kiện có thể lặp. Trình duyệt ghép theo UUID, seq và phiên bản nội dung. Với sự kiện đọc, tương tác và danh bạ, trình duyệt có thể đồng bộ lại qua HTTP.
+
+Gateway gọi XDEL cho mục đã được XACK thành công. Chỉ dùng cơ chế này cho mô hình một nhóm consumer hiện tại. XACK thể hiện gateway đã xử lý sự kiện. Các mốc nhận và đọc được cập nhật độc lập qua HTTP.
 
 Presence không được lưu vào PostgreSQL, Redis key/Stream hay cache message và không có REST endpoint. Trạng thái cùng revision mất khi gateway restart; client reconnect lấy snapshot hiện tại thay vì replay delta. Shutdown ưu tiên đóng socket an toàn, không bảo đảm mọi offline delta được phát trước khi process dừng. Giới hạn một gateway là điều kiện để map socket phản ánh đủ user; chưa có last-seen, idle hoặc ẩn trạng thái.
 

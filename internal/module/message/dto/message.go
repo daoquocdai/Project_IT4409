@@ -15,6 +15,7 @@ type SendMessageRequest struct {
 }
 
 type MessageResponse struct {
+	Revision      int32      `json:"revision,omitempty"`
 	ReplyTo       string     `json:"reply_to,omitempty"`
 	ID            string     `json:"id"`
 	ThreadID      string     `json:"thread_id"`
@@ -34,6 +35,7 @@ type MessagePageResponse struct {
 
 func ToMessageResponse(message model.Message) MessageResponse {
 	return MessageResponse{
+		Revision:      message.Revision,
 		ID:            message.ExternalID,
 		ReplyTo:       message.ReplyTo,
 		ThreadID:      message.ThreadExternalID,

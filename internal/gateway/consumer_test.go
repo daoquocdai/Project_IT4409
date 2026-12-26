@@ -65,6 +65,34 @@ func TestDecodeThreadUpdated(t *testing.T) {
 	}
 }
 
+func TestContactsNotificationUsesOnlyRecipients(t *testing.T) {
+	values := threadUpdatedValues()
+	values["event"] = "contacts.changed"
+	delete(values, "thread_id")
+	event, err := decode(values)
+	if err != nil || len(event.recipients) == 0 || len(event.raw) != 1 || event.raw["type"] != "contacts.changed" {
+		t.Fatalf("invalid contact notification: %+v, %v", event, err)
+	}
+	values["recipient_ids"] = "[]"
+	if _, err := decode(values); err == nil {
+		t.Fatal("contact notification accepted without recipients")
+	}
+}
+
+func TestDecodeDeliveryRevision(t *testing.T) {
+	values := messageCreatedValues()
+	values["revision"] = "2"
+	if event, err := decodeMessageCreated(values); err != nil || event.Revision != 2 {
+		t.Fatalf("queued edit lost its revision: %+v, %v", event, err)
+	}
+	for _, bad := range []string{"-1", "2147483648", "NaN"} {
+		values["revision"] = bad
+		if _, err := decodeMessageCreated(values); err == nil {
+			t.Fatalf("invalid revision accepted: %s", bad)
+		}
+	}
+}
+
 func TestDecodeMessageCreatedCompatibility(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		values := messageCreatedValues()
@@ -104,9 +132,9 @@ func TestDecodeMessageCreatedCompatibility(t *testing.T) {
 
 type ackClient struct {
 	redis.Cmdable
-	acked []string
-	err   error
-	onAck func()
+	acked, deleted []string
+	err            error
+	onAck          func()
 }
 
 func (c *ackClient) XAck(ctx context.Context, stream, group string, ids ...string) *redis.IntCmd {
@@ -118,6 +146,11 @@ func (c *ackClient) XAck(ctx context.Context, stream, group string, ids ...strin
 	cmd.SetVal(int64(len(ids)))
 	cmd.SetErr(c.err)
 	return cmd
+}
+
+func (c *ackClient) XDel(ctx context.Context, stream string, ids ...string) *redis.IntCmd {
+	c.deleted = append(c.deleted, ids...)
+	return redis.NewIntResult(int64(len(ids)), nil)
 }
 
 func queueClient() *client {
@@ -140,7 +173,7 @@ func TestHandleStreamsNotificationFanoutAndACK(t *testing.T) {
 	if err := consumer.handleStreams(context.Background(), entries); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(redisClient.acked, []string{"1-0"}) || len(outsider.send) != 0 {
+	if !reflect.DeepEqual(redisClient.acked, []string{"1-0"}) || !reflect.DeepEqual(redisClient.deleted, redisClient.acked) || len(outsider.send) != 0 {
 		t.Fatal("notification ACK or recipient scope changed")
 	}
 	for _, recipient := range []struct {
@@ -171,7 +204,7 @@ func TestHandleStreamsPoisonACKAndCancellation(t *testing.T) {
 		t.Fatal("canceled stream processing acknowledged an unprocessed entry")
 	}
 	redisClient.err = errors.New("ACK failed")
-	if err := consumer.handleStreams(context.Background(), entries); !errors.Is(err, redisClient.err) {
+	if err := consumer.handleStreams(context.Background(), entries); !errors.Is(err, redisClient.err) || len(redisClient.deleted) != 1 {
 		t.Fatal("ACK failure was ignored")
 	}
 }

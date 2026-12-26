@@ -23,7 +23,14 @@ func (h Handler) Typing(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
 	defer cancel()
 
-	allowed, err := h.TypingRedis.SetNX(ctx, h.TypingStream+":typing:"+actor, "1", typingInterval).Result()
+	key := h.TypingStream + ":typing:" + actor
+	// Keep a global cap for rapid switching and throttle each conversation separately.
+	global, err := h.TypingRedis.SetNX(ctx, key, "1", 150*time.Millisecond).Result()
+	if err != nil || !global {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	allowed, err := h.TypingRedis.SetNX(ctx, key+":"+thread.String(), "1", typingInterval).Result()
 	if err != nil || !allowed {
 		c.Status(http.StatusNoContent)
 		return

@@ -125,6 +125,10 @@ sequenceDiagram
 
 ICE nhận trước `remoteDescription` được giữ trong `pendingIce`; chỉ gọi `addIceCandidate()` sau khi remote description đã tồn tại.
 
+Sau khi kết nối, mỗi bên gọi lại `POST /calls/:id/connected` mỗi 30 giây. Máy chủ lưu thời điểm liên lạc riêng cho từng bên. Cuộc gọi đang kết nối quá 60 giây hoặc đã kết nối nhưng một bên mất tín hiệu quá 3 phút sẽ tự kết thúc với lý do `failed`. Khi đóng trang, trình duyệt cũng thử gửi yêu cầu kết thúc.
+
+Trong cuộc gọi video, người dùng có thể chia sẻ màn hình nếu trình duyệt hỗ trợ `getDisplayMedia`. Trình duyệt thay video đang gửi bằng hình ảnh màn hình và khôi phục camera khi dừng chia sẻ.
+
 ### 4.3 Kết thúc
 
 Transaction kết thúc sẽ:
@@ -153,7 +157,7 @@ số kết nối = n × (n - 1) / 2
 | 3 | 3 | 2 |
 | 4 | 6 | 3 |
 
-Vì băng thông upload và CPU tăng theo số peer, bản hiện tại giới hạn 4 người. Phòng lớn nên dùng SFU.
+Vì băng thông upload và CPU tăng theo số peer, bản hiện tại giới hạn 6 người. Phòng lớn nên dùng SFU.
 
 ### 5.2 Dữ liệu
 
@@ -305,7 +309,7 @@ Nếu UI xuất hiện nhưng không có media, kiểm tra: quyền mic/camera �
 - JWT quyết định user; ID trong request không tự tạo quyền.
 - API kiểm tra membership trước thao tác call.
 - Busy lock và unique index chống tham gia đồng thời sai quy tắc.
-- `FOR UPDATE` ngăn join đồng thời vượt 4 người.
+- `FOR UPDATE` ngăn join đồng thời vượt 6 người.
 - SDP/ICE chỉ cho phép đúng type và giới hạn kích thước.
 - Device ID ràng buộc tab với actor JWT nhưng không thay thế xác thực tài khoản.
 - Không log SDP, ICE candidate hoặc TURN credential ở production.
@@ -323,7 +327,7 @@ Nếu UI xuất hiện nhưng không có media, kiểm tra: quyền mic/camera �
 
 Gọi 1–1 có màn hình đến, Nhận/Từ chối, remote media, local preview, trạng thái, thời lượng, Mic, Camera và Kết thúc.
 
-Gọi nhóm có thẻ **Tham gia/Quay lại cuộc gọi** trong group chat. Một người dùng một ô; hai người dùng hai ô; 3–4 người dùng lưới 2×2. Mỗi ô có avatar/video, tên và trạng thái. Creator thấy **Kết thúc cho tất cả**; thành viên có **Rời cuộc gọi**. Thu nhỏ UI không đóng WebRTC.
+Gọi nhóm có thẻ **Tham gia/Quay lại cuộc gọi** trong group chat. Một người dùng một ô; hai người dùng hai ô; 3–6 người chia thành lưới theo kích thước màn hình. Mỗi ô có avatar/video, tên và trạng thái. Creator thấy **Kết thúc cho tất cả**; thành viên có **Rời cuộc gọi**. Thu nhỏ UI không đóng WebRTC.
 
 ## 10. HTTP API
 
