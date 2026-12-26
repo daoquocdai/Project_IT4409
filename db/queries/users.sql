@@ -10,10 +10,10 @@ RETURNING id, external_id, username, created_at;
 -- name: GetUserCredentialsByUsername :one
 SELECT id, external_id, username, auth_credential_hash, created_at, auth_version, wrapped_vault_key
 FROM users
-WHERE username = $1 AND (delete_after IS NULL OR delete_after > now()) AND NOT erased;
+WHERE username = $1 AND delete_after IS NULL AND NOT erased;
 
 -- name: GetAuthParamsByUsername :one
-SELECT username, kdf FROM users WHERE username = $1 AND (delete_after IS NULL OR delete_after > now()) AND NOT erased;
+SELECT username, kdf FROM users WHERE username = $1 AND delete_after IS NULL AND NOT erased;
 
 -- name: GetUserAccount :one
 SELECT id, external_id, username, kdf, public_bundle, account_vault

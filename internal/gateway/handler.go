@@ -84,6 +84,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = conn.CloseNow()
 		return
 	}
+	if h.AccountActive != nil || h.AccountSession != nil {
+		active, checkErr := check()
+		if checkErr != nil || !active {
+			h.hub.remove(client)
+			return
+		}
+	}
 	closed := conn.CloseRead(ctx).Done()
 	if h.AccountActive == nil && h.AccountSession == nil {
 		<-closed

@@ -47,6 +47,14 @@ func (r *PostgresRepository) PasswordChangeEmail(ctx context.Context, userID str
 	return *email, nil
 }
 
+// RegistrationAvailable checks both unique identities; the constraints on
+// account creation remain authoritative when requests race.
+func (r *PostgresRepository) RegistrationAvailable(ctx context.Context, username, email string) (bool, error) {
+	var taken bool
+	err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE username=$1 OR lower(email)=lower($2))`, username, email).Scan(&taken)
+	return !taken, err
+}
+
 // CommitPasswordChange atomically stores the bcrypt hash and encrypted stable vault key.
 // The version increment only becomes session revocation once all authentication paths check it.
 func (r *PostgresRepository) CommitPasswordChange(ctx context.Context, userID, expectedHash, newHash string, wrapper model.WrappedVaultKey) (bool, error) {
@@ -202,7 +210,7 @@ func (r *PostgresRepository) List(ctx context.Context) ([]model.User, error) {
 }
 
 func (r *PostgresRepository) CompleteLogin(ctx context.Context, id string) error {
-	tag, err := r.pool.Exec(ctx, `UPDATE users SET delete_after=NULL WHERE external_id=$1 AND NOT erased AND (delete_after IS NULL OR delete_after>clock_timestamp())`, id)
+	tag, err := r.pool.Exec(ctx, `UPDATE users SET delete_after=delete_after WHERE external_id=$1 AND NOT erased AND delete_after IS NULL`, id)
 	if err != nil {
 		return err
 	}

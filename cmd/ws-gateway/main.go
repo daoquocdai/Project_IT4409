@@ -52,6 +52,7 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
+	go gateway.ListenRevocations(ctx, cfg.DatabaseURL, hub)
 	handler := gateway.NewHandler(hub, jwt, tickets, cfg.WSOrigins)
 	handler.AccountSession = func(ctx context.Context, id string, version int64) (bool, error) {
 		var active bool

@@ -91,7 +91,8 @@ func (h *Handler) Start(c *gin.Context) {
 		failure(c)
 		return
 	}
-	ctx := c.Request.Context()
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	defer cancel()
 	a1, e := h.rate(ctx, "email:"+email, 5)
 	if e != nil {
 		failure(c)
@@ -132,6 +133,17 @@ func (h *Handler) Start(c *gin.Context) {
 		return
 	}
 	if user != "" {
+		var active bool
+		if e = h.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE external_id=$1 AND auth_credential_hash=$2 AND NOT erased AND delete_after IS NULL)`, user, previousHash).Scan(&active); e != nil {
+			_ = h.Redis.Del(ctx, key, "reset:cooldown:"+h.mac(id)).Err()
+			failure(c)
+			return
+		}
+		if !active {
+			_ = h.Redis.Del(ctx, key, "reset:cooldown:"+h.mac(id)).Err()
+			c.JSON(202, gin.H{"verification_id": id, "expires_in": 300})
+			return
+		}
 		go func() {
 			sendCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
@@ -230,6 +242,16 @@ func (h *Handler) Resend(c *gin.Context) {
 		return
 	}
 	if values[0] != "" {
+		var active bool
+		if e = h.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE external_id=$1 AND lower(email)=$2 AND NOT erased AND delete_after IS NULL)`, values[0], values[1]).Scan(&active); e != nil {
+			failure(c)
+			return
+		}
+		if !active {
+			_ = h.Redis.Del(ctx, "reset:otp:"+h.mac(req.ID), "reset:cooldown:"+h.mac(req.ID)).Err()
+			c.JSON(200, gin.H{"ok": true})
+			return
+		}
 		go func() {
 			sendCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()

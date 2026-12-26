@@ -94,3 +94,44 @@ func TestWebSocketClosesAfterSessionVersionChanges(t *testing.T) {
 	}
 	newConn.CloseNow()
 }
+
+func TestCloseUserClosesOnlyTheirSockets(t *testing.T) {
+	hub := NewHub()
+	jwt, _ := token.NewJWT("session-test-secret", time.Hour)
+	handler := NewHandler(hub, jwt, nil, nil)
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	defer func() { <-hub.Stop() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	connect := func(user string) *websocket.Conn {
+		credential, _ := jwt.CreateWithVersion(user, 0)
+		c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer " + credential}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	first, second, other := connect(testPeerID), connect(testPeerID), connect(testReaderID)
+	defer first.CloseNow()
+	defer second.CloseNow()
+	defer other.CloseNow()
+	hub.CloseUser(testPeerID)
+	for _, conn := range []*websocket.Conn{first, second} {
+		for {
+			_, _, err := conn.Read(ctx)
+			if err != nil {
+				break
+			}
+		}
+		if ctx.Err() != nil {
+			t.Fatal("revoked socket remained open")
+		}
+	}
+	hub.mu.RLock()
+	remaining := len(hub.clients[testReaderID])
+	hub.mu.RUnlock()
+	if remaining != 1 {
+		t.Fatal("another user's socket was closed")
+	}
+}

@@ -17,12 +17,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 )
 
 type Handler struct {
 	Pool           *pgxpool.Pool
 	NotifyContacts func(context.Context, string, string)
 	NotifyProfile  func(context.Context, string)
+	Redis          *redis.Client
 }
 
 func WriteError(c *gin.Context, err error) bool {
@@ -201,24 +203,14 @@ func (h Handler) Avatar(c *gin.Context) {
 	c.Data(200, http.DetectContentType(data), data)
 }
 
-func (h Handler) Delete(c *gin.Context) {
-	actor, _ := middleware.AuthenticatedUserID(c)
-	var deadline time.Time
-	err := h.Pool.QueryRow(c.Request.Context(), `UPDATE users SET delete_after=COALESCE(delete_after,now()+interval '30 days') WHERE external_id=$1 RETURNING delete_after`, actor).Scan(&deadline)
-	if err != nil {
-		fail(c, err)
-		return
-	}
-	c.JSON(200, gin.H{"delete_after": deadline})
-}
-
 func (h Handler) Cleanup(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
 		_, err := h.Pool.Exec(ctx, `WITH expired AS (
  UPDATE users SET erased=true,username=' deleted '||external_id::text,auth_credential_hash='!',account_vault='{}',kdf='{}',public_bundle='{}',wrapped_vault_key=NULL,avatar=NULL,avatar_version=NULL,email=NULL,email_verified_at=NULL
- WHERE NOT erased AND delete_after<=now() RETURNING id),
+ WHERE NOT erased AND delete_after<=now() RETURNING id,external_id),
+ jobs AS (INSERT INTO deleted_account_cleanup(user_id) SELECT external_id FROM expired ON CONFLICT(user_id) DO NOTHING),
  keys AS (DELETE FROM prekeys WHERE user_id IN (SELECT id FROM expired)),
  backups AS (DELETE FROM e2ee_epoch_backups WHERE user_id IN (SELECT id FROM expired)),
  nicknames AS (UPDATE participants SET nickname='' WHERE nickname<>'' AND user_id IN (SELECT id FROM expired))

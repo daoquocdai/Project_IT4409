@@ -129,6 +129,16 @@ func (h *Handler) Start(c *gin.Context) {
 		return
 	}
 	account.Email = email
+	available := true
+	if checker, ok := h.repo.(interface {
+		RegistrationAvailable(context.Context, string, string) (bool, error)
+	}); ok {
+		available, err = checker.RegistrationAvailable(c.Request.Context(), account.Username, account.Email)
+		if err != nil {
+			c.JSON(503, gin.H{"error": "verification unavailable"})
+			return
+		}
+	}
 	id, err := randomID()
 	if err != nil {
 		c.JSON(503, gin.H{"error": "verification unavailable"})
@@ -146,22 +156,25 @@ func (h *Handler) Start(c *gin.Context) {
 	}
 	key := "register:pending:" + id
 	pipe := h.redis.TxPipeline()
-	pipe.HSet(c.Request.Context(), key, "account", data, "otp", h.digest(id, code), "attempts", 0)
+	pipe.HSet(c.Request.Context(), key, "account", data, "otp", h.digest(id, code), "attempts", 0, "eligible", available)
 	pipe.Expire(c.Request.Context(), key, lifetime)
 	if _, err = pipe.Exec(c.Request.Context()); err != nil {
 		c.JSON(503, gin.H{"error": "verification unavailable"})
 		return
 	}
-	if err = h.sender.Send(c.Request.Context(), email, code); err != nil {
-		h.redis.Del(c.Request.Context(), key)
-		c.JSON(503, gin.H{"error": "could not send verification email"})
-		return
+	if available {
+		if err = h.sender.Send(c.Request.Context(), email, code); err != nil {
+			h.redis.Del(c.Request.Context(), key)
+			c.JSON(503, gin.H{"error": "could not send verification email"})
+			return
+		}
 	}
 	c.JSON(202, gin.H{"verification_id": id, "expires_in": 300})
 }
 
 var verifyScript = redis.NewScript(`
 if redis.call('EXISTS',KEYS[1]) == 0 then return nil end
+if redis.call('HGET',KEYS[1],'eligible') == 'false' or redis.call('HGET',KEYS[1],'eligible') == '0' then return nil end
 local attempts=redis.call('HINCRBY',KEYS[1],'attempts',1)
 if attempts > 5 then redis.call('DEL',KEYS[1]); return nil end
 if redis.call('HGET',KEYS[1],'otp') ~= ARGV[1] then return nil end
@@ -251,6 +264,15 @@ func (h *Handler) Resend(c *gin.Context) {
 	result, err := resendScript.Run(c.Request.Context(), h.redis, []string{key, key + ":resend"}, h.digest(req.ID, code)).Int()
 	if err != nil || result != 1 {
 		c.JSON(429, gin.H{"error": "try again later"})
+		return
+	}
+	eligible, err := h.redis.HGet(c.Request.Context(), key, "eligible").Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		c.JSON(503, gin.H{"error": "verification unavailable"})
+		return
+	}
+	if eligible == "false" || eligible == "0" {
+		c.JSON(200, gin.H{"ok": true})
 		return
 	}
 	if h.sender.Send(c.Request.Context(), account.Email, code) != nil {

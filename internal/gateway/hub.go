@@ -129,6 +129,18 @@ func (h *Hub) remove(c *client) {
 	h.removeClients([]*client{c})
 }
 
+// CloseUser closes all sockets for a revoked account. A PostgreSQL session
+// check remains in place to cover notification loss and connection races.
+func (h *Hub) CloseUser(userID string) {
+	h.mu.RLock()
+	var pending []*client
+	for c := range h.clients[userID] {
+		pending = append(pending, c)
+	}
+	h.mu.RUnlock()
+	h.removeClients(pending)
+}
+
 func (h *Hub) removeClients(pending []*client) {
 	for len(pending) > 0 {
 		c := pending[0]

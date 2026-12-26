@@ -52,7 +52,7 @@ func (q *Queries) CreateUserAccount(ctx context.Context, arg CreateUserAccountPa
 }
 
 const getAuthParamsByUsername = `-- name: GetAuthParamsByUsername :one
-SELECT username, kdf FROM users WHERE username = $1 AND (delete_after IS NULL OR delete_after > now()) AND NOT erased
+SELECT username, kdf FROM users WHERE username = $1 AND delete_after IS NULL AND NOT erased
 `
 
 type GetAuthParamsByUsernameRow struct {
@@ -123,7 +123,7 @@ func (q *Queries) GetUserByExternalID(ctx context.Context, externalID pgtype.UUI
 const getUserCredentialsByUsername = `-- name: GetUserCredentialsByUsername :one
 SELECT id, external_id, username, auth_credential_hash, created_at, auth_version, wrapped_vault_key
 FROM users
-WHERE username = $1 AND (delete_after IS NULL OR delete_after > now()) AND NOT erased
+WHERE username = $1 AND delete_after IS NULL AND NOT erased
 `
 
 type GetUserCredentialsByUsernameRow struct {

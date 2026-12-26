@@ -214,19 +214,38 @@ document.querySelector("#contacts-open").addEventListener("click", () => {
 document.querySelector("#contacts-close").addEventListener("click", () => contactsDialog.close());
 contactSearch.addEventListener("input",renderContacts);
 
-document.querySelector("#delete-account").addEventListener("click",async () => {
-  const { sessionVersion, token } = state;
-  const confirmed = await confirmAction({
-    title: "Xóa tài khoản " + state.currentUsername + "?",
-    detail: "Đăng nhập lại trong 30 ngày để hủy yêu cầu. Sau thời hạn này, bạn sẽ mất quyền truy cập vĩnh viễn. Người khác vẫn có thể thấy cuộc trò chuyện cũ.",
-    label: "Yêu cầu xóa tài khoản", danger: true
-  });
-  if (!confirmed || !currentSessionMatches(sessionVersion, token)) return;
+const deleteDialog = document.querySelector("#delete-account-dialog");
+const deleteForm = document.querySelector("#delete-account-form");
+const deletePassword = document.querySelector("#delete-account-password");
+const deleteError = document.querySelector("#delete-account-error");
+const deleteSubmit = document.querySelector("#delete-account-submit");
+let deletingAccount = false;
+document.querySelector("#delete-account").addEventListener("click", () => {
+  deleteForm.reset(); deletePassword.type = "password"; deleteError.hidden = true;
+  deleteDialog.showModal(); deletePassword.focus();
+});
+for (const id of ["#delete-account-close", "#delete-account-cancel"]) document.querySelector(id).addEventListener("click", () => { if (!deletingAccount) deleteDialog.close(); });
+deleteDialog.addEventListener("cancel", event => { if (deletingAccount) event.preventDefault(); });
+deleteDialog.addEventListener("close", () => { if (!deletingAccount) deleteForm.reset(); });
+document.querySelector("#delete-account-show").addEventListener("click", event => {
+  const visible = deletePassword.type === "password"; deletePassword.type = visible ? "text" : "password"; event.currentTarget.textContent = visible ? "Ẩn" : "Hiện";
+});
+deleteForm.addEventListener("submit", async event => {
+  event.preventDefault(); if (deletingAccount) return;
+  const { sessionVersion, token, currentUsername } = state;
+  deleteError.hidden = true; deletingAccount = true; deleteSubmit.disabled = true;
   try {
-    await apiRequest("/account",{method:"DELETE"});
-    clearSession();
-    location.replace("/login?deletion=1");
-  } catch(error) { showError(error.message); }
+    const params = await apiRequest("/auth/params?username=" + encodeURIComponent(currentUsername), {}, false);
+    if (params.username !== currentUsername) throw new Error("Hồ sơ tài khoản không khớp.");
+    const credential = await MiniHermesE2EEClient.deriveCredentials(currentUsername, deletePassword.value, params.kdf);
+    deletePassword.value = "";
+    if (!currentSessionMatches(sessionVersion, token)) throw new Error("Phiên đăng nhập đã thay đổi.");
+    await apiRequest("/account", {method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({current_credential:credential.auth_credential})});
+    deleteDialog.close(); clearSession(); location.replace("/login?deleted=1");
+  } catch (error) {
+    deleteError.textContent = error?.details?.error === "invalid current credential" ? "Mật khẩu hiện tại không đúng." : error?.message || "Không thể xóa tài khoản. Vui lòng thử lại.";
+    deleteError.hidden = false;
+  } finally { deletingAccount = false; deleteSubmit.disabled = false; }
 });
 
 setInterval(() => {

@@ -95,7 +95,7 @@
   if (query.get("logged_out") === "1") show(notice, "Bạn đã đăng xuất an toàn.");
   if (query.get("password_reset") === "1") show(notice, "Đã đặt lại mật khẩu. Khóa mã hóa cũ không được khôi phục bằng mật khẩu mới.");
   if (query.get("password_changed") === "1") show(notice, "Đã đổi mật khẩu. Vui lòng đăng nhập lại.");
-  if (query.get("deletion") === "1") show(notice, "Đã yêu cầu xóa tài khoản. Đăng nhập lại trong 30 ngày để hủy yêu cầu.");
+  if (query.get("deleted") === "1") show(notice, "Tài khoản đã bị xóa vĩnh viễn.");
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();

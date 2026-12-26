@@ -32,6 +32,7 @@ import (
 	"github.com/daoquocdai/chat-api/internal/route"
 	"github.com/daoquocdai/chat-api/internal/token"
 	"github.com/daoquocdai/chat-api/internal/wsticket"
+	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
@@ -82,12 +83,13 @@ func run() error {
 	userRepository := userrepository.New(pool)
 	userService := userservice.New(userRepository, jwtManager)
 	tools := chattools.Handler{Pool: pool, TypingRedis: redisClient, TypingStream: cfg.Redis.Stream}
-	profiles := social.Handler{Pool: pool, NotifyContacts: tools.NotifyContacts, NotifyProfile: tools.NotifyProfile}
+	profiles := social.Handler{Pool: pool, Redis: redisClient, NotifyContacts: tools.NotifyContacts, NotifyProfile: tools.NotifyProfile}
 	userHandler := userhandler.New(userService)
 	registrationHandler := registration.New(redisClient, userRepository, cfg.Email)
 	userHandler.RegisterEmail = registrationHandler.Start
 	userHandler.Directory = profiles.Directory
 	go profiles.Cleanup(ctx)
+	go profiles.RetryDeletedAccountCleanup(ctx)
 
 	e2eeRepository := e2eerepository.New(pool)
 	e2eeService := e2eeservice.New(e2eeRepository, userService)
@@ -149,7 +151,9 @@ func run() error {
 	tools.Register(accounts)
 	accounts.POST("/contacts/:peer/:action", profiles.Change)
 	accounts.PUT("/account/avatar", profiles.Upload)
-	accounts.DELETE("/account", profiles.Delete)
+	// Fail closed until account deletion's Redis cleanup and session-revocation
+	// integration have been verified end-to-end.
+	accounts.DELETE("/account", func(c *gin.Context) { c.JSON(503, gin.H{"error": "account deletion is temporarily unavailable"}) })
 	accounts.GET("/avatars/:version", profiles.Avatar)
 	log.Printf("starting HTTP server on %s", cfg.HTTPAddress)
 	return router.Run(cfg.HTTPAddress)

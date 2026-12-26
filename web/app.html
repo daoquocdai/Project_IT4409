@@ -138,6 +138,12 @@
     <p id="notice" class="floating-message notice" role="status" aria-atomic="true" hidden></p>
     <p id="error" class="floating-message error" role="alert" aria-atomic="true" hidden></p>
   </div>
+  <dialog id="delete-account-dialog" class="member-dialog password-dialog" aria-labelledby="delete-account-title">
+    <div class="dialog-heading"><h2 id="delete-account-title">Xóa tài khoản vĩnh viễn</h2><button id="delete-account-close" type="button" class="icon-button" aria-label="Đóng">×</button></div>
+    <p>Tài khoản và khóa mã hóa của bạn sẽ bị xóa ngay và không thể khôi phục. Người khác vẫn có thể thấy cuộc trò chuyện cũ.</p>
+    <form id="delete-account-form"><label for="delete-account-password">Mật khẩu hiện tại</label><div class="password-control"><input id="delete-account-password" type="password" autocomplete="current-password" required><button type="button" id="delete-account-show">Hiện</button></div>
+    <p id="delete-account-error" role="alert" hidden></p><div class="member-dialog-footer"><button type="button" id="delete-account-cancel">Hủy</button><button type="submit" id="delete-account-submit">Xóa vĩnh viễn</button></div></form>
+  </dialog>
   <dialog id="change-password-dialog" class="member-dialog password-dialog" aria-labelledby="change-password-title">
     <div class="dialog-heading"><h2 id="change-password-title">Đổi mật khẩu</h2><button id="change-password-close" class="icon-button" type="button" aria-label="Đóng">×</button></div>
     <p>Khóa mã hóa hiện tại sẽ được bảo vệ bằng mật khẩu mới. Sau khi đổi, các thiết bị sẽ cần đăng nhập lại.</p>
