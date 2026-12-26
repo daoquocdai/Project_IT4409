@@ -72,9 +72,10 @@ func (h *Handler) Login(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, dto.TokenResponse{
-		AccessToken: result.AccessToken,
-		TokenType:   "Bearer",
-		UserID:      result.UserID,
+		AccessToken:     result.AccessToken,
+		TokenType:       "Bearer",
+		UserID:          result.UserID,
+		WrappedVaultKey: result.WrappedVaultKey,
 	})
 }
 

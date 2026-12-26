@@ -121,7 +121,7 @@ func (q *Queries) GetUserByExternalID(ctx context.Context, externalID pgtype.UUI
 }
 
 const getUserCredentialsByUsername = `-- name: GetUserCredentialsByUsername :one
-SELECT id, external_id, username, auth_credential_hash, created_at
+SELECT id, external_id, username, auth_credential_hash, created_at, auth_version, wrapped_vault_key
 FROM users
 WHERE username = $1 AND (delete_after IS NULL OR delete_after > now()) AND NOT erased
 `
@@ -132,6 +132,8 @@ type GetUserCredentialsByUsernameRow struct {
 	Username           string
 	AuthCredentialHash string
 	CreatedAt          pgtype.Timestamptz
+	AuthVersion        int64
+	WrappedVaultKey    []byte
 }
 
 func (q *Queries) GetUserCredentialsByUsername(ctx context.Context, username string) (GetUserCredentialsByUsernameRow, error) {
@@ -143,6 +145,8 @@ func (q *Queries) GetUserCredentialsByUsername(ctx context.Context, username str
 		&i.Username,
 		&i.AuthCredentialHash,
 		&i.CreatedAt,
+		&i.AuthVersion,
+		&i.WrappedVaultKey,
 	)
 	return i, err
 }

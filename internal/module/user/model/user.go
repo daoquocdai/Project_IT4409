@@ -18,6 +18,15 @@ type User struct {
 type Credentials struct {
 	User               User
 	AuthCredentialHash string
+	AuthVersion        int64
+	WrappedVaultKey    *WrappedVaultKey
+}
+
+// WrappedVaultKey holds an encrypted copy of the stable E2EE vault key.
+type WrappedVaultKey struct {
+	Version    int    `json:"version"`
+	Nonce      string `json:"nonce"`
+	Ciphertext string `json:"ciphertext"`
 }
 
 // AccountRegistration contains the normalized username, derived auth hash, and
@@ -39,6 +48,7 @@ type AuthParams struct {
 
 // LoginResult is returned after successful authentication with a signed JWT and public user ID.
 type LoginResult struct {
-	AccessToken string
-	UserID      string
+	AccessToken     string
+	UserID          string
+	WrappedVaultKey *WrappedVaultKey
 }

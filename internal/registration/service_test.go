@@ -38,6 +38,24 @@ func TestNewUsesEmailConfig(t *testing.T) {
 	}
 }
 
+func TestResetEmailIsDistinctAndRejectsInvalidCodes(t *testing.T) {
+	h := New(nil, &fakeRepo{}, config.EmailConfig{})
+	if err := h.SendPasswordResetOTP(context.Background(), "a@gmail.com", "123456"); err == nil {
+		t.Fatal("unconfigured mailer must fail")
+	}
+	if err := h.SendPasswordResetOTP(context.Background(), "a@gmail.com", "12\r\n56"); err == nil {
+		t.Fatal("malformed code must fail")
+	}
+	msg, err := mail.ReadMessage(strings.NewReader(passwordResetEmail("sender@gmail.com", "a@gmail.com", "123456")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := new(mime.WordDecoder).DecodeHeader(msg.Header.Get("Subject"))
+	if err != nil || !strings.Contains(decoded, "đặt lại mật khẩu") {
+		t.Fatal("incorrect reset email subject")
+	}
+}
+
 func (s *fakeSender) Send(_ context.Context, _ string, code string) error { s.code = code; return nil }
 
 func (r *fakeRepo) CreateAccount(_ context.Context, a model.AccountRegistration) (model.User, error) {

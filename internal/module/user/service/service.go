@@ -125,11 +125,18 @@ func (s *Service) Login(ctx context.Context, username, authCredential string) (m
 	if err := s.repository.CompleteLogin(ctx, credentials.User.ExternalID); err != nil {
 		return model.LoginResult{}, err
 	}
-	accessToken, err := s.tokens.Create(credentials.User.ExternalID)
+	var accessToken string
+	if versioned, ok := s.tokens.(interface {
+		CreateWithVersion(string, int64) (string, error)
+	}); ok {
+		accessToken, err = versioned.CreateWithVersion(credentials.User.ExternalID, credentials.AuthVersion)
+	} else {
+		accessToken, err = s.tokens.Create(credentials.User.ExternalID)
+	}
 	if err != nil {
 		return model.LoginResult{}, err
 	}
-	return model.LoginResult{AccessToken: accessToken, UserID: credentials.User.ExternalID}, nil
+	return model.LoginResult{AccessToken: accessToken, UserID: credentials.User.ExternalID, WrappedVaultKey: credentials.WrappedVaultKey}, nil
 }
 
 // validAuthCredential verifies that value is a canonical standard Base64 encoding of 32 bytes.

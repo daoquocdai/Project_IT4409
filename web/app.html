@@ -22,7 +22,7 @@
       <button type="button" id="rail-theme" title="Đổi sáng và tối" aria-label="Đổi sáng và tối"><svg aria-hidden="true" class="lucide lucide-moon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" /> </svg></button>
       <details class="account-menu">
         <summary title="Tài khoản" aria-label="Tài khoản"><span id="account-avatar" class="avatar avatar-own">M</span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></summary>
-        <div class="account-popover"><span class="account-copy"><small>Đang đăng nhập</small><strong id="current-username"></strong></span><a href="/">Trang chủ</a><button id="toggle-theme" type="button">Giao diện tối</button><button id="desktop-alerts" type="button">Bật thông báo trên máy</button><button id="logout-button" type="button" hidden>Đăng xuất</button><button id="delete-account" type="button">Xóa tài khoản</button></div>
+        <div class="account-popover"><span class="account-copy"><small>Đang đăng nhập</small><strong id="current-username"></strong></span><a href="/">Trang chủ</a><button id="change-password-open" type="button">Bảo mật · Đổi mật khẩu</button><button id="toggle-theme" type="button">Giao diện tối</button><button id="desktop-alerts" type="button">Bật thông báo trên máy</button><button id="logout-button" type="button" hidden>Đăng xuất</button><button id="delete-account" type="button">Xóa tài khoản</button></div>
       </details>
     </nav>
     <aside class="conversation-sidebar">
@@ -138,6 +138,18 @@
     <p id="notice" class="floating-message notice" role="status" aria-atomic="true" hidden></p>
     <p id="error" class="floating-message error" role="alert" aria-atomic="true" hidden></p>
   </div>
+  <dialog id="change-password-dialog" class="member-dialog password-dialog" aria-labelledby="change-password-title">
+    <div class="dialog-heading"><h2 id="change-password-title">Đổi mật khẩu</h2><button id="change-password-close" class="icon-button" type="button" aria-label="Đóng">×</button></div>
+    <p>Khóa mã hóa hiện tại sẽ được bảo vệ bằng mật khẩu mới. Sau khi đổi, các thiết bị sẽ cần đăng nhập lại.</p>
+    <form id="change-password-form">
+      <label for="change-current">Mật khẩu hiện tại</label><div class="password-control"><input id="change-current" name="current" type="password" autocomplete="current-password" required><button type="button" data-toggle="change-current" aria-label="Hiện mật khẩu hiện tại">Hiện</button></div>
+      <label for="change-new">Mật khẩu mới</label><div class="password-control"><input id="change-new" name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="1024" required><button type="button" data-toggle="change-new" aria-label="Hiện mật khẩu mới">Hiện</button></div>
+      <p id="change-password-hint" aria-live="polite">Mật khẩu mới cần ít nhất 8 ký tự và khác mật khẩu hiện tại.</p>
+      <label for="change-confirm">Xác nhận mật khẩu mới</label><div class="password-control"><input id="change-confirm" name="confirm" type="password" autocomplete="new-password" minlength="8" maxlength="1024" required><button type="button" data-toggle="change-confirm" aria-label="Hiện xác nhận mật khẩu">Hiện</button></div>
+      <p id="change-password-error" role="alert" hidden></p>
+      <div class="member-dialog-footer"><button type="button" id="change-password-cancel">Hủy</button><button type="submit" id="change-password-submit">Đổi mật khẩu</button></div>
+    </form>
+  </dialog>
   <dialog id="app-confirmation" class="member-dialog confirmation-dialog" aria-labelledby="confirmation-title" aria-describedby="confirmation-detail">
     <div class="confirmation-symbol" aria-hidden="true">!</div>
     <h2 id="confirmation-title"></h2>
@@ -287,6 +299,6 @@
     <header class="dialog-heading"><h2 id="message-tools-title"></h2><button id="close-message-tools" type="button" class="icon-button" aria-label="Đóng">×</button></header>
     <section id="message-tools-body"></section>
   </dialog>
-  <script src="/wasm_exec.js?v=20261009-v2" defer></script><script src="/e2ee-wasm.js?v=20261009-v2" defer></script><script src="/e2ee-state.js?v=20261009-v2" defer></script><script src="/e2ee.js?v=chat-reliability1" defer></script><script src="/realtime-core.js?v=workspace-tools1" defer></script><script src="/call-api.js?v=social1" defer></script><script src="/call-manager.js?v=call-controls1" defer></script><script src="/group-call-manager.js?v=hermes2" defer></script><script src="/voice-recorder.js?v=20261225-chat5" defer></script><script src="/social.js?v=hermes2" defer></script><script src="/conversation-tools.js?v=hermes2" defer></script><script src="/message-tools.js?v=hermes2" defer></script><script src="/app.js?v=hermes2" defer></script>
+  <script src="/wasm_exec.js?v=20261009-v2" defer></script><script src="/e2ee-wasm.js?v=20261009-v2" defer></script><script src="/e2ee-state.js?v=20261009-v2" defer></script><script src="/e2ee.js?v=chat-reliability1" defer></script><script src="/vault-key-wrap.js?v=1" defer></script><script src="/realtime-core.js?v=workspace-tools1" defer></script><script src="/call-api.js?v=social1" defer></script><script src="/call-manager.js?v=call-controls1" defer></script><script src="/group-call-manager.js?v=hermes2" defer></script><script src="/voice-recorder.js?v=20261225-chat5" defer></script><script src="/social.js?v=hermes2" defer></script><script src="/conversation-tools.js?v=hermes2" defer></script><script src="/message-tools.js?v=hermes2" defer></script><script src="/app.js?v=hermes2" defer></script><script src="/change-password.js?v=1" defer></script>
 </body>
 </html>

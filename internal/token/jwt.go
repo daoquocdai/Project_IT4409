@@ -30,6 +30,7 @@ type claims struct {
 	Subject   string `json:"sub"`
 	IssuedAt  int64  `json:"iat"`
 	ExpiresAt int64  `json:"exp"`
+	Version   int64  `json:"ver"`
 }
 
 // JWT creates and verifies HMAC-SHA256 access tokens with a fixed lifetime.
@@ -55,8 +56,15 @@ func NewJWT(secret string, lifetime time.Duration) (*JWT, error) {
 
 // Create issues a signed HS256 JWT whose subject claim is the authenticated user's public ID.
 func (j *JWT) Create(userID string) (string, error) {
+	return j.CreateWithVersion(userID, 0)
+}
+
+func (j *JWT) CreateWithVersion(userID string, version int64) (string, error) {
 	if userID == "" {
 		return "", ErrUserIDRequired
+	}
+	if version < 0 {
+		return "", ErrInvalidToken
 	}
 
 	now := time.Now().UTC()
@@ -68,6 +76,7 @@ func (j *JWT) Create(userID string) (string, error) {
 		Subject:   userID,
 		IssuedAt:  now.Unix(),
 		ExpiresAt: now.Add(j.lifetime).Unix(),
+		Version:   version,
 	})
 	if err != nil {
 		return "", err
@@ -79,6 +88,25 @@ func (j *JWT) Create(userID string) (string, error) {
 
 	encodedSignature := base64.RawURLEncoding.EncodeToString(j.sign(unsignedToken))
 	return unsignedToken + "." + encodedSignature, nil
+}
+
+// VerifyWithVersion returns the signed session version; tokens issued before
+// session versioning have version zero.
+func (j *JWT) VerifyWithVersion(value string) (string, int64, error) {
+	userID, err := j.Verify(value)
+	if err != nil {
+		return "", 0, err
+	}
+	parts := strings.Split(value, ".")
+	data, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", 0, ErrInvalidToken
+	}
+	var c claims
+	if json.Unmarshal(data, &c) != nil || c.Version < 0 {
+		return "", 0, ErrInvalidToken
+	}
+	return userID, c.Version, nil
 }
 
 // Verify checks the JWT structure, HS256 header, HMAC signature, and expiration,

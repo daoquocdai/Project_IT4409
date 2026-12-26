@@ -65,3 +65,19 @@ func TestIssueRejectsNonUUIDSubject(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestTicketPreservesSessionVersion(t *testing.T) {
+	service := NewService(&memoryRepository{values: make(map[string]string)}, 30*time.Second)
+	userID := uuid.NewString()
+	ticket, err := service.IssueWithVersion(context.Background(), userID, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, version, err := service.ConsumeWithVersion(context.Background(), ticket)
+	if err != nil || got != userID || version != 7 {
+		t.Fatalf("ticket version not preserved: %d %v", version, err)
+	}
+	if _, _, err := service.ConsumeWithVersion(context.Background(), ticket); !errors.Is(err, ErrInvalidTicket) {
+		t.Fatal("ticket was reusable")
+	}
+}

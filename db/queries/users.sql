@@ -8,7 +8,7 @@ VALUES (sqlc.arg(username), sqlc.arg(auth_credential_hash), sqlc.arg(kdf),
 RETURNING id, external_id, username, created_at;
 
 -- name: GetUserCredentialsByUsername :one
-SELECT id, external_id, username, auth_credential_hash, created_at
+SELECT id, external_id, username, auth_credential_hash, created_at, auth_version, wrapped_vault_key
 FROM users
 WHERE username = $1 AND (delete_after IS NULL OR delete_after > now()) AND NOT erased;
 

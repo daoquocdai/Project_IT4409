@@ -27,6 +27,7 @@ import (
 	userhandler "github.com/daoquocdai/chat-api/internal/module/user/handler"
 	userrepository "github.com/daoquocdai/chat-api/internal/module/user/repository"
 	userservice "github.com/daoquocdai/chat-api/internal/module/user/service"
+	"github.com/daoquocdai/chat-api/internal/passwordreset"
 	"github.com/daoquocdai/chat-api/internal/registration"
 	"github.com/daoquocdai/chat-api/internal/route"
 	"github.com/daoquocdai/chat-api/internal/token"
@@ -135,8 +136,15 @@ func run() error {
 	)
 	router.POST("/auth/verify-email", registrationHandler.Verify)
 	router.POST("/auth/resend-otp", registrationHandler.Resend)
+	resetHandler := &passwordreset.Handler{DB: pool, Redis: redisClient, Sender: registrationHandler, Secret: []byte(cfg.Email.OTPSecret)}
+	router.POST("/auth/forgot-password", resetHandler.Start)
+	router.POST("/auth/verify-reset-otp", resetHandler.Verify)
+	router.POST("/auth/resend-reset-otp", resetHandler.Resend)
+	router.POST("/auth/reset-password", resetHandler.Reset)
 
 	accounts := router.Group("", authmiddleware.RequireAuthentication(jwtManager, profiles.Active))
+	passwordChangeHandler := &userhandler.PasswordChangeHandler{Changer: userservice.PasswordChanger{Repository: userRepository}, EmailRepository: userRepository, Notifier: registrationHandler, Redis: redisClient}
+	accounts.PUT("/account/password", passwordChangeHandler.Change)
 	tools.PublishActivity = messageService.PublishMessage
 	tools.Register(accounts)
 	accounts.POST("/contacts/:peer/:action", profiles.Change)

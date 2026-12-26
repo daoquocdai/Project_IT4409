@@ -45,6 +45,9 @@ type Handler struct {
 	secret []byte
 }
 
+// MailReady reports whether the Gmail configuration can be used for sending.
+func (h *Handler) MailReady() bool { return h.sender != nil }
+
 // New leaves registration unavailable until all Gmail credentials and an independent OTP secret are configured.
 func New(r *redis.Client, repo repository, email config.EmailConfig) *Handler {
 	h := &Handler{redis: r, repo: repo, secret: []byte(email.OTPSecret)}
@@ -260,6 +263,32 @@ func (h *Handler) Resend(c *gin.Context) {
 type gmailSender struct{ clientID, clientSecret, refresh, from string }
 
 func (s *gmailSender) Send(ctx context.Context, to, code string) error {
+	return s.sendMessage(ctx, to, verificationEmail(s.from, to, code))
+}
+
+// SendPasswordResetOTP reuses the configured Gmail sender for a distinct reset email.
+// Callers must implement their own OTP lifetime, rate limiting and account checks.
+func (h *Handler) SendPasswordResetOTP(ctx context.Context, to, code string) error {
+	if len(code) != 6 || strings.Trim(code, "0123456789") != "" {
+		return errors.New("invalid verification code")
+	}
+	s, ok := h.sender.(*gmailSender)
+	if !ok {
+		return errors.New("email verification is not configured")
+	}
+	return s.sendMessage(ctx, to, passwordResetEmail(s.from, to, code))
+}
+
+// SendPasswordChangeNotification sends no password or credential to the recipient.
+func (h *Handler) SendPasswordChangeNotification(ctx context.Context, to string, changedAt time.Time) error {
+	s, ok := h.sender.(*gmailSender)
+	if !ok {
+		return errors.New("email verification is not configured")
+	}
+	return s.sendMessage(ctx, to, passwordChangeEmail(s.from, to, changedAt))
+}
+
+func (s *gmailSender) sendMessage(ctx context.Context, to, msg string) error {
 	if _, err := normalizeEmail(to); err != nil {
 		return err
 	}
@@ -274,7 +303,6 @@ func (s *gmailSender) Send(ctx context.Context, to, code string) error {
 	if err != nil {
 		return err
 	}
-	msg := verificationEmail(s.from, to, code)
 	_, err = svc.Users.Messages.Send("me", &gmail.Message{Raw: base64.RawURLEncoding.EncodeToString([]byte(msg))}).Context(ctx).Do()
 	return err
 }

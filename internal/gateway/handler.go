@@ -18,11 +18,12 @@ type TicketConsumer interface {
 }
 
 type Handler struct {
-	AccountActive func(context.Context, string) (bool, error)
-	hub           *Hub
-	jwt           *token.JWT
-	tickets       TicketConsumer
-	origins       []string
+	AccountActive  func(context.Context, string) (bool, error)
+	AccountSession func(context.Context, string, int64) (bool, error)
+	hub            *Hub
+	jwt            *token.JWT
+	tickets        TicketConsumer
+	origins        []string
 }
 
 func NewHandler(hub *Hub, jwt *token.JWT, tickets TicketConsumer, origins []string) *Handler {
@@ -40,7 +41,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer stopCancel()
 	defer cancel()
 	r = r.WithContext(ctx)
-	userID, err := h.authenticate(r)
+	userID, version, err := h.authenticate(r)
 	if err != nil {
 		if errors.Is(err, wsticket.ErrInvalidTicket) || errors.Is(err, errUnauthorized) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -54,8 +55,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if h.AccountActive != nil {
-		active, checkErr := h.AccountActive(ctx, userID)
+	check := func() (bool, error) {
+		if h.AccountSession != nil {
+			return h.AccountSession(ctx, userID, version)
+		}
+		if h.AccountActive != nil {
+			return h.AccountActive(ctx, userID)
+		}
+		return true, nil
+	}
+	if h.AccountActive != nil || h.AccountSession != nil {
+		active, checkErr := check()
 		if checkErr != nil {
 			http.Error(w, "temporarily unavailable", 503)
 			return
@@ -75,7 +85,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	closed := conn.CloseRead(ctx).Done()
-	if h.AccountActive == nil {
+	if h.AccountActive == nil && h.AccountSession == nil {
 		<-closed
 	} else {
 		ticker := time.NewTicker(5 * time.Second)
@@ -86,7 +96,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			case <-closed:
 				break watch
 			case <-ticker.C:
-				active, err := h.AccountActive(ctx, userID)
+				active, err := check()
 				if err != nil || !active {
 					_ = conn.CloseNow()
 					break watch
@@ -99,26 +109,32 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 var errUnauthorized = errors.New("unauthorized")
 
-func (h *Handler) authenticate(r *http.Request) (string, error) {
+func (h *Handler) authenticate(r *http.Request) (string, int64, error) {
 	if header := r.Header.Get("Authorization"); header != "" {
 		parts := strings.Fields(header)
 		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-			return "", errUnauthorized
+			return "", 0, errUnauthorized
 		}
-		userID, err := h.jwt.Verify(parts[1])
+		userID, version, err := h.jwt.VerifyWithVersion(parts[1])
 		if err != nil {
-			return "", errUnauthorized
+			return "", 0, errUnauthorized
 		}
-		return userID, nil
+		return userID, version, nil
 	}
 	if h.tickets == nil {
-		return "", errUnauthorized
+		return "", 0, errUnauthorized
 	}
 	ticket := r.URL.Query().Get("ticket")
 	if ticket == "" {
-		return "", errUnauthorized
+		return "", 0, errUnauthorized
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
-	return h.tickets.Consume(ctx, ticket)
+	if consumer, ok := h.tickets.(interface {
+		ConsumeWithVersion(context.Context, string) (string, int64, error)
+	}); ok {
+		return consumer.ConsumeWithVersion(ctx, ticket)
+	}
+	userID, err := h.tickets.Consume(ctx, ticket)
+	return userID, 0, err
 }

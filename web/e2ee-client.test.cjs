@@ -450,6 +450,27 @@ function server(accounts) {
     loseNextMessageReply() { loseMessageReply = true; }, failNextBackup() { failBackup = true; } };
 }
 
+test("a wrapped existing vault key preserves encrypted history with a newly derived password key", { timeout: 300000 }, async () => {
+  require("./wasm_exec.js");
+  const { wrap, unwrap } = require("./vault-key-wrap.js");
+  const alice = await MiniHermesE2EEClient.createAccount("alice", "Alice old password!");
+  const bob = await MiniHermesE2EEClient.createAccount("bob", "Bob old password!");
+  const api = server(new Map([[A, alice], [B, bob]]));
+  const original = MiniHermesE2EEClient.create({ apiURL:"https://chat.test", userID:A, username:"alice", vaultKey:alice.vault_key, request:api.request(A) });
+  await original.start();
+  const sent = await original.send(toB(), "message before password change");
+  const next = await MiniHermesE2EEClient.deriveCredentials("alice", "Alice new password!", alice.kdf);
+  assert.notEqual(next.auth_credential, alice.auth_credential);
+  assert.notEqual(next.vault_key, alice.vault_key);
+  const record = await wrap(A, next.vault_key, alice.vault_key);
+  const stableVaultKey = await unwrap(A, next.vault_key, record);
+  const restored = MiniHermesE2EEClient.create({ apiURL:"https://chat.test", userID:A, username:"alice", vaultKey:stableVaultKey, request:api.request(A) });
+  await restored.start();
+  assert.equal((await restored.receive(toB(), sent)).plaintext, "message before password change");
+  assert.equal(restored.fingerprint, original.fingerprint);
+  await assert.rejects(unwrap(A, alice.vault_key, record));
+});
+
 test("fixed multi-device sessions, concurrent initialization, password recovery and exact retries", { timeout: 300000 }, async () => {
   require("./wasm_exec.js");
   const alice = await MiniHermesE2EEClient.createAccount("alice", "Alice portable password!");

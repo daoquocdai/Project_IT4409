@@ -3396,11 +3396,13 @@ async function restoreAuthenticatedSession() {
   const version = state.sessionVersion, token = state.token;
   await loadUsers();
   if (!currentSessionMatches(version, token)) return;
-  await startE2EE();
+  let e2eeWarning = "";
+  try { await startE2EE(); }
+  catch (_) { e2eeWarning = "Không thể mở khóa mã hóa. Tin nhắn E2EE có thể không đọc hoặc gửi được; hãy giữ thiết bị còn đăng nhập và mật khẩu cũ nếu có."; }
   if (!currentSessionMatches(version, token)) return;
   cacheSession();
   showChatView();
-  showNotice("");
+  showNotice(e2eeWarning);
   await loadThreads();
   await refreshNotifications();
   if (currentSessionMatches(version, token)) void connectWebSocket();
@@ -3414,6 +3416,10 @@ async function finishLogin(username, credential, expectedVersion) {
   const userID = decodeSubject(response.access_token);
   if (!userID || response.user_id !== userID || !MiniHermesE2EEClient.validKey(credential.vault_key)) {
     throw new Error("Thông tin đăng nhập không hợp lệ.");
+  }
+  if (response.wrapped_vault_key) {
+    try { credential = { ...credential, vault_key: await MiniHermesVaultKeyWrap.unwrap(userID, credential.vault_key, response.wrapped_vault_key) }; }
+    catch (_) { /* The old vault may be inaccessible following a Gmail reset. */ }
   }
   clearSession();
   state.token = response.access_token;

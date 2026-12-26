@@ -53,9 +53,9 @@ func run() error {
 	}
 	defer pool.Close()
 	handler := gateway.NewHandler(hub, jwt, tickets, cfg.WSOrigins)
-	handler.AccountActive = func(ctx context.Context, id string) (bool, error) {
+	handler.AccountSession = func(ctx context.Context, id string, version int64) (bool, error) {
 		var active bool
-		err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM users WHERE external_id=$1 AND delete_after IS NULL)`, id).Scan(&active)
+		err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM users WHERE external_id=$1 AND delete_after IS NULL AND auth_version=$2)`, id, version).Scan(&active)
 		return active, err
 	}
 	server := &http.Server{Addr: cfg.WSAddress, Handler: gatewayRoutes(handler), ReadHeaderTimeout: 5 * time.Second}

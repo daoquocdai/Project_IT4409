@@ -25,6 +25,42 @@ func New(pool *pgxpool.Pool) *PostgresRepository {
 	return &PostgresRepository{pool: pool, queries: sqlc.New(pool)}
 }
 
+// PasswordChangeHash retrieves only active account credentials for a password change.
+func (r *PostgresRepository) PasswordChangeHash(ctx context.Context, userID string) (string, error) {
+	var hash string
+	err := r.pool.QueryRow(ctx, `SELECT auth_credential_hash FROM users WHERE external_id=$1 AND NOT erased AND delete_after IS NULL`, userID).Scan(&hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", model.ErrUserNotFound
+	}
+	return hash, err
+}
+
+func (r *PostgresRepository) PasswordChangeEmail(ctx context.Context, userID string) (string, error) {
+	var email *string
+	err := r.pool.QueryRow(ctx, `SELECT email FROM users WHERE external_id=$1 AND NOT erased AND delete_after IS NULL`, userID).Scan(&email)
+	if err != nil {
+		return "", err
+	}
+	if email == nil {
+		return "", nil
+	}
+	return *email, nil
+}
+
+// CommitPasswordChange atomically stores the bcrypt hash and encrypted stable vault key.
+// The version increment only becomes session revocation once all authentication paths check it.
+func (r *PostgresRepository) CommitPasswordChange(ctx context.Context, userID, expectedHash, newHash string, wrapper model.WrappedVaultKey) (bool, error) {
+	encoded, err := json.Marshal(wrapper)
+	if err != nil {
+		return false, err
+	}
+	result, err := r.pool.Exec(ctx, `UPDATE users SET auth_credential_hash=$1, wrapped_vault_key=$2, auth_version=auth_version+1 WHERE external_id=$3 AND auth_credential_hash=$4 AND NOT erased AND delete_after IS NULL`, newHash, encoded, userID, expectedHash)
+	if err != nil {
+		return false, err
+	}
+	return result.RowsAffected() == 1, nil
+}
+
 // CreateAccount inserts a new user record together with its initial E2EE one-time prekeys
 // in a single database transaction, mapping unique username conflicts to model.ErrUsernameTaken.
 func (r *PostgresRepository) CreateAccount(ctx context.Context, registration model.AccountRegistration) (model.User, error) {
@@ -115,9 +151,18 @@ func (r *PostgresRepository) GetCredentialsByUsername(
 		return model.Credentials{}, err
 	}
 
+	var wrapper *model.WrappedVaultKey
+	if len(user.WrappedVaultKey) > 0 {
+		wrapper = new(model.WrappedVaultKey)
+		if err := json.Unmarshal(user.WrappedVaultKey, wrapper); err != nil {
+			return model.Credentials{}, err
+		}
+	}
 	return model.Credentials{
 		User:               toModel(user.ID, user.ExternalID, user.Username, user.CreatedAt),
 		AuthCredentialHash: user.AuthCredentialHash,
+		AuthVersion:        user.AuthVersion,
+		WrappedVaultKey:    wrapper,
 	}, nil
 }
 

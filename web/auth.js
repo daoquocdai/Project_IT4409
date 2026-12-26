@@ -77,6 +77,10 @@
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, auth_credential: credential.auth_credential }),
     });
+    if (response.wrapped_vault_key) {
+      try { credential = { ...credential, vault_key: await MiniHermesVaultKeyWrap.unwrap(response.user_id, credential.vault_key, response.wrapped_vault_key) }; }
+      catch (_) { /* A Gmail reset may leave the old E2EE vault inaccessible. */ }
+    }
     saveSession(response, username, credential);
   }
   // Ensures the Go WASM crypto module and E2EE client helper are ready before submitting.
@@ -89,6 +93,8 @@
 
   const query = new URLSearchParams(location.search);
   if (query.get("logged_out") === "1") show(notice, "Bạn đã đăng xuất an toàn.");
+  if (query.get("password_reset") === "1") show(notice, "Đã đặt lại mật khẩu. Khóa mã hóa cũ không được khôi phục bằng mật khẩu mới.");
+  if (query.get("password_changed") === "1") show(notice, "Đã đổi mật khẩu. Vui lòng đăng nhập lại.");
   if (query.get("deletion") === "1") show(notice, "Đã yêu cầu xóa tài khoản. Đăng nhập lại trong 30 ngày để hủy yêu cầu.");
 
   form.addEventListener("submit", async (event) => {

@@ -101,9 +101,10 @@ type UserSummaryResponse struct {
 
 // TokenResponse is returned by the login endpoint with a Bearer JWT and public user ID.
 type TokenResponse struct {
-	AccessToken string `json:"access_token"`
-	TokenType   string `json:"token_type"`
-	UserID      string `json:"user_id"`
+	AccessToken     string                 `json:"access_token"`
+	TokenType       string                 `json:"token_type"`
+	UserID          string                 `json:"user_id"`
+	WrappedVaultKey *model.WrappedVaultKey `json:"wrapped_vault_key,omitempty"`
 }
 
 // ToUserResponse maps a domain User to a UserResponse payload.

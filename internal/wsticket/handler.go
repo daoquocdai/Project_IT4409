@@ -34,7 +34,15 @@ func (h *Handler) Issue(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), h.limit)
 	defer cancel()
-	ticket, err := h.issuer.Issue(ctx, userID)
+	var ticket string
+	var err error
+	if issuer, ok := h.issuer.(interface {
+		IssueWithVersion(context.Context, string, int64) (string, error)
+	}); ok {
+		ticket, err = issuer.IssueWithVersion(ctx, userID, middleware.AuthenticatedVersion(c))
+	} else {
+		ticket, err = h.issuer.Issue(ctx, userID)
+	}
 	if err != nil {
 		if errors.Is(err, ErrInvalidUser) {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})

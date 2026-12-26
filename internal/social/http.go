@@ -55,7 +55,7 @@ func fail(c *gin.Context, err error) {
 func (h Handler) Active(c *gin.Context) {
 	actor, _ := middleware.AuthenticatedUserID(c)
 	var active bool
-	err := h.Pool.QueryRow(c.Request.Context(), `SELECT EXISTS(SELECT FROM users WHERE external_id=$1 AND delete_after IS NULL)`, actor).Scan(&active)
+	err := h.Pool.QueryRow(c.Request.Context(), `SELECT EXISTS(SELECT FROM users WHERE external_id=$1 AND delete_after IS NULL AND auth_version=$2)`, actor, middleware.AuthenticatedVersion(c)).Scan(&active)
 	if err != nil {
 		fail(c, err)
 		c.Abort()
@@ -209,7 +209,7 @@ func (h Handler) Cleanup(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		_, err := h.Pool.Exec(ctx, `WITH expired AS (
- UPDATE users SET erased=true,username=' deleted '||external_id::text,auth_credential_hash='!',account_vault='{}',kdf='{}',public_bundle='{}',avatar=NULL,avatar_version=NULL,email=NULL,email_verified_at=NULL
+ UPDATE users SET erased=true,username=' deleted '||external_id::text,auth_credential_hash='!',account_vault='{}',kdf='{}',public_bundle='{}',wrapped_vault_key=NULL,avatar=NULL,avatar_version=NULL,email=NULL,email_verified_at=NULL
  WHERE NOT erased AND delete_after<=now() RETURNING id),
  keys AS (DELETE FROM prekeys WHERE user_id IN (SELECT id FROM expired)),
  backups AS (DELETE FROM e2ee_epoch_backups WHERE user_id IN (SELECT id FROM expired)),
