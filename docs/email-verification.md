@@ -14,7 +14,8 @@ Trên Render, thêm **vào API service** các biến `MINI_HERMES_GMAIL_CLIENT_I
 
 1. Trình duyệt tạo thông tin xác thực dẫn xuất và dữ liệu E2EE, gửi cùng địa chỉ Gmail đến `POST /auth/register`.
 2. API kiểm tra đầu vào, băm thông tin xác thực, lưu thông tin đăng ký tạm trong Redis trong tối đa 5 phút, lưu mã OTP dưới dạng HMAC và gửi mã qua Gmail API. Mật khẩu gốc không được gửi đến API.
-3. `POST /auth/verify-email` nhận `verification_id` và `code`. Mã sai được phép thử tối đa 5 lần; mã đúng bị tiêu thụ một lần trước khi tạo tài khoản. Nếu tạo tài khoản thất bại, cần bắt đầu đăng ký lại.
-4. `POST /auth/resend-otp` nhận `verification_id`; mỗi yêu cầu gửi lại cách nhau ít nhất 60 giây, không gia hạn thời hạn 5 phút ban đầu. Giới hạn gửi theo địa chỉ là 5 lần mỗi giờ. Mở lại hoặc tải lại trang sẽ mất phiên đăng ký tạm trên trình duyệt; cần đăng ký lại.
+3. Sau khi nhập mã, trình duyệt dùng `POST /auth/registration-profiles` và `POST /auth/registration-password-check` để hỗ trợ cảnh báo mật khẩu trùng với tài khoản dùng chung Gmail. Các API chỉ trả thông tin sau khi xác minh OTP; chỉ credential dẫn xuất, không phải mật khẩu gốc, được gửi lên. Cảnh báo này không phải ràng buộc bảo mật bắt buộc. Xem [đăng ký Gmail dùng chung](shared-email-registration.md).
+4. `POST /auth/verify-email` nhận `verification_id` và `code`. Mã sai được phép thử tối đa 5 lần; mã đúng bị tiêu thụ một lần trước khi tạo tài khoản. Nếu tạo tài khoản thất bại, cần bắt đầu đăng ký lại.
+5. `POST /auth/resend-otp` nhận `verification_id`; mỗi yêu cầu gửi lại cách nhau ít nhất 60 giây, không gia hạn thời hạn 5 phút ban đầu. Giới hạn gửi theo địa chỉ là 5 lần mỗi giờ. Mở lại hoặc tải lại trang sẽ mất phiên đăng ký tạm trên trình duyệt; cần đăng ký lại.
 
 Các giới hạn theo email không thay thế giới hạn theo IP ở lớp reverse proxy/WAF. Trước khi mở công khai, cấu hình giới hạn lưu lượng bổ sung, giám sát hạn mức Gmail, chính sách OAuth và sao lưu cơ sở dữ liệu. Dữ liệu đăng ký tạm và HMAC phụ thuộc khả năng bảo vệ Redis; chỉ cấp quyền truy cập Redis cho các dịch vụ tin cậy.

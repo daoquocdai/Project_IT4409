@@ -39,9 +39,12 @@
         <button id="register-button" class="button button-primary auth-submit" type="submit">Gửi mã xác thực</button>
       </form>
       <form id="verify-form" hidden>
-        <p>Nhập mã 6 chữ số đã gửi đến Gmail của bạn. Mã có hiệu lực tối đa 5 phút.</p>
+        <p>Nếu thông tin đăng ký hợp lệ, hãy nhập mã 6 chữ số được gửi đến Gmail của bạn. Mã có hiệu lực tối đa 5 phút.</p>
         <label for="verify-code">Mã xác thực</label>
         <input id="verify-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        <label for="verify-password">Nhập lại mật khẩu đăng ký</label>
+        <input id="verify-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="1024" required>
+        <p class="field-help">Mật khẩu gốc chỉ được xử lý trên thiết bị. Cảnh báo trùng giúp bạn chọn mật khẩu khác nhưng không phải ràng buộc bảo mật bắt buộc.</p>
         <p id="verify-error" class="form-message error" role="alert" hidden></p>
         <button id="verify-button" class="button button-primary auth-submit" type="submit">Xác thực và tạo tài khoản</button>
         <button id="resend-button" class="button button-ghost" type="button">Gửi lại mã</button>
@@ -54,6 +57,6 @@
   <script src="/wasm_exec.js?v=20261009-v2" defer></script>
   <script src="/e2ee-wasm.js?v=20261009-v2" defer></script>
   <script src="/e2ee.js?v=20261009-v2" defer></script>
-  <script src="/auth.js?v=hermes2" defer></script>
+  <script src="/auth.js?v=shared-email2" defer></script>
 </body>
 </html>

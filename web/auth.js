@@ -126,7 +126,7 @@
         passwordInput.value = "";
         form.hidden = true;
         document.querySelector("#verify-form").hidden = false;
-        show(notice, "Đã gửi mã xác thực. Vui lòng kiểm tra Gmail.");
+        show(notice, "Nếu thông tin đăng ký hợp lệ, mã xác thực sẽ được gửi đến Gmail của bạn. Hãy kiểm tra cả thư rác.");
         document.querySelector("#verify-code").focus();
         return;
       } else {
@@ -157,17 +157,33 @@
       const submit = document.querySelector("#verify-button"); submit.disabled = true; show(verifyError, "");
       let created = false;
       try {
+        const password = verifyForm.elements.password.value;
+        const derived = await MiniHermesE2EEClient.deriveCredentials(pendingRegistration.username, password, pendingRegistration.account.kdf);
+        if (derived.auth_credential !== pendingRegistration.account.auth_credential) throw Object.assign(new Error("Mật khẩu nhập lại không khớp mật khẩu đăng ký."), {passwordMismatch:true});
+        const verification = {verification_id:pendingRegistration.id, code:verifyForm.elements.code.value};
+        const profileResult = await request("/auth/registration-profiles", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(verification)});
+        if (!Array.isArray(profileResult.profiles)) throw new Error("Không thể kiểm tra mật khẩu. Vui lòng thử lại.");
+        if (profileResult.profiles.length) {
+          const candidates = Object.create(null);
+          for (const profile of profileResult.profiles) candidates[profile.username] = (await MiniHermesE2EEClient.deriveCredentials(profile.username,password,profile.kdf)).auth_credential;
+          const check = await request("/auth/registration-password-check", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...verification,candidates})});
+          if (check.duplicate) {
+            pendingRegistration=null; verifyForm.reset(); verifyForm.hidden=true; form.hidden=false;
+            show(notice, ""); show(error, "Mật khẩu đã được dùng với Gmail này. Vui lòng nhập mật khẩu khác và đăng ký lại.");
+            form.elements.password.focus(); return;
+          }
+        }
         await request("/auth/verify-email", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({verification_id:pendingRegistration.id, code:verifyForm.elements.code.value}) });
         created = true;
         await login(pendingRegistration.username, pendingRegistration.account);
         pendingRegistration = null; location.replace("/app");
       } catch (failure) {
-        show(verifyError, created ? "Đã tạo tài khoản. Hãy quay lại trang đăng nhập." : failure.status === 400 ? "Mã không đúng hoặc đã hết hạn. Hãy thử lại hoặc đăng ký lại." : friendlyError(failure));
-      } finally { submit.disabled = false; }
+        show(verifyError, created ? "Đã tạo tài khoản. Hãy quay lại trang đăng nhập." : failure.passwordMismatch ? failure.message : failure.status === 400 ? "Mã không đúng hoặc đã hết hạn. Hãy thử lại hoặc đăng ký lại." : friendlyError(failure));
+      } finally { verifyForm.elements.password.value = ""; submit.disabled = false; }
     });
     document.querySelector("#resend-button").addEventListener("click", async (event) => {
       if (!pendingRegistration) return; event.currentTarget.disabled=true; show(verifyError, "");
-      try { await request("/auth/resend-otp", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({verification_id:pendingRegistration.id})}); show(notice,"Đã gửi lại mã. Thời hạn ban đầu không thay đổi."); }
+      try { await request("/auth/resend-otp", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({verification_id:pendingRegistration.id})}); show(notice,"Nếu thông tin đăng ký hợp lệ, mã sẽ được gửi lại. Thời hạn ban đầu không thay đổi."); }
       catch (failure) { show(verifyError,friendlyError(failure)); } finally { event.currentTarget.disabled=false; }
     });
     document.querySelector("#restart-button").addEventListener("click", () => { pendingRegistration=null;verifyForm.reset();verifyForm.hidden=true;form.hidden=false;show(notice,"");show(verifyError,"");form.elements.username.focus(); });

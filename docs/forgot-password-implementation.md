@@ -4,11 +4,11 @@
 
 Luồng được triển khai để xác thực Gmail, không cần thiết bị đang đăng nhập và không thu hồi các phiên hiện tại, theo yêu cầu người dùng. Chưa xác minh gửi email Gmail thật hoặc kiểm thử toàn bộ trình duyệt với dữ liệu E2EE thật.
 
-Mật khẩu mới chỉ đổi thông tin xác thực đăng nhập. Khóa vault và epoch backup cũ được giữ nguyên, nhưng mật khẩu mới tạo ra khóa vault khác: thiết bị đăng nhập mới có thể không mở được vault, đọc hoặc gửi được tin E2EE. Người dùng được cảnh báo trước khi xác nhận. Các thiết bị đang đăng nhập vẫn giữ phiên và khóa trong bộ nhớ theo trạng thái hiện tại. Không bật lại hay xóa khóa cũ. Chưa có cơ chế khôi phục E2EE bằng mật khẩu cũ sau reset.
+Mật khẩu mới chỉ đổi thông tin xác thực đăng nhập. Khóa vault và epoch backup cũ được giữ nguyên, nhưng mật khẩu mới tạo ra khóa vault khác: thiết bị đăng nhập mới có thể không mở được vault, đọc hoặc gửi được tin E2EE. Nếu còn mật khẩu từng dùng để mở vault, giao diện đổi mật khẩu có thể thử khôi phục và xác minh vault trước khi bọc lại khóa. Nếu không có mật khẩu hoặc khóa phù hợp, dữ liệu E2EE cũ có thể không khôi phục được; hệ thống không tự ghi đè vault cũ.
 
 ## Luồng
 
-1. `POST /auth/forgot-password` nhận `{"email":"...@gmail.com"}` và trả `{"verification_id":"...","expires_in":300}` cho cả email có và không có tài khoản. Mã 6 chữ số được gửi qua Gmail nếu email đã xác minh.
+1. `POST /auth/forgot-password` nhận `{"username":"...","email":"...@gmail.com"}` và trả `{"verification_id":"...","expires_in":300}` cho cả thông tin đúng và không đúng. Mã 6 chữ số được gửi nếu tên tài khoản khớp Gmail đã xác minh. Request cũ chỉ có email tiếp tục hoạt động khi Gmail thuộc đúng một tài khoản đủ điều kiện.
 2. `POST /auth/verify-reset-otp` nhận `{"verification_id":"...","code":"123456"}`. Nếu mã đúng, trả `reset_token`, `expires_in`, `username`, `kdf`; token ngẫu nhiên 32 byte sống 10 phút và không lưu vào localStorage.
 3. `POST /auth/resend-reset-otp` nhận `{"verification_id":"..."}`, thay mã nhưng không gia hạn thời hạn 5 phút. Khoảng cách gửi tối thiểu 60 giây.
 4. Trình duyệt dùng WASM dẫn xuất credential từ mật khẩu mới và KDF hiện có, sau đó `POST /auth/reset-password` với `{"reset_token":"...","auth_credential":"..."}`. PostgreSQL cập nhật bcrypt hash credential; không gửi mật khẩu gốc lên server.

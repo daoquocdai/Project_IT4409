@@ -139,4 +139,27 @@ func TestIntegrationResetWithIsolatedPostgres(t *testing.T) {
 	if unknown.Code != 202 {
 		t.Fatalf("unknown email disclosed: %d", unknown.Code)
 	}
+	_, err = db.Exec(ctx, `INSERT INTO users(external_id,username,email,email_verified_at,auth_credential_hash,kdf,account_vault) VALUES ('22222222-2222-4222-8222-222222222222','bob','alice@gmail.com',now(),$1,'{}','{}')`, stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ body, want string }{
+		{`{"email":"alice@gmail.com"}`, ""},
+		{`{"email":"alice@gmail.com","username":"alice"}`, "11111111-1111-4111-8111-111111111111"},
+		{`{"email":"alice@gmail.com","username":"bob"}`, "22222222-2222-4222-8222-222222222222"},
+	} {
+		w := sendRequest(h.Start, tc.body)
+		if w.Code != 202 {
+			t.Fatalf("shared email start: %d", w.Code)
+		}
+		var challenge struct {
+			ID string `json:"verification_id"`
+		}
+		if json.Unmarshal(w.Body.Bytes(), &challenge) != nil {
+			t.Fatal("invalid response")
+		}
+		if got := redisClient.HGet(ctx, "reset:otp:"+h.mac(challenge.ID), "user").Val(); got != tc.want {
+			t.Fatalf("wrong account selected: %q", got)
+		}
+	}
 }

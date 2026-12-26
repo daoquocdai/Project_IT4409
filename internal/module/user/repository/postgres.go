@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // PostgresRepository persists and queries user accounts in PostgreSQL using sqlc-generated queries.
@@ -47,12 +48,62 @@ func (r *PostgresRepository) PasswordChangeEmail(ctx context.Context, userID str
 	return *email, nil
 }
 
-// RegistrationAvailable checks both unique identities; the constraints on
-// account creation remain authoritative when requests race.
+// RegistrationAvailable checks the unique username; verified emails may be shared.
 func (r *PostgresRepository) RegistrationAvailable(ctx context.Context, username, email string) (bool, error) {
 	var taken bool
-	err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE username=$1 OR lower(email)=lower($2))`, username, email).Scan(&taken)
+	err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE username=$1)`, username).Scan(&taken)
 	return !taken, err
+}
+
+// RegistrationProfiles is called only after the caller proves control of the email.
+func (r *PostgresRepository) RegistrationProfiles(ctx context.Context, email string) ([]model.AuthParams, error) {
+	rows, err := r.pool.Query(ctx, `SELECT username,kdf FROM users WHERE lower(email)=lower($1) AND email_verified_at IS NOT NULL AND NOT erased AND delete_after IS NULL ORDER BY username LIMIT 51`, email)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	profiles := make([]model.AuthParams, 0)
+	for rows.Next() {
+		var p model.AuthParams
+		var kdf []byte
+		if err = rows.Scan(&p.Username, &kdf); err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(kdf, &p.KDF); err != nil {
+			return nil, err
+		}
+		profiles = append(profiles, p)
+		if len(profiles) > 50 {
+			return nil, errors.New("too many accounts for advisory check")
+		}
+	}
+	return profiles, rows.Err()
+}
+
+// RegistrationPasswordMatches compares derived credentials without receiving
+// raw passwords or returning password hashes. It is an advisory UI check.
+func (r *PostgresRepository) RegistrationPasswordMatches(ctx context.Context, email string, candidates map[string]string) (bool, error) {
+	rows, err := r.pool.Query(ctx, `SELECT username,auth_credential_hash FROM users WHERE lower(email)=lower($1) AND email_verified_at IS NOT NULL AND NOT erased AND delete_after IS NULL ORDER BY username LIMIT 51`, email)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	count := 0
+	matched := false
+	for rows.Next() {
+		var username, hash string
+		if err = rows.Scan(&username, &hash); err != nil {
+			return false, err
+		}
+		count++
+		if count > 50 {
+			return false, errors.New("too many accounts for advisory check")
+		}
+		if candidate, ok := candidates[username]; ok && bcrypt.CompareHashAndPassword([]byte(hash), []byte(candidate)) == nil {
+			matched = true
+		}
+	}
+	return matched, rows.Err()
 }
 
 // CommitPasswordChange atomically stores the bcrypt hash and encrypted stable vault key.

@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/daoquocdai/chat-api/internal/module/user/model"
 	"github.com/gin-gonic/gin"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/crypto/bcrypt"
@@ -76,7 +76,8 @@ func failure(c *gin.Context) { c.JSON(503, gin.H{"error": "service unavailable"}
 // Start returns the same response for known and unknown Gmail addresses.
 func (h *Handler) Start(c *gin.Context) {
 	var req struct {
-		Email string `json:"email"`
+		Email    string `json:"email"`
+		Username string `json:"username"`
 	}
 	if !input(c, &req) {
 		return
@@ -86,6 +87,14 @@ func (h *Handler) Start(c *gin.Context) {
 	if e != nil || a.Address != email || !strings.HasSuffix(email, "@gmail.com") || len(email) > 254 {
 		c.JSON(400, gin.H{"error": "invalid email"})
 		return
+	}
+	username := ""
+	if strings.TrimSpace(req.Username) != "" {
+		username, e = model.NormalizeUsername(req.Username)
+		if e != nil {
+			c.JSON(400, gin.H{"error": "invalid request"})
+			return
+		}
 	}
 	if len(h.Secret) < 32 || h.Sender == nil || !h.Sender.MailReady() {
 		failure(c)
@@ -108,10 +117,29 @@ func (h *Handler) Start(c *gin.Context) {
 		return
 	}
 	var user, previousHash string
-	e = h.DB.QueryRow(ctx, `SELECT external_id::text,auth_credential_hash FROM users WHERE lower(email)=$1 AND email_verified_at IS NOT NULL AND NOT erased AND delete_after IS NULL`, email).Scan(&user, &previousHash)
-	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+	rows, e := h.DB.Query(ctx, `SELECT external_id::text,auth_credential_hash FROM users WHERE lower(email)=$1 AND ($2='' OR username=$2) AND email_verified_at IS NOT NULL AND NOT erased AND delete_after IS NULL ORDER BY external_id LIMIT 2`, email, username)
+	if e != nil {
 		failure(c)
 		return
+	}
+	count := 0
+	for rows.Next() {
+		count++
+		if e = rows.Scan(&user, &previousHash); e != nil {
+			break
+		}
+	}
+	if e == nil {
+		e = rows.Err()
+	}
+	rows.Close()
+	if e != nil {
+		failure(c)
+		return
+	}
+	if count != 1 {
+		user = ""
+		previousHash = ""
 	}
 	id, e := token()
 	if e != nil {

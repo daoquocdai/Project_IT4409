@@ -137,6 +137,8 @@ func run() error {
 		attachmentHandler,
 	)
 	router.POST("/auth/verify-email", registrationHandler.Verify)
+	router.POST("/auth/registration-profiles", registrationHandler.Profiles)
+	router.POST("/auth/registration-password-check", registrationHandler.CheckPassword)
 	router.POST("/auth/resend-otp", registrationHandler.Resend)
 	resetHandler := &passwordreset.Handler{DB: pool, Redis: redisClient, Sender: registrationHandler, Secret: []byte(cfg.Email.OTPSecret)}
 	router.POST("/auth/forgot-password", resetHandler.Start)
