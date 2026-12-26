@@ -26,6 +26,7 @@ type Hub struct {
 	heartbeatInterval time.Duration
 	pingInterval      time.Duration
 	pongTimeout       time.Duration
+	ping              func(context.Context, *client) error
 	stopping          bool
 	ctx               context.Context
 	cancel            context.CancelFunc
@@ -48,6 +49,7 @@ func NewHub() *Hub {
 		heartbeatInterval: defaultHeartbeatInterval,
 		pingInterval:      defaultPingInterval,
 		pongTimeout:       defaultPongTimeout,
+		ping:              func(ctx context.Context, c *client) error { return c.conn.Ping(ctx) },
 		ctx:               ctx, cancel: cancel, done: make(chan struct{}),
 	}
 }
@@ -194,7 +196,7 @@ func (h *Hub) writeLoop(c *client) {
 			}
 		case <-pingTicker.C:
 			ctx, cancel := context.WithTimeout(h.ctx, h.pongTimeout)
-			err := c.conn.Ping(ctx)
+			err := h.ping(ctx, c)
 			cancel()
 			if err != nil {
 				return

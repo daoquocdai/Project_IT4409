@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -284,7 +285,19 @@ func TestPresenceConcurrentSnapshotAndChanges(t *testing.T) {
 func TestPresenceMissingPongRemovesLastSocket(t *testing.T) {
 	f := newPresenceFixture(t)
 	f.hub.pingInterval = 20 * time.Millisecond
-	f.hub.pongTimeout = 30 * time.Millisecond
+	f.hub.pongTimeout = 200 * time.Millisecond
+	pingFinished := make(chan error, 1)
+	f.hub.ping = func(ctx context.Context, c *client) error {
+		if c.userID == testReaderID {
+			return nil // Only the deliberately silent socket is under test.
+		}
+		err := c.conn.Ping(ctx)
+		select {
+		case pingFinished <- err:
+		default:
+		}
+		return err
+	}
 	observer := f.connect(t, testReaderID)
 	assertSnapshot(t, observer.next(t), 1, testReaderID)
 	silent, err := f.dial(testPeerID, false) // No Read means no control Pong.
@@ -293,6 +306,14 @@ func TestPresenceMissingPongRemovesLastSocket(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = silent.conn.CloseNow() })
 	assertChanged(t, observer.next(t), 2, testPeerID, true)
+	select {
+	case err := <-pingFinished:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("silent socket Ping error = %v, want deadline exceeded", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("silent socket Ping did not finish")
+	}
 	assertChanged(t, observer.next(t), 3, testPeerID, false)
 	if len(presenceClients(f.hub, testPeerID)) != 0 || len(presenceClients(f.hub, testReaderID)) != 1 {
 		t.Fatal("Ping timeout removed the wrong sockets")
