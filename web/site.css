@@ -69,6 +69,16 @@ a:hover { text-decoration:underline;text-underline-offset:4px; }
 .site-footer { border-top:1px solid var(--stroke); }
 .footer-inner { justify-content:space-between;flex-wrap:wrap;padding-block:32px; }
 .footer-inner p { font-size:.8125rem; }
+.footer-legal { display:flex;flex-wrap:wrap;gap:16px;font-size:.8125rem; }
+.footer-legal a { color:var(--muted); }
+.footer-legal a:hover { color:var(--purple); }
+.legal-main { width:min(100% - 40px, 860px);margin:0 auto;padding:64px 0 80px; }
+.legal-main h1 { margin:0 0 12px;font-size:clamp(2rem, 5vw, 3rem);line-height:1.2; }
+.legal-main h2 { margin:32px 0 10px;font-size:1.2rem; }
+.legal-main p,.legal-main li { color:var(--muted);line-height:1.8; }
+.legal-main a { color:var(--purple); }
+.legal-note { padding:16px 20px;background:var(--tint);border-radius:12px; }
+@media (max-width:600px) { .legal-main { padding:40px 0 56px; } }
 
 /* Authentication uses one real form next to the illustration. */
 .auth-shell { display:grid;grid-template-columns:1fr 1fr;gap:24px;min-height:100dvh;padding:24px; }
