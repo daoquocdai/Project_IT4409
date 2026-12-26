@@ -14,10 +14,10 @@ import (
 	"math/big"
 	"net/http"
 	"net/mail"
-	"os"
 	"strings"
 	"time"
 
+	"github.com/daoquocdai/chat-api/config"
 	"github.com/daoquocdai/chat-api/internal/module/user/dto"
 	"github.com/daoquocdai/chat-api/internal/module/user/model"
 	userservice "github.com/daoquocdai/chat-api/internal/module/user/service"
@@ -46,12 +46,10 @@ type Handler struct {
 }
 
 // New leaves registration unavailable until all Gmail credentials and an independent OTP secret are configured.
-func New(r *redis.Client, repo repository) *Handler {
-	h := &Handler{redis: r, repo: repo, secret: []byte(os.Getenv("MINI_HERMES_OTP_SECRET"))}
-	id, secret, refresh := os.Getenv("MINI_HERMES_GMAIL_CLIENT_ID"), os.Getenv("MINI_HERMES_GMAIL_CLIENT_SECRET"), os.Getenv("MINI_HERMES_GMAIL_REFRESH_TOKEN")
-	from := os.Getenv("MINI_HERMES_GMAIL_SENDER")
-	if id != "" && secret != "" && refresh != "" && from != "" && len(h.secret) >= 32 {
-		h.sender = &gmailSender{clientID: id, clientSecret: secret, refresh: refresh, from: from}
+func New(r *redis.Client, repo repository, email config.EmailConfig) *Handler {
+	h := &Handler{redis: r, repo: repo, secret: []byte(email.OTPSecret)}
+	if email.ClientID != "" && email.ClientSecret != "" && email.RefreshToken != "" && email.From != "" && len(h.secret) >= 32 {
+		h.sender = &gmailSender{clientID: email.ClientID, clientSecret: email.ClientSecret, refresh: email.RefreshToken, from: email.From}
 	}
 	return h
 }

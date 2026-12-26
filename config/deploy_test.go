@@ -55,3 +55,46 @@ func TestIncompleteTURNConfigurationFails(t *testing.T) {
 		t.Fatal("incomplete TURN configuration accepted")
 	}
 }
+
+func TestEmailConfigEnvironmentAndLegacySender(t *testing.T) {
+	t.Setenv("MINI_HERMES_EMAIL_FROM", "  sender@example.com  ")
+	t.Setenv("MINI_HERMES_GMAIL_SENDER", "legacy@example.com")
+	t.Setenv("MINI_HERMES_GMAIL_CLIENT_ID", " id ")
+	t.Setenv("MINI_HERMES_GMAIL_CLIENT_SECRET", " secret ")
+	t.Setenv("MINI_HERMES_GMAIL_REFRESH_TOKEN", " token ")
+	t.Setenv("MINI_HERMES_OTP_SECRET", " 01234567890123456789012345678901 ")
+	cfg, err := Load("config.yml.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Email.From != "sender@example.com" || cfg.Email.ClientID != "id" || cfg.Email.ClientSecret != "secret" || cfg.Email.RefreshToken != "token" || cfg.Email.OTPSecret != "01234567890123456789012345678901" {
+		t.Fatal("email environment configuration not applied")
+	}
+	t.Setenv("MINI_HERMES_EMAIL_FROM", "")
+	cfg, err = Load("config.yml.example")
+	if err != nil || cfg.Email.From != "legacy@example.com" {
+		t.Fatal("legacy sender configuration not applied")
+	}
+}
+
+func TestEmailConfigYAMLIsPreservedWithoutOverrides(t *testing.T) {
+	for _, name := range []string{"MINI_HERMES_EMAIL_FROM", "MINI_HERMES_GMAIL_SENDER", "MINI_HERMES_GMAIL_CLIENT_ID", "MINI_HERMES_GMAIL_CLIENT_SECRET", "MINI_HERMES_GMAIL_REFRESH_TOKEN", "MINI_HERMES_OTP_SECRET"} {
+		t.Setenv(name, "")
+	}
+	data, err := os.ReadFile("config.yml.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "config.yml")
+	data = append(data, []byte("\nemail:\n  from: yaml@example.com\n  client_id: yaml-id\n")...)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Email.From != "yaml@example.com" || cfg.Email.ClientID != "yaml-id" {
+		t.Fatal("email YAML configuration not preserved")
+	}
+}

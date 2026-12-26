@@ -83,7 +83,7 @@ func run() error {
 	tools := chattools.Handler{Pool: pool, TypingRedis: redisClient, TypingStream: cfg.Redis.Stream}
 	profiles := social.Handler{Pool: pool, NotifyContacts: tools.NotifyContacts}
 	userHandler := userhandler.New(userService)
-	registrationHandler := registration.New(redisClient, userRepository)
+	registrationHandler := registration.New(redisClient, userRepository, cfg.Email)
 	userHandler.RegisterEmail = registrationHandler.Start
 	userHandler.Directory = profiles.Directory
 	go profiles.Cleanup(ctx)

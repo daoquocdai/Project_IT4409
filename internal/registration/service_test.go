@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/daoquocdai/chat-api/config"
 	"github.com/daoquocdai/chat-api/internal/e2ee"
 	"github.com/daoquocdai/chat-api/internal/module/user/dto"
 	"github.com/daoquocdai/chat-api/internal/module/user/model"
@@ -23,6 +24,19 @@ import (
 
 type fakeRepo struct{ calls int }
 type fakeSender struct{ code string }
+
+func TestNewUsesEmailConfig(t *testing.T) {
+	email := config.EmailConfig{From: "sender@example.com", ClientID: "client", ClientSecret: "secret", RefreshToken: "refresh", OTPSecret: "12345678901234567890123456789012"}
+	h := New(nil, &fakeRepo{}, email)
+	sender, ok := h.sender.(*gmailSender)
+	if !ok || sender.from != email.From || sender.clientID != email.ClientID || sender.clientSecret != email.ClientSecret || sender.refresh != email.RefreshToken || string(h.secret) != email.OTPSecret {
+		t.Fatal("email config was not passed to registration")
+	}
+	email.OTPSecret = "short"
+	if New(nil, &fakeRepo{}, email).sender != nil {
+		t.Fatal("short OTP secret must not enable registration")
+	}
+}
 
 func (s *fakeSender) Send(_ context.Context, _ string, code string) error { s.code = code; return nil }
 

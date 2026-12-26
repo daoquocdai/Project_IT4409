@@ -27,6 +27,16 @@ type Config struct {
 	TURNSecret    string        `yaml:"turn_secret"`
 	Auth          AuthConfig    `yaml:"auth"`
 	Redis         RedisConfig   `yaml:"redis"`
+	Email         EmailConfig   `yaml:"email"`
+}
+
+// EmailConfig holds Gmail OAuth credentials and the secret used for OTP HMACs.
+type EmailConfig struct {
+	From         string `yaml:"from"`
+	ClientID     string `yaml:"client_id"`
+	ClientSecret string `yaml:"client_secret"`
+	RefreshToken string `yaml:"refresh_token"`
+	OTPSecret    string `yaml:"otp_secret"`
 }
 
 // LoadGateway reads the shared config without requiring a PostgreSQL URL or API port.
@@ -106,6 +116,24 @@ func Load(path string) (Config, error) {
 // applyEnvironment lets containers override the hostnames, attachment directory,
 // and secrets from the development YAML without modifying the config file at runtime.
 func applyEnvironment(cfg *Config) {
+	// EMAIL_FROM is the preferred name; GMAIL_SENDER remains compatible with existing deployments.
+	if value := strings.TrimSpace(os.Getenv("MINI_HERMES_EMAIL_FROM")); value != "" {
+		cfg.Email.From = value
+	} else if value := strings.TrimSpace(os.Getenv("MINI_HERMES_GMAIL_SENDER")); value != "" {
+		cfg.Email.From = value
+	}
+	if value := strings.TrimSpace(os.Getenv("MINI_HERMES_GMAIL_CLIENT_ID")); value != "" {
+		cfg.Email.ClientID = value
+	}
+	if value := strings.TrimSpace(os.Getenv("MINI_HERMES_GMAIL_CLIENT_SECRET")); value != "" {
+		cfg.Email.ClientSecret = value
+	}
+	if value := strings.TrimSpace(os.Getenv("MINI_HERMES_GMAIL_REFRESH_TOKEN")); value != "" {
+		cfg.Email.RefreshToken = value
+	}
+	if value := strings.TrimSpace(os.Getenv("MINI_HERMES_OTP_SECRET")); value != "" {
+		cfg.Email.OTPSecret = value
+	}
 	if value := strings.TrimSpace(os.Getenv("MINI_HERMES_REDIS_URL")); value != "" {
 		cfg.Redis.URL = value
 	}
