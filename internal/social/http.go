@@ -22,6 +22,7 @@ import (
 type Handler struct {
 	Pool           *pgxpool.Pool
 	NotifyContacts func(context.Context, string, string)
+	NotifyProfile  func(context.Context, string)
 }
 
 func WriteError(c *gin.Context, err error) bool {
@@ -166,10 +167,17 @@ func (h Handler) Upload(c *gin.Context) {
 		return
 	}
 	actor, _ := middleware.AuthenticatedUserID(c)
-	_, err := h.Pool.Exec(c.Request.Context(), `UPDATE users SET avatar=$2,avatar_version=gen_random_uuid() WHERE external_id=$1 AND delete_after IS NULL`, actor, data)
+	result, err := h.Pool.Exec(c.Request.Context(), `UPDATE users SET avatar=$2,avatar_version=gen_random_uuid() WHERE external_id=$1 AND delete_after IS NULL`, actor, data)
 	if err != nil {
 		fail(c, err)
 		return
+	}
+	if result.RowsAffected() == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "account unavailable"})
+		return
+	}
+	if h.NotifyProfile != nil {
+		h.NotifyProfile(c.Request.Context(), actor)
 	}
 	c.Status(204)
 }

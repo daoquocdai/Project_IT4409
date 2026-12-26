@@ -112,6 +112,7 @@ func NewWithCalls(userHandler UserHandler, threadHandler ThreadHandler, messageH
 	router.StaticFile("/auth.js", "web/auth.js")
 	router.StaticFile("/forgot-password.js", "web/forgot-password.js")
 	router.StaticFile("/change-password.js", "web/change-password.js")
+	router.StaticFile("/avatar-settings.js", "web/avatar-settings.js")
 	router.StaticFile("/landing.js", "web/landing.js")
 	router.StaticFile("/realtime-core.js", "web/realtime-core.js")
 	router.StaticFile("/call-api.js", "web/call-api.js")

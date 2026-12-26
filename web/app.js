@@ -574,7 +574,7 @@ function renderThreadHeading() {
   }
   peerName.textContent = thread ? threadTitle(thread) : "Chọn cuộc trò chuyện";
   renderThreadColor(cache);
-  paintInitial(conversationAvatar, threadTitle(thread));
+  paintInitial(conversationAvatar, threadTitle(thread), thread.kind === "direct" ? peerByID(thread.peer?.id)?.avatar : "");
   const group = thread?.kind === "group";
   threadStatus.dataset.ready = String(!group && state.e2ee?.snapshot().status === "ready");
   threadStatus.textContent = group
@@ -691,6 +691,7 @@ function clearSession() {
   if (previousE2EE) void previousE2EE.close();
   stopWebSocket();
   state.sessionAbort.abort();
+  clearAvatarCache();
   state.sessionAbort = new AbortController();
   try {
     for (const key of [sessionTokenKey, sessionUsernameKey, sessionVaultKey, sessionVaultUserKey]) sessionStorage.removeItem(key);
@@ -742,7 +743,7 @@ function showChatView() {
   chatView.hidden = false;
   logoutButton.hidden = false;
   currentUsername.textContent = state.currentUsername;
-  paintInitial(accountAvatar, state.currentUsername);
+  paintInitial(accountAvatar, state.currentUsername, peerByID(state.currentUserID)?.avatar);
 
 }
 function currentSessionMatches(sessionVersion, token) {
@@ -787,7 +788,19 @@ function avatarInitial(value) {
   const first = Array.from(String(value || "").trim().normalize("NFC"))[0];
   return first?.toLocaleUpperCase("vi-VN") || "H";
 }
-function paintInitial(node, name) {
+const avatarCache = new Map();
+function clearAvatarCache() {
+  for (const entry of avatarCache.values()) if (entry.url) URL.revokeObjectURL(entry.url);
+  avatarCache.clear();
+}
+function pruneAvatarCache(users) {
+  const active = new Set(users.map(user => user.avatar).filter(Boolean));
+  for (const [version, entry] of avatarCache) if (!active.has(version)) {
+    if (entry.url) URL.revokeObjectURL(entry.url);
+    avatarCache.delete(version);
+  }
+}
+function paintInitial(node, name, avatarVersion = "") {
   node.textContent = avatarInitial(name);
   // A stable palette makes similar names easier to distinguish across views.
   let tone = 0;
@@ -795,6 +808,26 @@ function paintInitial(node, name) {
     tone = (tone * 47 + ch.codePointAt(0)) % 7;
   }
   node.dataset.tone = String(tone);
+  const version = typeof avatarVersion === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(avatarVersion) ? avatarVersion : "";
+  node.dataset.avatarVersion = version;
+  if (!version || !state.token) return;
+  const sessionVersion = state.sessionVersion, token = state.token;
+  let entry = avatarCache.get(version);
+  if (!entry) {
+    entry = { url:null, promise:null };
+    avatarCache.set(version, entry);
+    entry.promise = fetch("/avatars/" + encodeURIComponent(version), {headers:{Authorization:`Bearer ${token}`},signal:state.sessionAbort.signal})
+      .then(response => { if (!response.ok) throw new Error("avatar unavailable"); return response.blob(); })
+      .then(blob => {
+        if (!currentSessionMatches(sessionVersion, token) || avatarCache.get(version) !== entry || !["image/jpeg","image/png"].includes(blob.type)) return null;
+        entry.url = URL.createObjectURL(blob);
+        return entry.url;
+      }).catch(() => { if (avatarCache.get(version) === entry) avatarCache.delete(version); return null; });
+  }
+  entry.promise.then(url => {
+    if (!url || !currentSessionMatches(sessionVersion, token) || node.dataset.avatarVersion !== version || avatarCache.get(version) !== entry) return;
+    const image = document.createElement("img"); image.src = url; image.alt = ""; node.replaceChildren(image);
+  });
 }
 function threadTimestamp(thread) {
   return new Date(thread.last_message?.created_at || thread.created_at || 0).getTime();
@@ -828,7 +861,7 @@ function personOption(user) {
   button.dataset.name = user.username.toLocaleLowerCase("vi-VN");
   const avatar = document.createElement("span");
   avatar.className = "avatar";
-  paintInitial(avatar, user.username);
+  paintInitial(avatar, user.username, user.avatar);
   const label = document.createElement("span");
   label.textContent = user.username;
   button.append(avatar, label);
@@ -869,7 +902,7 @@ function renderPeerList() {
     button.type = "button";
     const unread = cache.active ? Number(thread.unread_count || 0) : 0;
     button.className = `conversation-item${thread.id === state.threadID ? " active" : ""}${unread ? " unread" : ""}`;
-    const avatar = document.createElement("span"); avatar.className = `avatar ${thread.kind === "group" ? "avatar-group" : ""}`; paintInitial(avatar, threadTitle(thread));
+    const avatar = document.createElement("span"); avatar.className = `avatar ${thread.kind === "group" ? "avatar-group" : ""}`; paintInitial(avatar, threadTitle(thread), thread.kind === "direct" ? peerByID(thread.peer?.id)?.avatar : "");
 
     const copy = document.createElement("span"); copy.className = "conversation-copy";
     const top = document.createElement("span"); top.className = "conversation-top";
@@ -987,11 +1020,12 @@ async function loadUsers() {
       const me = users.find((user) => user.id === state.currentUserID);
       if (!me) { clearSession(); throw new Error("Tài khoản không còn tồn tại."); }
       const selected = new Set([...groupUsers.querySelectorAll('input:checked')].map((input) => input.value));
+      pruneAvatarCache(users);
       state.users = users;
 
       state.currentUsername = me.username;
       currentUsername.textContent = me.username;
-      paintInitial(accountAvatar, me.username);
+      paintInitial(accountAvatar, me.username, me.avatar);
 
       renderInvitationNotice(users);
       renderNotificationBadge();
@@ -1751,7 +1785,7 @@ function renderMessages(scrollMode = "preserve") {
         const badge = document.createElement("span");
         badge.className = "avatar sender-initial";
         badge.setAttribute("aria-hidden", "true");
-        paintInitial(badge, sender.textContent);
+        paintInitial(badge, sender.textContent, peerByID(message.sender_id)?.avatar);
         item.append(badge, sender);
       }
       if (!recalled && message.reply_to) item.append(replyQuote(cache,message.reply_to));
@@ -2752,7 +2786,7 @@ function searchResultRow(search, result, dayLabel) {
   const avatar = document.createElement("span");
   avatar.className = "avatar";
   avatar.setAttribute("aria-hidden", "true");
-  paintInitial(avatar, sender?.username || author.textContent);
+  paintInitial(avatar, sender?.username || author.textContent, sender?.avatar);
 
   const copy = document.createElement("span");
   copy.className = "thread-search-copy";
@@ -2874,7 +2908,7 @@ openThreadSearchButton.addEventListener("click", () => {
   const title = threadTitle(thread);
   document.querySelector("#thread-search-name").textContent = title;
   const avatar = document.querySelector("#thread-search-avatar");
-  paintInitial(avatar, title);
+  paintInitial(avatar, title, thread.kind === "direct" ? peerByID(thread.peer?.id)?.avatar : "");
 
   threadSearchDialog.showModal();
   renderThreadSearch();
@@ -2933,7 +2967,7 @@ function openMemberActions(cache, member) {
   document.querySelector("#selected-member-name").textContent = member.nickname || member.username;
   document.querySelector("#selected-member-role").textContent = memberRole(member);
   const avatar = document.querySelector("#selected-member-avatar");
-  paintInitial(avatar, member.username);
+  paintInitial(avatar, member.username, peerByID(member.id)?.avatar);
 
   memberChoices.hidden = false;
   memberConfirm.hidden = true;
@@ -3000,7 +3034,7 @@ function renderMembers(cache) {
     row.className = "group-member-row";
     const avatar = document.createElement("span");
     avatar.className = "avatar";
-    paintInitial(avatar, member.username);
+    paintInitial(avatar, member.username, peerByID(member.id)?.avatar);
 
     const label = document.createElement("span");
     label.className = "group-member-name";
@@ -3042,8 +3076,8 @@ function renderConversationInfo(cache = state.currentCache) {
   if (!cache?.summary || membersPanel.hidden) return;
   const thread = cache.summary;
   const title = threadTitle(thread);
-  paintInitial(infoAvatar, title);
   const person = peerByID(thread.peer?.id);
+  paintInitial(infoAvatar, title, thread.kind === "direct" ? person?.avatar : "");
 
   const actions = document.querySelector("#info-contact-actions");
   actions.replaceChildren();
@@ -3322,7 +3356,7 @@ function renderInviteOptions(cache) {
     row.dataset.invitee = user.id;
     row.setAttribute("aria-pressed", String(user.id === inviteSelection));
     const avatar = document.createElement("span");
-    avatar.className = "avatar"; paintInitial(avatar, user.username);
+    avatar.className = "avatar"; paintInitial(avatar, user.username, user.avatar);
 
     const label = document.createElement("span");
     label.className = "group-member-name"; label.textContent = user.username;

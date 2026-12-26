@@ -652,6 +652,7 @@ button.group-member-row:hover { background:#edf4ff; }
 .password-dialog input { width:100%; min-width:0; min-height:44px; border:1px solid var(--stroke); border-radius:10px; padding:8px 10px; color:var(--ink); background:var(--canvas); }
 .password-dialog .password-control button { min-width:52px; }
 .password-dialog #change-password-error { color:var(--danger); }
+.avatar img { width:100%; height:100%; object-fit:cover; border-radius:inherit; display:block; }
 .member-dialog::backdrop { background:#10254470; }
 .member-dialog-profile { display:flex; align-items:center; gap:12px; padding:5px 4px 15px; }
 .member-dialog-profile .avatar { width:48px; height:48px; }

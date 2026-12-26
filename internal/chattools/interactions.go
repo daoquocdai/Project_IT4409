@@ -40,6 +40,28 @@ func (h Handler) NotifyContacts(ctx context.Context, a, b string) {
 	h.notify(ctx, "contacts.changed", "", []string{a, b})
 }
 
+// NotifyProfile refreshes the owner's sessions and people connected through a contact or conversation.
+func (h Handler) NotifyProfile(ctx context.Context, actor string) {
+	rows, err := h.Pool.Query(ctx, `WITH owner AS (SELECT id FROM users WHERE external_id=$1)
+ SELECT DISTINCT u.external_id::text FROM users u CROSS JOIN owner o
+ WHERE u.delete_after IS NULL AND (u.id=o.id OR EXISTS (
+ SELECT 1 FROM contacts c WHERE c.low_id=LEAST(u.id,o.id) AND c.high_id=GREATEST(u.id,o.id)
+ ) OR EXISTS (
+ SELECT 1 FROM participants a JOIN participants b USING(thread_id)
+ WHERE a.user_id=o.id AND b.user_id=u.id AND a.left_seq IS NULL AND b.left_seq IS NULL
+ ))`, actor)
+	if err != nil {
+		log.Printf("notify profile lookup failed: %v", err)
+		return
+	}
+	users, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		log.Printf("notify profile lookup failed: %v", err)
+		return
+	}
+	h.notify(ctx, "contacts.changed", "", users)
+}
+
 func (h Handler) interactionChanged(ctx context.Context, thread uuid.UUID) {
 	rows, err := h.Pool.Query(ctx, `SELECT u.external_id::text FROM participants p
  JOIN threads t ON t.id=p.thread_id JOIN users u ON u.id=p.user_id

@@ -151,7 +151,7 @@ function renderContacts() {
     row.className = "contact-row";
     const avatar = document.createElement("span");
     avatar.className = "avatar";
-    paintInitial(avatar, p.username);
+    paintInitial(avatar, p.username, p.avatar);
     const label = document.createElement("span");
     label.className = "contact-name";
     label.textContent = p.username;

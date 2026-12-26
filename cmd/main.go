@@ -82,7 +82,7 @@ func run() error {
 	userRepository := userrepository.New(pool)
 	userService := userservice.New(userRepository, jwtManager)
 	tools := chattools.Handler{Pool: pool, TypingRedis: redisClient, TypingStream: cfg.Redis.Stream}
-	profiles := social.Handler{Pool: pool, NotifyContacts: tools.NotifyContacts}
+	profiles := social.Handler{Pool: pool, NotifyContacts: tools.NotifyContacts, NotifyProfile: tools.NotifyProfile}
 	userHandler := userhandler.New(userService)
 	registrationHandler := registration.New(redisClient, userRepository, cfg.Email)
 	userHandler.RegisterEmail = registrationHandler.Start
