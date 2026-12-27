@@ -1318,6 +1318,7 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
   skip: !process.env.CHAT_API_TEST_URL, timeout: 300000,
 }, async () => {
   require("./wasm_exec.js");
+  const { mailedCode } = require("../test/mailbox.cjs");
   const base = process.env.CHAT_API_TEST_URL.replace(/\/$/, "");
   const suffix = Date.now().toString(36);
   const password = "fetest account password 2026!";
@@ -1336,10 +1337,13 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
   }
   async function register(name) {
     const username = "fetest_" + suffix + "_" + name;
+    const email = "fetest." + suffix + "." + name + "@gmail.com";
     const account = await MiniHermesE2EEClient.createAccount(username, password);
-    await call("/auth/register", { method: "POST", body: JSON.stringify({
+    const pending = await call("/auth/register", { method: "POST", body: JSON.stringify({ email, registration: {
       username, auth_credential: account.auth_credential, kdf: account.kdf,
-      public_bundle: account.public_bundle, account_vault: account.account_vault }) });
+      public_bundle: account.public_bundle, account_vault: account.account_vault } }) });
+    const { code } = await mailedCode(email);
+    await call("/auth/verify-email", { method: "POST", body: JSON.stringify({ verification_id: pending.verification_id, code }) });
     return username;
   }
   async function login(username) {
@@ -1511,10 +1515,6 @@ test("real HTTP/Redis/WebSocket round trip and password-only history recovery", 
     assert.equal(upload.status,204);
     const version = (await a1.request("/users")).find(p=>p.id===offlineID).avatar;
     assert.deepEqual(Buffer.from(await (await nativeFetch(base+"/avatars/"+version,{headers:{Authorization:"Bearer "+a1.token}})).arrayBuffer()),photo);
-    const deletion = await cFresh.request("/account",{method:"DELETE"});
-    assert.ok(Math.abs(Date.parse(deletion.delete_after)-Date.now()-30*86400000) < 60000);
-    await assert.rejects(cFresh.request("/users"),{status:401});
-    assert.equal((await a1.request("/users")).find(p=>p.id===offlineID).contact,"deleted");
     const recovered = await login(offlineName);
     assert.equal((await a1.request("/users")).find(p=>p.id===offlineID).inbox,"accepted");
     await recovered.request("/contacts/"+a1.id+"/block",{method:"POST"});

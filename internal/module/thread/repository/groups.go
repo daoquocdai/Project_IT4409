@@ -158,27 +158,85 @@ func (r *PostgresRepository) ChangeMember(ctx context.Context, threadExternalID 
 				return err
 			}
 		} else {
-			if err := q.EndParticipant(ctx, sqlc.EndParticipantParams{ID: membership.ID, LeftSeq: pgtype.Int8{Int64: thread.LastSeq + 1, Valid: true}}); err != nil {
+			content, err = endMembership(ctx, q, thread, membership.ID, action == model.LeaveGroup && actor.Role == "admin", content)
+			if err != nil {
 				return err
-			}
-			if action == model.LeaveGroup && actor.Role == "admin" {
-				counts, err := q.CountActiveGroupMembers(ctx, thread.ID)
-				if err != nil {
-					return err
-				}
-				if counts.Members > 0 && counts.Admins == 0 {
-					promoted, err := q.PromoteOldestGroupMember(ctx, thread.ID)
-					if err != nil {
-						return err
-					}
-					content += "; " + promoted + " trở thành quản trị viên"
-				}
 			}
 		}
 		message, err = RecordGroupActivity(ctx, q, thread.ID, actorID, content)
 		return err
 	})
 	return message, err
+}
+
+// endMembership closes a membership at the next sequence number. When an admin
+// leaves a group without another admin, the longest-standing member takes over.
+func endMembership(ctx context.Context, q *sqlc.Queries, thread sqlc.LockThreadByExternalIDRow, participantID int64, adminLeaves bool, content string) (string, error) {
+	if err := q.EndParticipant(ctx, sqlc.EndParticipantParams{ID: participantID, LeftSeq: pgtype.Int8{Int64: thread.LastSeq + 1, Valid: true}}); err != nil {
+		return "", err
+	}
+	if !adminLeaves {
+		return content, nil
+	}
+	counts, err := q.CountActiveGroupMembers(ctx, thread.ID)
+	if err != nil {
+		return "", err
+	}
+	if counts.Members > 0 && counts.Admins == 0 {
+		promoted, err := q.PromoteOldestGroupMember(ctx, thread.ID)
+		if err != nil {
+			return "", err
+		}
+		content += "; " + promoted + " trở thành quản trị viên"
+	}
+	return content, nil
+}
+
+// LeaveAllGroups ends every group membership of an account that is being
+// deleted, inside the caller's transaction. The returned messages must be
+// published after commit. They do not repeat the deleted username.
+func (r *PostgresRepository) LeaveAllGroups(ctx context.Context, tx pgx.Tx, userExternalID string) ([]messagemodel.Message, error) {
+	rows, err := tx.Query(ctx, `SELECT t.external_id,u.id FROM users u
+ JOIN participants p ON p.user_id=u.id AND p.left_seq IS NULL
+ JOIN threads t ON t.id=p.thread_id AND t.kind='group'
+ WHERE u.external_id=$1 ORDER BY t.id`, userExternalID)
+	if err != nil {
+		return nil, err
+	}
+	type membership struct {
+		Thread pgtype.UUID
+		UserID int64
+	}
+	groups, err := pgx.CollectRows(rows, pgx.RowToStructByPos[membership])
+	if err != nil {
+		return nil, err
+	}
+	q := sqlc.New(tx)
+	var messages []messagemodel.Message
+	for _, group := range groups {
+		thread, err := q.LockThreadByExternalID(ctx, group.Thread)
+		if err != nil {
+			return nil, err
+		}
+		// The membership may have ended while this transaction waited for the lock.
+		participant, err := q.GetActiveParticipant(ctx, sqlc.GetActiveParticipantParams{ThreadID: thread.ID, UserID: group.UserID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		content, err := endMembership(ctx, q, thread, participant.ID, participant.Role == "admin", "Một thành viên đã xóa tài khoản và rời nhóm")
+		if err != nil {
+			return nil, err
+		}
+		message, err := RecordGroupActivity(ctx, q, thread.ID, group.UserID, content)
+		if err != nil {
+			return nil, err
+		}
+		messages = append(messages, message)
+	}
+	return messages, nil
 }
 
 func (r *PostgresRepository) ListMembers(ctx context.Context, threadExternalID string, actorID int64) ([]model.Member, error) {

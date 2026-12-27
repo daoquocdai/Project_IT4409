@@ -235,6 +235,7 @@ deleteForm.addEventListener("submit", async event => {
   const { sessionVersion, token, currentUsername } = state;
   deleteError.hidden = true; deletingAccount = true; deleteSubmit.disabled = true;
   try {
+    if ([...deletePassword.value].length < 8) throw new Error("Mật khẩu hiện tại không đúng.");
     const params = await apiRequest("/auth/params?username=" + encodeURIComponent(currentUsername), {}, false);
     if (params.username !== currentUsername) throw new Error("Hồ sơ tài khoản không khớp.");
     const credential = await MiniHermesE2EEClient.deriveCredentials(currentUsername, deletePassword.value, params.kdf);
@@ -243,7 +244,9 @@ deleteForm.addEventListener("submit", async event => {
     await apiRequest("/account", {method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({current_credential:credential.auth_credential})});
     deleteDialog.close(); clearSession(); location.replace("/login?deleted=1");
   } catch (error) {
-    deleteError.textContent = error?.details?.error === "invalid current credential" ? "Mật khẩu hiện tại không đúng." : error?.message || "Không thể xóa tài khoản. Vui lòng thử lại.";
+    deleteError.textContent = error?.details?.error === "invalid current credential" ? "Mật khẩu hiện tại không đúng." :
+      error?.status === 429 ? "Bạn đã thử quá nhiều lần. Vui lòng thử lại sau 1 giờ." :
+      error?.status ? "Chưa thể xóa tài khoản. Vui lòng thử lại." : error?.message || "Chưa thể xóa tài khoản. Vui lòng thử lại.";
     deleteError.hidden = false;
   } finally { deletingAccount = false; deleteSubmit.disabled = false; }
 });

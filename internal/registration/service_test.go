@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"mime"
 	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
 	"net/mail"
 	"strings"
@@ -53,6 +54,71 @@ func TestResetEmailIsDistinctAndRejectsInvalidCodes(t *testing.T) {
 	decoded, err := new(mime.WordDecoder).DecodeHeader(msg.Header.Get("Subject"))
 	if err != nil || !strings.Contains(decoded, "đặt lại mật khẩu") {
 		t.Fatal("incorrect reset email subject")
+	}
+}
+
+// The real sender is exercised against a local stand-in for Google's token and
+// Gmail endpoints, so the OAuth exchange and message encoding are covered.
+func TestGmailSenderSendsThroughOAuth(t *testing.T) {
+	var sent []string
+	fail := false
+	google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/token":
+			if r.FormValue("grant_type") != "refresh_token" || r.FormValue("refresh_token") != "refresh" || r.FormValue("client_id") != "client" || r.FormValue("client_secret") != "secret" {
+				t.Errorf("unexpected token request %v", r.Form)
+			}
+			if fail {
+				w.WriteHeader(400)
+				w.Write([]byte(`{"error":"invalid_grant"}`))
+				return
+			}
+			w.Write([]byte(`{"access_token":"access","token_type":"Bearer","expires_in":3600}`))
+		case "/gmail/v1/users/me/messages/send":
+			if r.Header.Get("Authorization") != "Bearer access" {
+				t.Errorf("missing access token")
+			}
+			var body struct{ Raw string }
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			raw, err := base64.URLEncoding.WithPadding(base64.NoPadding).DecodeString(body.Raw)
+			if err != nil {
+				t.Error(err)
+			}
+			sent = append(sent, string(raw))
+			w.Write([]byte(`{"id":"1"}`))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer google.Close()
+	h := New(nil, &fakeRepo{}, config.EmailConfig{From: "sender@gmail.com", ClientID: "client", ClientSecret: "secret", RefreshToken: "refresh", OTPSecret: strings.Repeat("s", 32), TestURL: google.URL + "/"})
+	ctx := context.Background()
+	for _, item := range []struct {
+		send    func(context.Context, string, string) error
+		subject string
+	}{{h.sender.Send, "xác thực tài khoản"}, {h.sendLoginOTP, "đăng nhập bằng Gmail"}, {h.SendPasswordResetOTP, "đặt lại mật khẩu"}} {
+		sent = nil
+		if err := item.send(ctx, "alice@gmail.com", "123456"); err != nil {
+			t.Fatal(err)
+		}
+		if len(sent) != 1 {
+			t.Fatalf("sent %d messages", len(sent))
+		}
+		message, err := mail.ReadMessage(strings.NewReader(sent[0]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		subject, err := new(mime.WordDecoder).DecodeHeader(message.Header.Get("Subject"))
+		if err != nil || !strings.Contains(subject, item.subject) || message.Header.Get("To") != "alice@gmail.com" {
+			t.Fatalf("unexpected message %q", subject)
+		}
+	}
+	fail = true
+	if err := h.sender.Send(ctx, "alice@gmail.com", "123456"); err == nil || !strings.Contains(err.Error(), "invalid_grant") || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("revoked refresh token: %v", err)
 	}
 }
 
@@ -153,8 +219,18 @@ func TestResendReplacesCodeAndPreservesExpiry(t *testing.T) {
 	if got := resend(); got != 200 {
 		t.Fatalf("resend %d", got)
 	}
-	if got := resend(); got != 429 {
-		t.Fatalf("resend cooldown %d", got)
+	// Impatient clicks neither replace the code nor use up the hourly limit.
+	mailed := sender.code
+	for range 10 {
+		if got := resend(); got != 429 {
+			t.Fatalf("resend cooldown %d", got)
+		}
+	}
+	if sender.code != mailed || client.HGet(ctx, key, "otp").Val() != h.digest(id, mailed) {
+		t.Fatal("refused resend replaced the code")
+	}
+	if used := client.Get(ctx, rateKey("register", "alice@gmail.com")).Val(); used != "1" {
+		t.Fatalf("refused resends counted against the limit: %s", used)
 	}
 	if ttl := client.TTL(ctx, key).Val(); ttl > 4*time.Minute || ttl <= 0 {
 		t.Fatalf("resend changed expiry: %s", ttl)

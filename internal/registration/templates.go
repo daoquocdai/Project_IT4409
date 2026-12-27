@@ -15,15 +15,21 @@ func verificationEmail(from, to, code string) string {
 	return "From: " + from + "\r\nTo: " + to + "\r\nSubject: =?UTF-8?B?" + subject + "?=\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=mini-hermes-otp\r\n\r\n--mini-hermes-otp\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" + mimeBase64(text) + "--mini-hermes-otp\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" + mimeBase64(body) + "--mini-hermes-otp--\r\n"
 }
 
+func loginEmail(from, to, code string) string {
+	return plainEmail(from, to, "Mini Hermes - Mã đăng nhập bằng Gmail",
+		fmt.Sprintf("Xin chào,\r\n\r\nMã đăng nhập Mini Hermes của bạn là: %s\r\nMã có hiệu lực tối đa 5 phút. Không chia sẻ mã này với bất kỳ ai.\r\n\r\nNếu bạn không yêu cầu đăng nhập, hãy bỏ qua email này. Nếu không có mật khẩu của bạn, người khác không thể đăng nhập.\r\n", code))
+}
+
 func passwordResetEmail(from, to, code string) string {
-	subject := base64.StdEncoding.EncodeToString([]byte("Mini Hermes - Mã đặt lại mật khẩu"))
-	body := fmt.Sprintf("Xin chào,\r\n\r\nMã đặt lại mật khẩu Mini Hermes của bạn là: %s\r\nMã có hiệu lực tối đa 5 phút. Không chia sẻ mã này với bất kỳ ai.\r\n\r\nNếu bạn không yêu cầu đặt lại mật khẩu, vui lòng bỏ qua email này.\r\n", code)
-	return "From: " + from + "\r\nTo: " + to + "\r\nSubject: =?UTF-8?B?" + subject + "?=\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" + mimeBase64(body)
+	return plainEmail(from, to, "Mini Hermes - Mã đặt lại mật khẩu", fmt.Sprintf("Xin chào,\r\n\r\nMã đặt lại mật khẩu Mini Hermes của bạn là: %s\r\nMã có hiệu lực tối đa 5 phút. Không chia sẻ mã này với bất kỳ ai.\r\n\r\nNếu bạn không yêu cầu đặt lại mật khẩu, vui lòng bỏ qua email này.\r\n", code))
 }
 
 func passwordChangeEmail(from, to string, changedAt time.Time) string {
-	subject := base64.StdEncoding.EncodeToString([]byte("Mini Hermes - Thông báo đổi mật khẩu"))
-	body := fmt.Sprintf("Xin chào,\r\n\r\nMật khẩu Mini Hermes đã được thay đổi vào %s.\r\nNếu bạn không thực hiện thay đổi này, hãy liên hệ nhóm vận hành ngay và kiểm tra tài khoản.\r\n\r\nMini Hermes — Email được gửi tự động.\r\n", changedAt.UTC().Format(time.RFC3339))
+	return plainEmail(from, to, "Mini Hermes - Thông báo đổi mật khẩu", fmt.Sprintf("Xin chào,\r\n\r\nMật khẩu Mini Hermes đã được thay đổi vào %s.\r\nNếu bạn không thực hiện thay đổi này, hãy liên hệ nhóm vận hành ngay và kiểm tra tài khoản.\r\n\r\nMini Hermes — Email được gửi tự động.\r\n", changedAt.UTC().Format(time.RFC3339)))
+}
+
+func plainEmail(from, to, subject, body string) string {
+	subject = base64.StdEncoding.EncodeToString([]byte(subject))
 	return "From: " + from + "\r\nTo: " + to + "\r\nSubject: =?UTF-8?B?" + subject + "?=\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" + mimeBase64(body)
 }
 

@@ -82,16 +82,23 @@ func TestResendCooldownAndNoExpiryExtension(t *testing.T) {
 	r := redis.NewClient(&redis.Options{Addr: s.Addr()})
 	defer r.Close()
 	ctx := context.Background()
-	key, cooldown := "reset:otp:test", "reset:cooldown:test"
+	key, cooldown, rate := "reset:otp:test", "reset:cooldown:test", "reset:rate:test"
+	send := func(code string) int {
+		result, err := resend.Run(ctx, r, []string{key, cooldown, rate}, code, resendsPerEmail).Int()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
 	r.HSet(ctx, key, "user", "user-1", "email", "a@gmail.com", "otp", "old", "attempts", 2)
 	r.Expire(ctx, key, 5*time.Minute)
 	r.Set(ctx, cooldown, "1", time.Minute)
-	if _, err := resend.Run(ctx, r, []string{key, cooldown}, "new").StringSlice(); !errors.Is(err, redis.Nil) {
+	if send("new") != -1 {
 		t.Fatal("resend allowed before cooldown")
 	}
 	s.FastForward(time.Minute)
-	if _, err := resend.Run(ctx, r, []string{key, cooldown}, "new").StringSlice(); err != nil {
-		t.Fatal(err)
+	if send("new") != 1 {
+		t.Fatal("resend refused after cooldown")
 	}
 	if got := r.HGet(ctx, key, "otp").Val(); got != "new" {
 		t.Fatal("code not replaced")
@@ -101,6 +108,16 @@ func TestResendCooldownAndNoExpiryExtension(t *testing.T) {
 	}
 	if ttl := r.TTL(ctx, key).Val(); ttl <= 0 || ttl > 4*time.Minute {
 		t.Fatal("resend extended expiry")
+	}
+	// Over the hourly limit the code that was already mailed must keep working.
+	s.FastForward(time.Minute)
+	r.Set(ctx, rate, resendsPerEmail, time.Hour)
+	if send("undelivered") != -2 || r.HGet(ctx, key, "otp").Val() != "new" || r.Exists(ctx, cooldown).Val() != 0 {
+		t.Fatal("refused resend replaced the code or started a cooldown")
+	}
+	r.Del(ctx, key)
+	if send("new") != 0 {
+		t.Fatal("resend accepted for an expired challenge")
 	}
 }
 

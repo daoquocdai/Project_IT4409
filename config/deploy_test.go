@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -47,6 +48,31 @@ func TestRenderOverridesAndLocalDefaults(t *testing.T) {
 	}
 }
 
+// The example secrets are public, so a deployment still using one must be noticed.
+func TestPublishedJWTSecretsAreRecognised(t *testing.T) {
+	t.Setenv("MINI_HERMES_JWT_SECRET", "")
+	cfg, err := Load("config.yml.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Auth.PublicSecret() {
+		t.Fatal("example JWT secret not recognised")
+	}
+	if compose, err := os.ReadFile("../docker-compose.yml"); err == nil {
+		found := false
+		for _, secret := range publicJWTSecrets {
+			found = found || strings.Contains(string(compose), "MINI_HERMES_JWT_SECRET:-"+secret+"}")
+		}
+		if !found {
+			t.Fatal("default Compose JWT secret not recognised")
+		}
+	}
+	t.Setenv("MINI_HERMES_JWT_SECRET", "a-private-value-that-is-not-in-the-repository")
+	if cfg, err = Load("config.yml.example"); err != nil || cfg.Auth.PublicSecret() {
+		t.Fatal("private JWT secret reported as public")
+	}
+}
+
 func TestIncompleteTURNConfigurationFails(t *testing.T) {
 	path := "config.yml.example"
 	t.Setenv("MINI_HERMES_TURN_URLS", "turn:example.org:3478")
@@ -69,6 +95,9 @@ func TestEmailConfigEnvironmentAndLegacySender(t *testing.T) {
 	}
 	if cfg.Email.From != "sender@example.com" || cfg.Email.ClientID != "id" || cfg.Email.ClientSecret != "secret" || cfg.Email.RefreshToken != "token" || cfg.Email.OTPSecret != "01234567890123456789012345678901" {
 		t.Fatal("email environment configuration not applied")
+	}
+	if cfg.Email.TestURL != "" {
+		t.Fatal("mail must go to Google unless a test service is configured")
 	}
 	t.Setenv("MINI_HERMES_EMAIL_FROM", "")
 	cfg, err = Load("config.yml.example")

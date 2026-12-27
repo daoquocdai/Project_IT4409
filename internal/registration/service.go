@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math/big"
 	"net/http"
 	"net/mail"
@@ -52,7 +53,7 @@ func (h *Handler) MailReady() bool { return h.sender != nil }
 func New(r *redis.Client, repo repository, email config.EmailConfig) *Handler {
 	h := &Handler{redis: r, repo: repo, secret: []byte(email.OTPSecret)}
 	if email.ClientID != "" && email.ClientSecret != "" && email.RefreshToken != "" && email.From != "" && len(h.secret) >= 32 {
-		h.sender = &gmailSender{clientID: email.ClientID, clientSecret: email.ClientSecret, refresh: email.RefreshToken, from: email.From}
+		h.sender = &gmailSender{clientID: email.ClientID, clientSecret: email.ClientSecret, refresh: email.RefreshToken, from: email.From, testURL: email.TestURL}
 	}
 	return h
 }
@@ -88,11 +89,19 @@ func normalizeEmail(raw string) (string, error) {
 	}
 	return strings.ToLower(raw), nil
 }
+
+const emailsPerHour = 5
+
+var countHourly = redis.NewScript(`local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],3600) end; return n`)
+
+// rateKey counts the emails sent to one address for one purpose.
+func rateKey(purpose, value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return purpose + ":rate:" + hex.EncodeToString(sum[:])
+}
 func (h *Handler) allowed(ctx context.Context, email string) (bool, error) {
-	sum := sha256.Sum256([]byte(email))
-	key := "register:rate:" + hex.EncodeToString(sum[:])
-	n, err := redis.NewScript(`local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],3600) end; return n`).Run(ctx, h.redis, []string{key}).Int()
-	return n <= 5, err
+	n, err := countHourly.Run(ctx, h.redis, []string{rateKey("register", email)}).Int()
+	return n <= emailsPerHour, err
 }
 func (h *Handler) Start(c *gin.Context) {
 	if h.sender == nil {
@@ -113,6 +122,32 @@ func (h *Handler) Start(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "invalid Gmail address"})
 		return
 	}
+	p := req.Registration
+	username, err := model.NormalizeUsername(p.Username)
+	if err != nil {
+		c.JSON(400, gin.H{"error": model.ErrInvalidUsername.Error()})
+		return
+	}
+	// The login form treats a Gmail address as an email, never as a username.
+	if _, err = normalizeEmail(username); err == nil {
+		c.JSON(400, gin.H{"error": "username cannot be a Gmail address"})
+		return
+	}
+	// Report a taken name now. Existing names are already visible through
+	// /auth/params, and waiting for a code that is never sent helps nobody.
+	if checker, ok := h.repo.(interface {
+		RegistrationAvailable(context.Context, string, string) (bool, error)
+	}); ok {
+		available, err := checker.RegistrationAvailable(c.Request.Context(), username, email)
+		if err != nil {
+			c.JSON(503, gin.H{"error": "verification unavailable"})
+			return
+		}
+		if !available {
+			c.JSON(409, gin.H{"error": model.ErrUsernameTaken.Error()})
+			return
+		}
+	}
 	ok, err := h.allowed(c.Request.Context(), email)
 	if err != nil {
 		c.JSON(503, gin.H{"error": "verification unavailable"})
@@ -122,23 +157,12 @@ func (h *Handler) Start(c *gin.Context) {
 		c.JSON(429, gin.H{"error": "too many requests"})
 		return
 	}
-	p := req.Registration
 	account, err := userservice.PrepareRegistration(p.Username, p.AuthCredential, p.KDF, p.PublicBundle, p.AccountVault)
 	if err != nil {
 		c.JSON(400, gin.H{"error": "invalid registration"})
 		return
 	}
 	account.Email = email
-	available := true
-	if checker, ok := h.repo.(interface {
-		RegistrationAvailable(context.Context, string, string) (bool, error)
-	}); ok {
-		available, err = checker.RegistrationAvailable(c.Request.Context(), account.Username, account.Email)
-		if err != nil {
-			c.JSON(503, gin.H{"error": "verification unavailable"})
-			return
-		}
-	}
 	id, err := randomID()
 	if err != nil {
 		c.JSON(503, gin.H{"error": "verification unavailable"})
@@ -156,25 +180,23 @@ func (h *Handler) Start(c *gin.Context) {
 	}
 	key := "register:pending:" + id
 	pipe := h.redis.TxPipeline()
-	pipe.HSet(c.Request.Context(), key, "account", data, "otp", h.digest(id, code), "attempts", 0, "eligible", available)
+	pipe.HSet(c.Request.Context(), key, "account", data, "otp", h.digest(id, code), "attempts", 0)
 	pipe.Expire(c.Request.Context(), key, lifetime)
 	if _, err = pipe.Exec(c.Request.Context()); err != nil {
 		c.JSON(503, gin.H{"error": "verification unavailable"})
 		return
 	}
-	if available {
-		if err = h.sender.Send(c.Request.Context(), email, code); err != nil {
-			h.redis.Del(c.Request.Context(), key)
-			c.JSON(503, gin.H{"error": "could not send verification email"})
-			return
-		}
+	if err = h.sender.Send(c.Request.Context(), email, code); err != nil {
+		log.Printf("registration email delivery failed: %v", err)
+		h.redis.Del(c.Request.Context(), key)
+		c.JSON(503, gin.H{"error": "could not send verification email"})
+		return
 	}
 	c.JSON(202, gin.H{"verification_id": id, "expires_in": 300})
 }
 
 var verifyScript = redis.NewScript(`
 if redis.call('EXISTS',KEYS[1]) == 0 then return nil end
-if redis.call('HGET',KEYS[1],'eligible') == 'false' or redis.call('HGET',KEYS[1],'eligible') == '0' then return nil end
 local attempts=redis.call('HINCRBY',KEYS[1],'attempts',1)
 if attempts > 5 then redis.call('DEL',KEYS[1]); return nil end
 if redis.call('HGET',KEYS[1],'otp') ~= ARGV[1] then return nil end
@@ -221,11 +243,40 @@ func (h *Handler) Verify(c *gin.Context) {
 	c.JSON(201, dto.ToUserResponse(user))
 }
 
-// Resend replaces the code without extending the original five-minute lifetime.
-var resendScript = redis.NewScript(`
+// replaceCodeScript replaces the code without extending the original
+// five-minute lifetime. The cooldown and hourly limit are checked first, so a
+// refused request neither uses up the limit nor invalidates the code already sent.
+var replaceCodeScript = redis.NewScript(`
 if redis.call('EXISTS',KEYS[1]) == 0 then return 0 end
-if redis.call('SET',KEYS[2],'1','NX','EX',60) == false then return -1 end
+if redis.call('EXISTS',KEYS[2]) == 1 then return -1 end
+if tonumber(redis.call('GET',KEYS[3]) or '0') >= tonumber(ARGV[2]) then return -2 end
+if redis.call('INCR',KEYS[3]) == 1 then redis.call('EXPIRE',KEYS[3],3600) end
+redis.call('SET',KEYS[2],'1','EX',60)
 redis.call('HSET',KEYS[1],'otp',ARGV[1],'attempts',0); return 1`)
+
+// replaceCode stores a fresh code for a pending challenge. It writes the HTTP
+// error itself and returns false when no new code may be sent.
+func (h *Handler) replaceCode(c *gin.Context, key, rate, id string, limit int) (string, bool) {
+	code, err := randomCode()
+	if err != nil {
+		c.JSON(503, gin.H{"error": "verification unavailable"})
+		return "", false
+	}
+	result, err := replaceCodeScript.Run(c.Request.Context(), h.redis, []string{key, key + ":resend", rate}, h.digest(id, code), limit).Int()
+	switch {
+	case err != nil:
+		c.JSON(503, gin.H{"error": "verification unavailable"})
+	case result == 0:
+		c.JSON(400, gin.H{"error": "verification expired"})
+	case result == -1:
+		c.JSON(429, gin.H{"error": "try again later"})
+	case result == -2:
+		c.JSON(429, gin.H{"error": "too many requests"})
+	default:
+		return code, true
+	}
+	return "", false
+}
 
 func (h *Handler) Resend(c *gin.Context) {
 	if h.sender == nil {
@@ -242,47 +293,30 @@ func (h *Handler) Resend(c *gin.Context) {
 	}
 	key := "register:pending:" + req.ID
 	raw, err := h.redis.HGet(c.Request.Context(), key, "account").Bytes()
-	if err != nil {
+	if errors.Is(err, redis.Nil) {
 		c.JSON(400, gin.H{"error": "verification expired"})
 		return
 	}
 	var account model.AccountRegistration
-	if json.Unmarshal(raw, &account) != nil {
+	if err != nil || json.Unmarshal(raw, &account) != nil {
 		c.JSON(503, gin.H{"error": "verification unavailable"})
 		return
 	}
-	ok, err := h.allowed(c.Request.Context(), account.Email)
-	if err != nil || !ok {
-		c.JSON(429, gin.H{"error": "too many requests"})
+	code, ok := h.replaceCode(c, key, rateKey("register", account.Email), req.ID, emailsPerHour)
+	if !ok {
 		return
 	}
-	code, err := randomCode()
-	if err != nil {
-		c.JSON(503, gin.H{"error": "verification unavailable"})
-		return
-	}
-	result, err := resendScript.Run(c.Request.Context(), h.redis, []string{key, key + ":resend"}, h.digest(req.ID, code)).Int()
-	if err != nil || result != 1 {
-		c.JSON(429, gin.H{"error": "try again later"})
-		return
-	}
-	eligible, err := h.redis.HGet(c.Request.Context(), key, "eligible").Result()
-	if err != nil && !errors.Is(err, redis.Nil) {
-		c.JSON(503, gin.H{"error": "verification unavailable"})
-		return
-	}
-	if eligible == "false" || eligible == "0" {
-		c.JSON(200, gin.H{"ok": true})
-		return
-	}
-	if h.sender.Send(c.Request.Context(), account.Email, code) != nil {
+	if err = h.sender.Send(c.Request.Context(), account.Email, code); err != nil {
+		log.Printf("registration email delivery failed: %v", err)
+		// Nothing arrived, so let the user try again without waiting a minute.
+		h.redis.Del(c.Request.Context(), key+":resend")
 		c.JSON(503, gin.H{"error": "could not send verification email"})
 		return
 	}
 	c.JSON(200, gin.H{"ok": true})
 }
 
-type gmailSender struct{ clientID, clientSecret, refresh, from string }
+type gmailSender struct{ clientID, clientSecret, refresh, from, testURL string }
 
 func (s *gmailSender) Send(ctx context.Context, to, code string) error {
 	return s.sendMessage(ctx, to, verificationEmail(s.from, to, code))
@@ -299,6 +333,16 @@ func (h *Handler) SendPasswordResetOTP(ctx context.Context, to, code string) err
 		return errors.New("email verification is not configured")
 	}
 	return s.sendMessage(ctx, to, passwordResetEmail(s.from, to, code))
+}
+
+// sendLoginOTP mails the code that proves control of an address before its
+// accounts are listed on the login page.
+func (h *Handler) sendLoginOTP(ctx context.Context, to, code string) error {
+	s, ok := h.sender.(*gmailSender)
+	if !ok {
+		return h.sender.Send(ctx, to, code)
+	}
+	return s.sendMessage(ctx, to, loginEmail(s.from, to, code))
 }
 
 // SendPasswordChangeNotification sends no password or credential to the recipient.
@@ -319,9 +363,15 @@ func (s *gmailSender) sendMessage(ctx context.Context, to, msg string) error {
 		return errors.New("invalid sender")
 	}
 	cfg := oauth2.Config{ClientID: s.clientID, ClientSecret: s.clientSecret, Endpoint: google.Endpoint, Scopes: []string{gmail.GmailSendScope}}
+	options := []option.ClientOption{}
+	if s.testURL != "" {
+		base := strings.TrimRight(s.testURL, "/")
+		cfg.Endpoint = oauth2.Endpoint{TokenURL: base + "/token", AuthStyle: oauth2.AuthStyleInParams}
+		options = append(options, option.WithEndpoint(base+"/"))
+	}
 	client := cfg.Client(ctx, &oauth2.Token{RefreshToken: s.refresh})
 	client.Timeout = 15 * time.Second
-	svc, err := gmail.NewService(ctx, option.WithHTTPClient(client))
+	svc, err := gmail.NewService(ctx, append(options, option.WithHTTPClient(client))...)
 	if err != nil {
 		return err
 	}
