@@ -25,6 +25,7 @@ type Handler struct {
 	NotifyContacts func(context.Context, string, string)
 	NotifyProfile  func(context.Context, string)
 	Redis          *redis.Client
+	Deletion       DeletionHooks
 }
 
 func WriteError(c *gin.Context, err error) bool {
@@ -93,7 +94,7 @@ func (h Handler) Directory(c *gin.Context) {
  CROSS JOIN LATERAL (SELECT COALESCE(CASE WHEN r.low_id=me.id THEN r.low_blocked ELSE r.high_blocked END,false) own_block,
  COALESCE(CASE WHEN r.low_id=me.id THEN r.high_blocked ELSE r.low_blocked END,false) other_block) flags
  WHERE me.external_id=$1 AND ((u.delete_after IS NULL AND NOT flags.other_block) OR EXISTS
- (SELECT FROM participants a JOIN participants b USING(thread_id) JOIN threads t ON t.id=a.thread_id WHERE a.user_id=me.id AND b.user_id=u.id AND t.kind='direct'))
+ (SELECT FROM participants a JOIN participants b USING(thread_id) JOIN threads t ON t.id=a.thread_id WHERE a.user_id=me.id AND b.user_id=u.id AND (t.kind='direct' OR u.delete_after IS NOT NULL)))
  ORDER BY u.username,u.id`, actor)
 	if err != nil {
 		fail(c, err)

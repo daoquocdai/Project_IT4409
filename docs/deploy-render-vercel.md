@@ -26,7 +26,7 @@ Tạo hai Web Service từ repository, runtime Docker. API chạy `mini-hermes-a
 | --- | --- |
 | `MINI_HERMES_DATABASE_URL` | PostgreSQL internal URL; gateway cần cùng database |
 | `MINI_HERMES_REDIS_URL` | Redis internal URL, hỗ trợ `redis://` hoặc `rediss://` |
-| `MINI_HERMES_JWT_SECRET` | Cùng một secret ngẫu nhiên dài cho hai service |
+| `MINI_HERMES_JWT_SECRET` | Cùng một secret ngẫu nhiên dài cho hai service. **Bắt buộc**: nếu thiếu, service dùng secret mẫu công khai trong Git và ai cũng tự ký được token |
 | `MINI_HERMES_WS_PUBLIC_URL` | `wss://<gateway>.onrender.com/ws` |
 | `MINI_HERMES_WS_ALLOWED_ORIGINS` | hostname Vercel, ví dụ `mini-hermes.vercel.app`; nhiều origin phân cách bằng dấu phẩy, không thêm `https://` |
 
@@ -61,7 +61,7 @@ Sau khi triển khai, kiểm tra các route qua domain Vercel, nhất là `/auth
 
 ## 5. Xác minh
 
-1. Xác nhận migration thành công. Kiểm tra riêng `GET /health` trên hai dịch vụ HTTP của Render. API và Gateway đều phải trả HTTP 200 với `{"status":"ok"}`. Khi chạy Compose trên máy, dùng `http://localhost:8080/health` và `http://localhost:8081/health`. Đây là kiểm tra tiến trình HTTP. Kiểm tra đăng nhập và gửi tin qua WebSocket ở các bước tiếp theo để xác nhận kết nối PostgreSQL và Redis.
+1. Xác nhận migration thành công và log của cả hai service không có `SECURITY WARNING`. Kiểm tra riêng `GET /health` trên hai dịch vụ HTTP của Render. API và Gateway đều phải trả HTTP 200 với `{"status":"ok"}`. Khi chạy Compose trên máy, dùng `http://localhost:8080/health` và `http://localhost:8081/health`. Đây là kiểm tra tiến trình HTTP. Kiểm tra đăng nhập và gửi tin qua WebSocket ở các bước tiếp theo để xác nhận kết nối PostgreSQL và Redis.
 2. Đăng ký hai tài khoản test riêng, đăng nhập và tải lại trang; kiểm tra WASM và các trang `/login`, `/register`, `/app`.
 3. Gửi tin hai chiều qua WSS; ngắt mạng rồi kết nối lại; kiểm tra lịch sử và thu hồi.
 4. Upload, tải, phát voice; restart/redeploy API và kiểm tra tệp cùng lịch sử vẫn còn. Thử cả upload sát giới hạn.

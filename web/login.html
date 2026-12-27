@@ -8,7 +8,7 @@
   <script src="/theme.js?v=2"></script>
   <link rel="stylesheet" href="/fonts/fonts.css">
   <link rel="stylesheet" href="/design.css?v=2">
-  <link rel="stylesheet" href="/site.css?v=hermes2">
+  <link rel="stylesheet" href="/site.css?v=gmail1">
   <link rel="icon" href="/hermes-mark.svg">
 </head>
 <body class="auth-page" data-auth-page="login">
@@ -22,8 +22,8 @@
       <div class="auth-heading"><h1 id="auth-title">Chào bạn trở lại!</h1><p>Đăng nhập để tiếp tục trò chuyện.</p></div>
       <p id="notice" class="form-message success" role="status" hidden></p>
       <form id="login-form">
-        <label for="login-username">Tên tài khoản</label>
-        <input id="login-username" name="username" autocomplete="username" maxlength="50" required autofocus>
+        <label for="login-username">Tên tài khoản hoặc Gmail</label>
+        <input id="login-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required autofocus>
         <label for="login-password">Mật khẩu</label>
         <div class="password-field">
           <input id="login-password" name="password" type="password" autocomplete="current-password" minlength="8" required>
@@ -35,6 +35,20 @@
         <p id="error" class="form-message error" role="alert" hidden></p>
         <button id="login-button" class="button button-primary auth-submit" type="submit">Đăng nhập</button>
       </form>
+      <form id="email-login-form" hidden>
+        <p class="field-help">Mã gồm 6 chữ số và có hiệu lực tối đa 5 phút.</p>
+        <label for="email-login-code">Mã xác thực</label>
+        <input id="email-login-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        <p id="email-login-error" class="form-message error" role="alert" hidden></p>
+        <button id="email-login-button" class="button button-primary auth-submit" type="submit">Xác thực và đăng nhập</button>
+        <button id="email-login-resend" class="button button-ghost" type="button">Gửi lại mã</button>
+        <button id="email-login-back" class="button button-ghost" type="button">Quay lại</button>
+      </form>
+      <div id="account-picker" hidden>
+        <p>Gmail này có nhiều tài khoản. Chọn tài khoản ứng với mật khẩu bạn vừa nhập:</p>
+        <div id="account-choices"></div>
+        <button id="account-picker-back" class="button button-ghost" type="button">Quay lại</button>
+      </div>
       <p class="auth-switch">Chưa có tài khoản? <a href="/register">Đăng ký ngay</a></p>
       <a class="back-home" href="/">← Về trang chủ</a>
     </section>
@@ -44,6 +58,6 @@
   <script src="/e2ee-wasm.js?v=20261009-v2" defer></script>
   <script src="/e2ee.js?v=20261009-v2" defer></script>
   <script src="/vault-key-wrap.js?v=1" defer></script>
-  <script src="/auth.js?v=hermes2" defer></script>
+  <script src="/auth.js?v=gmail-login1" defer></script>
 </body>
 </html>

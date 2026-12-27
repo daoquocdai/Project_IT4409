@@ -175,8 +175,8 @@ func (h *Handler) Start(c *gin.Context) {
 		go func() {
 			sendCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			if h.Sender.SendPasswordResetOTP(sendCtx, email, otp) != nil {
-				log.Print("password reset email delivery failed")
+			if e := h.Sender.SendPasswordResetOTP(sendCtx, email, otp); e != nil {
+				log.Printf("password reset email delivery failed: %v", e)
 			}
 		}()
 	}
@@ -223,7 +223,18 @@ func (h *Handler) Verify(c *gin.Context) {
 	c.JSON(200, gin.H{"reset_token": reset, "expires_in": 600, "username": username, "kdf": json.RawMessage(kdf)})
 }
 
-var resend = redis.NewScript(`if redis.call('EXISTS',KEYS[1])==0 then return nil end;if not redis.call('SET',KEYS[2],'1','NX','EX',60) then return nil end;redis.call('HSET',KEYS[1],'otp',ARGV[1]);return redis.call('HMGET',KEYS[1],'user','email')`)
+const resendsPerEmail = 5
+
+// resend checks the cooldown and the hourly limit before replacing the code, so
+// a refused request leaves the code that was already mailed usable. It returns
+// 0 for an expired challenge, -1 during the cooldown and -2 over the limit.
+var resend = redis.NewScript(`
+if redis.call('EXISTS',KEYS[1])==0 then return 0 end
+if redis.call('EXISTS',KEYS[2])==1 then return -1 end
+if tonumber(redis.call('GET',KEYS[3]) or '0')>=tonumber(ARGV[2]) then return -2 end
+if redis.call('INCR',KEYS[3])==1 then redis.call('EXPIRE',KEYS[3],3600) end
+redis.call('SET',KEYS[2],'1','EX',60)
+redis.call('HSET',KEYS[1],'otp',ARGV[1]);return 1`)
 
 func (h *Handler) Resend(c *gin.Context) {
 	var req struct {
@@ -251,40 +262,46 @@ func (h *Handler) Resend(c *gin.Context) {
 		failure(c)
 		return
 	}
-	values, e := resend.Run(ctx, h.Redis, []string{"reset:otp:" + h.mac(req.ID), "reset:cooldown:" + h.mac(req.ID)}, h.mac(req.ID+":"+otp)).StringSlice()
-	if errors.Is(e, redis.Nil) {
-		c.JSON(429, gin.H{"error": "try again later"})
-		return
-	}
-	if e != nil || len(values) != 2 {
+	key, cooldown := "reset:otp:"+h.mac(req.ID), "reset:cooldown:"+h.mac(req.ID)
+	challenge, e := h.Redis.HMGet(ctx, key, "user", "email").Result()
+	if e != nil || len(challenge) != 2 {
 		failure(c)
 		return
 	}
-	allowed, e := h.rate(ctx, "resend-email:"+values[1], 5)
+	user, _ := challenge[0].(string)
+	email, _ := challenge[1].(string)
+	result, e := resend.Run(ctx, h.Redis, []string{key, cooldown, "reset:rate:" + h.mac("resend-email:"+email)}, h.mac(req.ID+":"+otp), resendsPerEmail).Int()
 	if e != nil {
 		failure(c)
 		return
 	}
-	if !allowed {
+	switch result {
+	case 0:
+		c.JSON(400, gin.H{"error": "invalid or expired code"})
+		return
+	case -1:
+		c.JSON(429, gin.H{"error": "try again later"})
+		return
+	case -2:
 		c.JSON(429, gin.H{"error": "too many requests"})
 		return
 	}
-	if values[0] != "" {
+	if user != "" {
 		var active bool
-		if e = h.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE external_id=$1 AND lower(email)=$2 AND NOT erased AND delete_after IS NULL)`, values[0], values[1]).Scan(&active); e != nil {
+		if e = h.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE external_id=$1 AND lower(email)=$2 AND NOT erased AND delete_after IS NULL)`, user, email).Scan(&active); e != nil {
 			failure(c)
 			return
 		}
 		if !active {
-			_ = h.Redis.Del(ctx, "reset:otp:"+h.mac(req.ID), "reset:cooldown:"+h.mac(req.ID)).Err()
+			_ = h.Redis.Del(ctx, key, cooldown).Err()
 			c.JSON(200, gin.H{"ok": true})
 			return
 		}
 		go func() {
 			sendCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			if h.Sender.SendPasswordResetOTP(sendCtx, values[1], otp) != nil {
-				log.Print("password reset email delivery failed")
+			if e := h.Sender.SendPasswordResetOTP(sendCtx, email, otp); e != nil {
+				log.Printf("password reset email delivery failed: %v", e)
 			}
 		}()
 	}

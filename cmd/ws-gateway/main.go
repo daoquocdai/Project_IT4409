@@ -29,6 +29,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("load gateway config: %w", err)
 	}
+	cfg.Auth.WarnPublicSecret()
 	jwt, err := token.NewJWT(cfg.Auth.JWTSecret, cfg.Auth.JWTTTL)
 	if err != nil {
 		return fmt.Errorf("create JWT manager: %w", err)

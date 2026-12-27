@@ -22,8 +22,6 @@ type advisoryRepository interface {
 // counted atomically; profile access itself is rate limited separately.
 var advisoryOTP = redis.NewScript(`
 if redis.call('EXISTS',KEYS[1]) == 0 then return nil end
-local eligible=redis.call('HGET',KEYS[1],'eligible')
-if eligible=='false' or eligible=='0' then return nil end
 if redis.call('HGET',KEYS[1],'otp') ~= ARGV[1] then
   local attempts=redis.call('HINCRBY',KEYS[1],'attempts',1)
   if attempts>=5 then redis.call('DEL',KEYS[1]) end

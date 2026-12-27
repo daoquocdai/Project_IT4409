@@ -2,9 +2,11 @@ package config
 
 import (
 	"errors"
+	"log"
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +39,9 @@ type EmailConfig struct {
 	ClientSecret string `yaml:"client_secret"`
 	RefreshToken string `yaml:"refresh_token"`
 	OTPSecret    string `yaml:"otp_secret"`
+	// TestURL sends mail through a local fake Gmail service instead of Google.
+	// Leave it empty everywhere except local trials and automated tests.
+	TestURL string `yaml:"test_url"`
 }
 
 // LoadGateway reads the shared config without requiring a PostgreSQL URL or API port.
@@ -69,6 +74,25 @@ func LoadGateway(path string) (Config, error) {
 type AuthConfig struct {
 	JWTSecret string        `yaml:"jwt_secret"`
 	JWTTTL    time.Duration `yaml:"jwt_ttl"`
+}
+
+// publicJWTSecrets are the example values committed to the public repository.
+// Anyone who has read them can sign a valid token for any account.
+var publicJWTSecrets = []string{
+	"replace-with-a-long-random-secret",
+	"local-development-only-change-before-production-32-bytes",
+}
+
+// PublicSecret reports whether tokens are signed with a secret published in Git.
+func (a AuthConfig) PublicSecret() bool {
+	return slices.Contains(publicJWTSecrets, a.JWTSecret)
+}
+
+// WarnPublicSecret makes an unsafe deployment visible in the service log.
+func (a AuthConfig) WarnPublicSecret() {
+	if a.PublicSecret() {
+		log.Print("SECURITY WARNING: the JWT secret is the example value published in the repository, so anyone can sign in as any user. Set MINI_HERMES_JWT_SECRET to the same long random value on the API and the gateway. This is acceptable only on your own machine.")
+	}
 }
 
 // RedisConfig configures the Redis connection and stream used for realtime event delivery.
@@ -133,6 +157,9 @@ func applyEnvironment(cfg *Config) {
 	}
 	if value := strings.TrimSpace(os.Getenv("MINI_HERMES_OTP_SECRET")); value != "" {
 		cfg.Email.OTPSecret = value
+	}
+	if value := strings.TrimSpace(os.Getenv("MINI_HERMES_GMAIL_TEST_URL")); value != "" {
+		cfg.Email.TestURL = value
 	}
 	if value := strings.TrimSpace(os.Getenv("MINI_HERMES_REDIS_URL")); value != "" {
 		cfg.Redis.URL = value
