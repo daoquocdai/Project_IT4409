@@ -49,6 +49,7 @@ func TestDeletionTransactionIntegration(t *testing.T) {
 	defer db.Close()
 	_, err = db.Exec(ctx, `CREATE TABLE users (id bigint generated always as identity primary key,external_id uuid unique not null,username varchar(50) unique not null,email text unique,email_verified_at timestamptz,auth_credential_hash text not null,auth_version bigint not null default 0,erased boolean not null default false,delete_after timestamptz,account_vault jsonb not null default '{}', kdf jsonb not null default '{}', public_bundle jsonb not null default '{}', wrapped_vault_key jsonb,avatar bytea,avatar_version uuid);
 CREATE TABLE prekeys (user_id bigint); CREATE TABLE e2ee_epoch_backups(user_id bigint); CREATE TABLE participants(user_id bigint,nickname text); CREATE TABLE contacts(low_id bigint, high_id bigint);
+CREATE TABLE saved_messages(user_id bigint); CREATE TABLE muted_threads(user_id bigint); CREATE TABLE thread_preferences(user_id bigint); CREATE TABLE thread_clearances(user_id bigint);
 CREATE TABLE deleted_account_cleanup(user_id uuid primary key, retry_until timestamptz default now()+interval '15 minutes',next_attempt timestamptz default now());`)
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +65,8 @@ CREATE TABLE deleted_account_cleanup(user_id uuid primary key, retry_until times
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(ctx, `INSERT INTO prekeys VALUES(1); INSERT INTO e2ee_epoch_backups VALUES(1); INSERT INTO participants VALUES(1,'name'); INSERT INTO contacts VALUES(1,2)`)
+	_, err = db.Exec(ctx, `INSERT INTO prekeys VALUES(1); INSERT INTO e2ee_epoch_backups VALUES(1); INSERT INTO participants VALUES(1,'name'); INSERT INTO contacts VALUES(1,2);
+INSERT INTO saved_messages VALUES(1); INSERT INTO muted_threads VALUES(1); INSERT INTO thread_preferences VALUES(1); INSERT INTO thread_clearances VALUES(1)`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +144,7 @@ CREATE TABLE deleted_account_cleanup(user_id uuid primary key, retry_until times
 		t.Fatalf("account not erased: %v", err)
 	}
 	var remaining int
-	err = db.QueryRow(ctx, `SELECT (SELECT count(*) FROM prekeys)+(SELECT count(*) FROM e2ee_epoch_backups)+(SELECT count(*) FROM contacts)`).Scan(&remaining)
+	err = db.QueryRow(ctx, `SELECT (SELECT count(*) FROM prekeys)+(SELECT count(*) FROM e2ee_epoch_backups)+(SELECT count(*) FROM contacts)+(SELECT count(*) FROM saved_messages)+(SELECT count(*) FROM muted_threads)+(SELECT count(*) FROM thread_preferences)+(SELECT count(*) FROM thread_clearances)`).Scan(&remaining)
 	if err != nil || remaining != 0 {
 		t.Fatalf("related data remains: %v", err)
 	}

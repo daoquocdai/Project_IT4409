@@ -110,6 +110,11 @@ func TestCloseUserClosesOnlyTheirSockets(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Dial returns before the server registers the socket. The presence
+		// snapshot is queued on registration, so CloseUser can now see it.
+		if _, _, err := c.Read(ctx); err != nil {
+			t.Fatal(err)
+		}
 		return c
 	}
 	first, second, other := connect(testPeerID), connect(testPeerID), connect(testReaderID)

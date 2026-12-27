@@ -42,6 +42,16 @@ func (h Handler) NotifyContacts(ctx context.Context, a, b string) {
 
 // NotifyProfile refreshes the owner's sessions and people connected through a contact or conversation.
 func (h Handler) NotifyProfile(ctx context.Context, actor string) {
+	h.NotifyUsers(ctx, h.ProfileAudience(ctx, actor))
+}
+
+// NotifyUsers asks the given users' sessions to reload their directory.
+func (h Handler) NotifyUsers(ctx context.Context, users []string) {
+	h.notify(ctx, "contacts.changed", "", users)
+}
+
+// ProfileAudience lists the owner and everyone who can currently see the profile.
+func (h Handler) ProfileAudience(ctx context.Context, actor string) []string {
 	rows, err := h.Pool.Query(ctx, `WITH owner AS (SELECT id FROM users WHERE external_id=$1)
  SELECT DISTINCT u.external_id::text FROM users u CROSS JOIN owner o
  WHERE u.delete_after IS NULL AND (u.id=o.id OR EXISTS (
@@ -52,14 +62,14 @@ func (h Handler) NotifyProfile(ctx context.Context, actor string) {
  ))`, actor)
 	if err != nil {
 		log.Printf("notify profile lookup failed: %v", err)
-		return
+		return nil
 	}
 	users, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		log.Printf("notify profile lookup failed: %v", err)
-		return
+		return nil
 	}
-	h.notify(ctx, "contacts.changed", "", users)
+	return users
 }
 
 func (h Handler) interactionChanged(ctx context.Context, thread uuid.UUID) {

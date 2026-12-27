@@ -421,7 +421,8 @@ body :is(.avatar,.group-call-avatar,.call-waiting-avatar)[data-tone] {background
 #new-conversation-dialog .member-chip,.messenger-page .thread-search-empty,.messenger-page .tool-quote,
 .messenger-page dialog .add-option,.messenger-page dialog .thread-search-actions button,
 .messenger-page dialog .tool-row-action,.messenger-page dialog .call-log-row button,
-.messenger-page dialog #member-cancel,.messenger-page #confirmation-cancel {
+.messenger-page dialog #member-cancel,.messenger-page #confirmation-cancel,
+.messenger-page .password-dialog :is(.member-dialog-footer,.password-control) button[type=button] {
   background:var(--tint);color:var(--choice);border-color:transparent;
 }
 .messenger-page dialog :is(#create-group-button,#save-group-identity,.primary,#add-member-button,button[type=submit]),
@@ -456,7 +457,8 @@ body :is(.avatar,.group-call-avatar,.call-waiting-avatar)[data-tone] {background
 .messenger-page dialog :is(.thread-option-danger,.member-destructive,#member-confirm.member-destructive,[role=alert]),
 .messenger-page #member-action-choices .member-destructive { color:var(--danger); }
 .messenger-page #confirmation-title,.messenger-page #confirmation-detail { overflow-wrap:anywhere; }
-.messenger-page #confirmation-accept.confirmation-danger { color:white;background:var(--destructive); }
+.messenger-page #confirmation-accept.confirmation-danger,
+.messenger-page #delete-account-dialog #delete-account-submit:enabled { color:white;background:var(--destructive); }
 .messenger-page .member-dialog-footer button { min-height:44px; }
 .messenger-page :is(.voice-preview,.voice-recording) { background:var(--soft);color:var(--ink);border-color:var(--stroke); }
 .messenger-page :is(.voice-preview,.voice-recording) button { min-height:44px; }

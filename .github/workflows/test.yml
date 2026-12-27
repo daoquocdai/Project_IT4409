@@ -14,6 +14,8 @@ jobs:
     env:
       MINI_HERMES_SEED_DEMO: "false"
       MINI_HERMES_JWT_SECRET: "temporary-ci-only-key-for-disposable-chat-api"
+      # docker-compose.test.yml adds a local stand-in for Gmail.
+      COMPOSE_FILE: docker-compose.yml:docker-compose.test.yml
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -37,7 +39,9 @@ jobs:
       - name: Run integration tests
         run: |
           CHAT_API_INTEGRATION=1 go test -count=1 ./internal/route
-          CHAT_API_TEST_URL=http://localhost:8080 node --test web/e2ee-client.test.cjs
+          CHAT_API_TEST_URL=http://localhost:8080 node --test web/*.test.cjs
+          docker compose exec -T postgres createdb -U chat delete_test
+          DELETE_TEST_DATABASE_URL='postgres://chat:chat@localhost:5432/delete_test?sslmode=disable' go test -count=1 ./internal/social
       - name: Show service status on failure
         if: failure()
         run: docker compose ps -a

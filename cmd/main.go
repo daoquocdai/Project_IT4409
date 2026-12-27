@@ -32,7 +32,6 @@ import (
 	"github.com/daoquocdai/chat-api/internal/route"
 	"github.com/daoquocdai/chat-api/internal/token"
 	"github.com/daoquocdai/chat-api/internal/wsticket"
-	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
@@ -47,6 +46,10 @@ func run() error {
 	cfg, err := config.Load("config/config.yml")
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
+	}
+	cfg.Auth.WarnPublicSecret()
+	if cfg.Email.TestURL != "" {
+		log.Printf("Gmail test mode: every email goes to %s and none is delivered", cfg.Email.TestURL)
 	}
 
 	ctx := context.Background()
@@ -85,6 +88,7 @@ func run() error {
 	tools := chattools.Handler{Pool: pool, TypingRedis: redisClient, TypingStream: cfg.Redis.Stream}
 	profiles := social.Handler{Pool: pool, Redis: redisClient, NotifyContacts: tools.NotifyContacts, NotifyProfile: tools.NotifyProfile}
 	userHandler := userhandler.New(userService)
+	userHandler.Limiter = &userhandler.LoginLimiter{Redis: redisClient}
 	registrationHandler := registration.New(redisClient, userRepository, cfg.Email)
 	userHandler.RegisterEmail = registrationHandler.Start
 	userHandler.Directory = profiles.Directory
@@ -140,6 +144,9 @@ func run() error {
 	router.POST("/auth/registration-profiles", registrationHandler.Profiles)
 	router.POST("/auth/registration-password-check", registrationHandler.CheckPassword)
 	router.POST("/auth/resend-otp", registrationHandler.Resend)
+	router.POST("/auth/email-login", registrationHandler.StartLogin)
+	router.POST("/auth/resend-email-login", registrationHandler.ResendLogin)
+	router.POST("/auth/verify-email-login", registrationHandler.VerifyLogin)
 	resetHandler := &passwordreset.Handler{DB: pool, Redis: redisClient, Sender: registrationHandler, Secret: []byte(cfg.Email.OTPSecret)}
 	router.POST("/auth/forgot-password", resetHandler.Start)
 	router.POST("/auth/verify-reset-otp", resetHandler.Verify)
@@ -153,9 +160,14 @@ func run() error {
 	tools.Register(accounts)
 	accounts.POST("/contacts/:peer/:action", profiles.Change)
 	accounts.PUT("/account/avatar", profiles.Upload)
-	// Fail closed until account deletion's Redis cleanup and session-revocation
-	// integration have been verified end-to-end.
-	accounts.DELETE("/account", func(c *gin.Context) { c.JSON(503, gin.H{"error": "account deletion is temporarily unavailable"}) })
+	profiles.Deletion = social.DeletionHooks{
+		LeaveGroups: threadRepository.LeaveAllGroups,
+		Publish:     messageService.PublishMessage,
+		HangUp:      callRepository.HangUp,
+		Audience:    tools.ProfileAudience,
+		Notify:      tools.NotifyUsers,
+	}
+	accounts.DELETE("/account", profiles.Delete)
 	accounts.GET("/avatars/:version", profiles.Avatar)
 	log.Printf("starting HTTP server on %s", cfg.HTTPAddress)
 	return router.Run(cfg.HTTPAddress)

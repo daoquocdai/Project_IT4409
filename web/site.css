@@ -104,6 +104,7 @@ a:hover { text-decoration:underline;text-underline-offset:4px; }
 .form-message.error { color:var(--danger); }
 .form-message.success { color:var(--success); }
 .auth-submit { width:100%;min-height:48px;margin-top:24px; }
+.auth-card .button-ghost { width:100%;margin-top:12px; }
 .auth-switch,.back-home { margin-top:20px;text-align:center;font-size:.9375rem;color:var(--muted); }
 .auth-switch a { font-weight:600; }
 .back-home { display:block;width:fit-content;margin-inline:auto;font-size:.875rem; }

@@ -146,7 +146,7 @@ docker compose up -d --build
 - Trong **Danh bạ và lời mời**, tìm tài khoản để gửi hoặc chấp nhận lời mời kết bạn, chặn và bỏ chặn.
 - Tin nhắn đầu tiên từ người chưa kết bạn xuất hiện trong **Tin nhắn từ người lạ** của người nhận. Người gửi có tối đa 5 tin cho đến khi người nhận chấp nhận tin nhắn hoặc hai bên trở thành bạn bè. Chấp nhận tin nhắn chỉ mở cuộc trò chuyện. Những đoạn chat đã có lịch sử trước khi cập nhật vẫn nhắn được.
 - Mini Hermes hiển thị chữ cái đầu tên người dùng hoặc tên nhóm trên nền màu. Ảnh trong tin nhắn vẫn được hiển thị bình thường.
-- Chọn **Xóa tài khoản** để bắt đầu thời hạn 30 ngày. Đăng nhập đúng trong thời hạn này sẽ kích hoạt lại tài khoản. Khi hết hạn, hệ thống từ chối đăng nhập và dọn thông tin xác thực, ảnh cùng khóa riêng đã sao lưu. Định danh nội bộ được giữ để hiển thị các cuộc trò chuyện cũ.
+- Chọn **Xóa tài khoản** và nhập mật khẩu để xóa vĩnh viễn ngay lập tức; không có thời hạn khôi phục. Mọi phiên đăng nhập bị đóng, thông tin xác thực, Gmail, ảnh, danh bạ và khóa mã hóa bị xóa. Tài khoản tự rời các nhóm; nếu là quản trị viên duy nhất, thành viên lâu nhất trong nhóm được chuyển quyền. Tin nhắn cũ vẫn còn với người khác dưới tên “Tài khoản đã xóa”. Tên tài khoản và Gmail có thể dùng để đăng ký lại.
 
 ### Tổ chức đoạn chat và tìm nội dung
 
@@ -241,7 +241,8 @@ Cả API và WebSocket gateway đọc cấu hình nền từ `config/config.yml`
 | `MINI_HERMES_DATABASE_URL` | Chuỗi kết nối PostgreSQL cho API |
 | `MINI_HERMES_REDIS_ADDRESS` | Địa chỉ Redis (`host:port`) cho API và gateway |
 | `MINI_HERMES_REDIS_PASSWORD` | Mật khẩu Redis (tùy chọn) |
-| `MINI_HERMES_JWT_SECRET` | Khóa ký HS256 dùng chung giữa API và gateway |
+| `MINI_HERMES_JWT_SECRET` | Khóa ký HS256 dùng chung giữa API và gateway; bắt buộc đặt riêng khi chạy công khai |
+| `MINI_HERMES_GMAIL_*`, `MINI_HERMES_EMAIL_FROM`, `MINI_HERMES_OTP_SECRET` | Gửi mã qua Gmail; xem [Cấu hình Gmail](docs/email-verification.md) |
 | `ATTACHMENT_DIR` | Thư mục lưu dữ liệu tệp cá nhân và nhóm |
 
 Xác thực tài khoản sử dụng credential dẫn xuất 32 byte (Base64 chuẩn) kết hợp bcrypt phía server và JWT HS256 (`Authorization: Bearer <access_token>`); các trang công khai gồm `/` (landing), `/login` và `/register`.
@@ -252,6 +253,8 @@ Xác thực tài khoản sử dụng credential dẫn xuất 32 byte (Base64 chu
 $env:MINI_HERMES_JWT_SECRET = 'mot-secret-ngau-nhien-dai-va-khong-cong-khai'
 docker compose up -d --build
 ```
+
+Repository này công khai nên ai cũng **đọc** được secret mẫu trong `config.yml.example` và `docker-compose.yml`. Người biết secret có thể tự ký token cho bất kỳ tài khoản nào mà không cần mật khẩu hay quyền sửa code. Secret mẫu chỉ dùng trên máy cá nhân; API và gateway ghi `SECURITY WARNING` vào log nếu vẫn đang dùng nó.
 
 API và Gateway phải dùng cùng secret. Ngoài localhost cần HTTPS, WSS, origin phù hợp và TURN server.
 
@@ -270,7 +273,11 @@ Trừ health và auth, endpoint nghiệp vụ yêu cầu `Authorization: Bearer 
 | `POST` | `/auth/register` | Gửi yêu cầu đăng ký và mã xác thực Gmail; chưa tạo tài khoản. |
 | `POST` | `/auth/verify-email` | Xác thực OTP và tạo tài khoản. |
 | `POST` | `/auth/resend-otp` | Gửi lại OTP trong thời hạn của yêu cầu. |
-| `POST` | `/auth/login` | Đăng nhập và trả JWT. |
+| `POST` | `/auth/login` | Đăng nhập và trả JWT. Tối đa 10 lần sai trong 15 phút cho mỗi tài khoản và địa chỉ IP. |
+| `POST` | `/auth/email-login` | Gửi mã tới Gmail để đăng nhập bằng địa chỉ Gmail. |
+| `POST` | `/auth/verify-email-login` | Kiểm tra mã và trả tên tài khoản cùng KDF của Gmail đó; chưa cấp phiên. |
+| `POST` | `/auth/resend-email-login` | Gửi lại mã đăng nhập bằng Gmail. |
+| `DELETE` | `/account` | Xóa vĩnh viễn tài khoản hiện tại; cần `current_credential`. |
 | `POST` | `/auth/ws-ticket` | Vé WebSocket dùng một lần. |
 | `GET` | `/users` | Danh sách người dùng. |
 
@@ -369,12 +376,15 @@ Kiểm tra thủ công:
 6. Một người rời không đóng phòng; vào lại có session mới; người thứ 7 nhận `409`.
 7. Kiểm tra Wi‑Fi/4G sau khi cấu hình TURN.
 
+Các bài tích hợp phía web cần đăng ký qua Gmail, nên chạy stack cùng hộp thư giả lập trong `docker-compose.test.yml`. Email thử xem tại `http://localhost:8025`, không gửi ra ngoài.
+
 ```powershell
+docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --build
 $env:CHAT_API_INTEGRATION = '1'
 go test -count=1 ./internal/route
 Remove-Item Env:CHAT_API_INTEGRATION
 $env:CHAT_API_TEST_URL = 'http://localhost:8080'
-node --test web/e2ee-client.test.cjs
+node --test web/e2ee-client.test.cjs web/account.e2e.test.cjs
 Remove-Item Env:CHAT_API_TEST_URL
 ```
 

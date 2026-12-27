@@ -25,6 +25,7 @@ type Handler struct {
 	service       UserService
 	Directory     gin.HandlerFunc
 	RegisterEmail gin.HandlerFunc
+	Limiter       *LoginLimiter
 }
 
 // New constructs a user HTTP Handler backed by the provided UserService.
@@ -65,10 +66,28 @@ func (h *Handler) Login(c *gin.Context) {
 		return
 	}
 
+	if h.Limiter != nil {
+		allowed, err := h.Limiter.Reserve(c.Request.Context(), request.Username, c.ClientIP())
+		if err != nil {
+			log.Printf("login limiter: %v", err)
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "temporarily unavailable"})
+			return
+		}
+		if !allowed {
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many login attempts"})
+			return
+		}
+	}
+
 	result, err := h.service.Login(c.Request.Context(), request.Username, request.AuthCredential)
 	if err != nil {
 		writeError(c, err)
 		return
+	}
+	if h.Limiter != nil {
+		if err := h.Limiter.Succeeded(c.Request.Context(), request.Username, c.ClientIP()); err != nil {
+			log.Printf("login limiter: %v", err)
+		}
 	}
 
 	c.JSON(http.StatusOK, dto.TokenResponse{
